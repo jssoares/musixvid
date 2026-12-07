@@ -15,14 +15,19 @@
 
 camera:
   projection: perspective
-  pos: { around: [0, 0, 0], radius: 2.8, angle: 0, elevation: -35 }
-  target: [{ from: lane, scale: 0.9 }, 0.3, 0]   # looking ahead; the stereo swings the view (and the vanishing point) left/right
+  # Stereo centred: head-on and flat, the core with its four elements in the
+  # middle, like the original visualiser. Stereo leaning left/right: cut to the
+  # banked cruise view over the grid, swung towards that side.
+  pos: { around: [0, 0.3, 0], radius: 2.8, angle: { from: lane, scale: 25 }, elevation: { from: side, range: [0, -35] } }
+  target: [{ from: lane, scale: 0.9 }, 0.3, 0]
   fov: 55
-  roll: { from: bass, smooth: 0.6, range: [0, 2] }   # a slight lean in heavy passages
+  # Bank hard with the stereo, so the stream sweeps in FROM that side: stereo
+  # right -> it comes in from the right edge, left -> from the left edge.
+  roll: { sum: [{ from: lane, scale: -70 }, { from: bass, smooth: 0.6, range: [0, 2] }] }
   # Drift gently towards wells as they form, and pull back between them.
   # Kept mild (amount 0.35, zoom no closer than 0.75) so it never feels seasick.
   follow:
-    amount: 0.35
+    amount: { from: side, scale: 0.35 }   # centred view stays dead still, like the original
     zoom: [0.75, 1.0]
     smooth: 2.5
 
@@ -38,12 +43,16 @@ signals:
   bass:  { from: bass.rms, envelope: [0.03, 0.4] }
   # Where the ship looks: the single vanishing point FLIPS left / middle /
   # right with the stereo. Stereo is measured RELATIVE to the track's recent
-  # average (2 s vs 32 s), so even an off-centre, near-mono mix flips both
-  # ways. Flips land on the beat (at most once per 2 beats) and glide.
-  pan-now:  { from: mix.pan, smooth: 2 }
-  pan-avg:  { from: mix.pan, smooth: 32 }
+  # average (0.5 s vs 4 s), so even an off-centre, near-mono mix flips both
+  # ways about evenly (measured: Odin 41/24/35 % L/M/R, KO2REC12 33/36/31 %)
+  # Flips land on the beat (at most once per 2 beats) as a near-instant cut.
+  pan-now:  { from: mix.pan, smooth: 0.5 }
+  pan-avg:  { from: mix.pan, smooth: 4 }
   lean:     { sum: [{ from: pan-now }, { from: pan-avg, scale: -1 }] }
-  lane:     { sum: [{ from: lean, above: 0.015 }, { from: lean, below: -0.015, scale: -1 }], quantize: 2beats, smooth: 0.4 }
+  lane:     { sum: [{ from: lean, above: 0.008 }, { from: lean, below: -0.008, scale: -1 }], quantize: 2beats, smooth: 0.06 }   # a cut, it flashes past
+  side:     { sum: [{ from: lean, above: 0.008 }, { from: lean, below: -0.008 }], quantize: 2beats, smooth: 0.06 }       # 0 = centred, 1 = to a side
+  # How much is playing: drives the core's growth and its burst when it drops.
+  energy:   { sum: [{ from: bass.rms }, { from: drums.rms }, { from: vocals.rms }, { from: other.rms }], scale: 0.4, curve: 1.5, smooth: 0.8 }
 
 emitters:
   # The ship is only implied: a faint engine trail streaming back towards
@@ -75,12 +84,79 @@ emitters:
     weight: 0.3
     color: { hue: 0.6, sat: 0.3, value: 1.0, intensity: 0.35 }
 
+  # ---- the core's four elements, around it like the original: each stem fires
+  # its own shape INTO the core on its hits.
+  - id: fire
+    pos: [{ lfo: sine, period: 16bars, range: [-0.62, -0.48] }, 0.78, 0.02]
+    bursts: { on: other, count: { from: velocity, range: [80, 600] } }
+    direction: { towards: core }
+    spread: 25
+    speed: [0.3, 0.6]
+    life: [1.5, 3.0]
+    size: 1.8
+    shape: chevron
+    weight: 0.3
+    color: { hue: 0.04, sat: 0.9, value: 1.0, intensity: 2.0 }
+  - id: earth
+    pos: [{ lfo: sine, period: 16bars, phase: 0.25, range: [0.48, 0.62] }, 0.78, 0.02]
+    bursts: { on: drums, count: { from: velocity, range: [80, 600] } }
+    direction: { towards: core }
+    spread: 25
+    speed: [0.3, 0.6]
+    life: [1.5, 3.0]
+    size: 1.8
+    shape: square
+    weight: 0.3
+    color: { hue: 0.3, sat: 0.7, value: 1.0, intensity: 1.8 }
+  - id: water
+    pos: [{ lfo: sine, period: 16bars, phase: 0.5, range: [0.48, 0.62] }, -0.18, 0.02]
+    bursts: { on: vocals, count: { from: velocity, range: [80, 600] } }
+    rate: { from: vocals.rms, smooth: 0.3, range: [0, 300] }
+    direction: { towards: core }
+    spread: 25
+    speed: [0.2, 0.5]
+    life: [1.5, 3.0]
+    size: 1.8
+    shape: drop
+    weight: 0.3
+    color: { hue: 0.58, sat: 0.8, value: 1.0, intensity: 1.8 }
+  - id: wind
+    pos: [{ lfo: sine, period: 16bars, phase: 0.75, range: [-0.62, -0.48] }, -0.18, 0.02]
+    bursts: { on: bass, count: { from: velocity, range: [80, 600] } }
+    direction: { towards: core }
+    spread: 25
+    speed: [0.3, 0.6]
+    life: [1.5, 3.0]
+    size: 1.8
+    shape: streak
+    weight: 0.3
+    color: { hue: 0.75, sat: 0.4, value: 1.0, intensity: 1.8 }
+
+sinks:
+  # ---- the core, like the original's centre: grows as more plays together,
+  # swallows what the elements fire, and bursts it all out when the music drops.
+  - id: core
+    pos: [0, 0.3, 0.02]
+    strength: { from: energy, range: [0.4, 2.0] }
+    radius: 0.5
+    absorb: true
+    hold: 8
+    release: { when: { from: energy, below: 0.05 }, force: { from: energy, smooth: 2.0, range: [2, 6] } }
+    body:
+      shape: blob
+      size: { sum: [{ from: energy, range: [0.06, 0.16] }, { mass: core, clamp: [0, 1], range: [0, 0.06] }] }
+      color: { hue: 0.12, sat: 0.4, value: 1.0, intensity: { from: energy, range: [0.8, 2.5] } }
+      shade: 0.85
+      line_width: 0.1
+      wobble: { from: energy, range: [0.08, 0.3] }
+      wobble_speed: 0.4
+
 spawners:
   - id: wells
     on: bass                      # bass events
     threshold: 0.3                # ignore soft ones
     cooldown: 1beat               # at most one new well per beat
-    max: 8                        # the engine's limit for wells
+    max: 7                        # 8 wells max in the engine, one is the core
     lead: 7bars                   # appear 7 bars early...
     life: 9bars                   # long enough to glide off the bottom of the frame
     when_full: skip               # never cut short a well that's already on its way
