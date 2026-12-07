@@ -31,6 +31,10 @@ pub struct GpuBody {
     pub shape: [f32; 4],
     /// x = wobble, y = wobble phase (radians), z = shade, w = 1 for a solid sphere.
     pub morph: [f32; 4],
+    /// Plants: rgb = trunk colour * intensity, a = morph towards the other plant (0..1).
+    pub trunk: [f32; 4],
+    /// Plants: x = variant, y = the other plant's variant (for morph), zw unused.
+    pub plant: [f32; 4],
 }
 
 /// The bodies uniform. Must match `BodyParams` in bodies.wgsl byte for byte
@@ -78,6 +82,8 @@ pub fn pack(bodies: &[BodyState], phases: &mut Vec<f32>, dt: f32, aspect: f32) -
             color_fill: [b.color[0], b.color[1], b.color[2], b.fill],
             shape: [shape_id(b.shape), b.sides, b.rotation.to_radians(), b.line_width],
             morph: [b.wobble, *phase, b.shade, if b.sphere { 1.0 } else { 0.0 }],
+            trunk: [b.trunk_color[0], b.trunk_color[1], b.trunk_color[2], b.morph],
+            plant: [b.variant as f32, b.morph_variant as f32, 0.0, 0.0],
         };
     }
     params
@@ -248,6 +254,10 @@ mod tests {
             size: 0.1,
             rotation: 90.0,
             color: [1.0, 0.5, 0.25],
+            trunk_color: [0.3, 0.2, 0.1],
+            variant: 2,
+            morph: 0.25,
+            morph_variant: 3,
             fill: 0.2,
             shade: 0.8,
             line_width: 0.1,
@@ -270,6 +280,8 @@ mod tests {
         assert!((b.shape[2] - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
         assert_eq!([b.morph[0], b.morph[2], b.morph[3]], [0.3, 0.8, 1.0]);
         assert_eq!(p.bodies[0].morph[3], 0.0);
+        assert_eq!(b.trunk, [0.3, 0.2, 0.1, 0.25]);
+        assert_eq!([b.plant[0], b.plant[1]], [2.0, 3.0]);
     }
 
     #[test]

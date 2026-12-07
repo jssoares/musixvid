@@ -38,6 +38,9 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
         value(&mut m.shift, "camera.moves.shift", f);
     }
     value(&mut scene.depth.fog_density, "depth.fog_density", f);
+    if let Some(m) = &mut scene.depth.fog_mix {
+        value(&mut m.by, "depth.fog_color.by", f);
+    }
     for (name, v) in &mut scene.signals {
         value(v, &format!("signals.{name}"), f);
     }
@@ -69,6 +72,9 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
     value(&mut r.exposure, "render.exposure", f);
     value(&mut r.bloom_intensity, "render.bloom_intensity", f);
     value(&mut r.bloom_threshold, "render.bloom_threshold", f);
+    if let Some(m) = &mut r.background_mix {
+        value(&mut m.by, "render.background.by", f);
+    }
     let po = &mut scene.post;
     value(&mut po.vignette, "post.vignette", f);
     value(&mut po.chromatic, "post.chromatic", f);
@@ -148,6 +154,16 @@ fn body(b: &mut Option<Body>, p: &str, f: &mut dyn FnMut(&str, &mut Value)) {
     value(&mut b.size, &format!("{p}.size"), f);
     value(&mut b.rotation, &format!("{p}.rotation"), f);
     color(&mut b.color, &format!("{p}.color"), f);
+    if let Some(t) = &mut b.trunk_color {
+        color(t, &format!("{p}.trunk_color"), f);
+    }
+    if let Some(v) = &mut b.variant {
+        value(v, &format!("{p}.variant"), f);
+    }
+    value(&mut b.morph, &format!("{p}.morph"), f);
+    if let Some(v) = &mut b.morph_variant {
+        value(v, &format!("{p}.morph_variant"), f);
+    }
     value(&mut b.fill, &format!("{p}.fill"), f);
     value(&mut b.shade, &format!("{p}.shade"), f);
     value(&mut b.line_width, &format!("{p}.line_width"), f);

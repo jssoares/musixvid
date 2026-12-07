@@ -211,6 +211,14 @@ pub struct BodyState {
     pub rotation: f32,
     /// Linear RGB rim colour, already multiplied by the intensity.
     pub color: [f32; 3],
+    /// Plants: tree trunk colour, like `color` (equal to it if unset).
+    pub trunk_color: [f32; 3],
+    /// Plants: outline within the family (tree 0..5, cactus 0..3).
+    pub variant: u32,
+    /// Plants: 0 = this plant .. 1 = the other plant (tree <-> cactus).
+    pub morph: f32,
+    /// Plants: the other family's variant that `morph` blends towards.
+    pub morph_variant: u32,
     pub fill: f32,
     pub shade: f32,
     pub line_width: f32,

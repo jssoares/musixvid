@@ -206,7 +206,7 @@ pub fn ui(ui: &mut Ui, insp: &mut Inspector, d: &mut InspectorData) {
     header(ed, "Depth", "depth").show(ui, |ui| {
         let dp = &mut scene.depth;
         value(ui, ed, "fog density", "depth.fog_density", &mut dp.fog_density);
-        color(ui, ed, "fog colour", "depth.fog_color", &mut dp.fog_color);
+        fields::color_or_mix(ui, ed, "fog colour", "depth.fog_color", &mut dp.fog_color, dp.fog_mix.as_mut());
         if ui.checkbox(&mut dp.size_attenuation, "size attenuation").changed() {
             ed.mark("depth.size_attenuation", &origin("depth.size_attenuation".into()));
         }
@@ -293,7 +293,7 @@ pub fn ui(ui: &mut Ui, insp: &mut Inspector, d: &mut InspectorData) {
         value(ui, ed, "exposure", "render.exposure", &mut r.exposure);
         value(ui, ed, "bloom intensity", "render.bloom_intensity", &mut r.bloom_intensity);
         value(ui, ed, "bloom threshold", "render.bloom_threshold", &mut r.bloom_threshold);
-        color(ui, ed, "background", "render.background", &mut r.background);
+        fields::color_or_mix(ui, ed, "background", "render.background", &mut r.background, r.background_mix.as_mut());
     });
 
     header(ed, "Post", "post").show(ui, |ui| {

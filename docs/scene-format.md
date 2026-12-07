@@ -36,7 +36,7 @@ camera:
   fov: { from: energy, range: [45, 60] }   # degrees across the output's SHORT side, perspective only
   roll: 0
 depth:                           # depth cues ("fake 3D" works with both projections)
-  fog: { density: 0.25, color: "#000000" }
+  fog: { density: 0.25, color: "#000000" }   # color may be a mix, like render.background (see Look)
   size_attenuation: true         # far particles are smaller
   # later, with a discrete GPU: depth_of_field: { focus: core, aperture: … }
 ```
@@ -489,7 +489,7 @@ render:
   particle: points            # v1: points; later: streaks, sprites, trails
   exposure: { from: mix.rms, range: [0.6, 1.4] }
   bloom: { intensity: 0.8, threshold: 1.0 }
-  background: "#000000"
+  background: "#000000"         # or a fade between two colours, see below
 
 post:
   vignette: 0.3
@@ -497,6 +497,22 @@ post:
   grain: 0.05
   shake: 0
 ```
+
+**Colours that follow the song.** `render.background` and `depth.fog.color` take a plain colour
+(`"#rrggbb"` or `[r, g, b]`) or a fade between two colours: `{ mix: [first, second], by: <value> }`.
+`by` is any value (bindable); 0 gives the first colour, 1 the second, in between a blend
+(clamped to 0..1). E.g. a night sky that warms towards sunrise over the song, and fog that
+follows it:
+
+```yaml
+render:
+  background: { mix: ["#02040a", "#ff9a4d"], by: { from: song.progress, curve: 2 } }
+depth:
+  fog: { density: 0.2, color: { mix: ["#000000", "#5a2a10"], by: song.progress } }
+```
+
+The cards and inspector show a mixed colour as "a mix of two colours" (edit the colours in
+the file; the inspector still edits `by`).
 
 ## Lattice (background grid)
 
@@ -556,6 +572,11 @@ sinks:
       size: { from: bass.rms, envelope: [0.03, 0.4], range: [0.09, 0.14] }  # radius, scene units (default 0.05)
       rotation: 0                 # degrees, counter-clockwise (default 0)
       color: { hue: 0.6, sat: 0.35, value: 1.0, intensity: 2.5 }  # rim colour, like emitter colour (default white, 1)
+      # plants only (tree, cactus), see below:
+      variant: 2                  # which tree / cactus outline (default: from sides, see below)
+      trunk_color: { hue: 0.08, sat: 0.6, value: 0.4 }  # tree trunk colour, same format as color (default = color)
+      morph: 0                    # 0 = this plant .. 1 = turned into the other plant (default 0)
+      morph_variant: 1            # which outline of the other plant morph turns into (default = variant)
       line_width: 0.08            # rim thickness as a fraction of size (default 0.1)
       fill: 0                     # inside brightness as a fraction of the rim colour (default 0 = hollow)
       shade: 0.9                  # how much the inside darkens what is behind, 0..1 (default 0)
@@ -576,6 +597,34 @@ sinks:
   arms: 0, 1 or 2 (default 2; for plants `sides` may be below 3). On plants `wobble` is a
   **sway**: the outline bends sideways, the base stays put and the top moves by
   `wobble × size` (try 0.1–0.2, `wobble_speed` 0.2–0.4). `sphere` is not meant for plants.
+- **Plant variants** (`variant:`, a value, so it can be bound): which outline of the family.
+
+  | variant | `tree` | `cactus` |
+  |---|---|---|
+  | 0 | round crown on a trunk | saguaro (`sides` = arms, 0–2) |
+  | 1 | pine (triangle crown) | barrel (squat drum with a flower) |
+  | 2 | palm (thin bent trunk, drooping fronds) | prickly pear (stacked paddles) |
+  | 3 | bush (low clumps, no trunk) | organ pipe (several columns) |
+  | 4 | willow (dome with hanging strands) | |
+  | 5 | poplar / cypress (tall narrow flame) | |
+
+  The number is rounded down and wraps around (a tree's 6 is 0 again), so a spawner can pick
+  at random per instance: `variant: { from: seed, scale: 6 }` (trees) or `scale: 4` (cacti).
+  Without `variant:` it works as before: a tree with `sides` below 5 is a pine, else round; a
+  cactus is a saguaro.
+- **`morph:`** (0..1, bindable, default 0) melts a plant into the other family: 0 is the body's
+  own shape, 1 is the other plant (a tree becomes a cactus, a cactus a tree), in between a
+  smooth blend of the two outlines; the trunk colour fades with the trunk. The other plant's
+  outline is `morph_variant:` (same numbering as that family; default: the same number as
+  `variant`, wrapped). E.g. a tree that dries out into a cactus as a running total falls:
+
+  ```yaml
+  body: { shape: tree, variant: { from: seed, scale: 6 }, morph_variant: 0, morph: { from: dryness, clamp: [0, 1] } }
+  ```
+- **`trunk_color:`** (same format as `color`, bindable): the colour of a tree's trunk, with
+  `color` the crown, e.g. brown under green. Default: the same as `color` (one colour, as
+  before). Cacti and the bush have no trunk: they are all `color`. `fill` applies to both parts.
+- `variant`, `morph`, `morph_variant` and `trunk_color` on a non-plant shape are an error.
 
   ```yaml
   # A pine that grows over the song (see `accumulate`) and sways gently.

@@ -13,6 +13,8 @@ struct Body {
     color_fill: vec4f,   // rgb = rim colour * intensity, a = fill
     shape: vec4f,        // x = shape id (0 circle, 1 polygon, 2 star, 3 blob, 4 tree, 5 cactus), y = sides, z = rotation (rad), w = line width
     morph: vec4f,        // x = wobble, y = wobble phase (rad), z = shade, w = 1 for a solid sphere
+    trunk: vec4f,        // plants: rgb = trunk colour * intensity, a = morph towards the other plant (0..1)
+    plant: vec4f,        // plants: x = variant, y = the other plant's variant, zw unused
 }
 
 struct BodyParams {
@@ -70,7 +72,7 @@ fn vs_body(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
         vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0),
     );
-    let b = P.bodies[min(ii, 31u)];
+    let b = P.bodies[min(ii, 47u)];
     let local = corners[vi] * reach(b);
 
     var out: VOut;
@@ -150,40 +152,150 @@ fn sd_triangle(p_in: vec2f, q: vec2f) -> f32 {
     return -sqrt(d.x) * sign(d.y);
 }
 
-// Tree: a narrow trunk from the base and a crown on top. Fewer than 5
-// `sides` makes a pine (a triangle crown), otherwise the crown is round.
-fn sd_tree(p: vec2f, n: f32) -> f32 {
-    if (n < 5.0) {
-        let trunk = sd_box(p - vec2f(0.0, 0.3), vec2f(0.11, 0.3));
-        let crown = sd_triangle(vec2f(p.x, 2.0 - p.y), vec2f(0.7, 1.5));
-        return min(trunk, crown);
-    }
-    let trunk = sd_box(p - vec2f(0.0, 0.4), vec2f(0.11, 0.4));
-    let crown = length(p - vec2f(0.0, 1.3)) - 0.7;
-    return min(trunk, crown);
+// Capsule whose radius goes from `ra` at a to `rb` at b: a tapering
+// stroke, for palm fronds and trunks. (Close enough to a true distance.)
+fn sd_taper(p: vec2f, a: vec2f, b: vec2f, ra: f32, rb: f32) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - mix(ra, rb, h);
 }
 
-// Saguaro cactus: a round-topped column, flat on the ground, with `n`
-// (0, 1 or 2) arms bending upwards at different heights.
-fn sd_cactus(p: vec2f, n: f32) -> f32 {
-    // Cut at y = 0 so the column stands flat instead of on a round end.
-    var d = max(sd_segment(p, vec2f(0.0, 0.0), vec2f(0.0, 1.75)) - 0.24, -p.y);
-    if (n >= 0.5) {
-        let elbow = vec2f(0.6, 0.75);
-        let arm = min(sd_segment(p, vec2f(0.0, 0.75), elbow), sd_segment(p, elbow, vec2f(0.6, 1.3)));
-        d = min(d, arm - 0.15);
+// Two circles joined by straight sides: radius r1 at the origin, r2 at
+// (0, h). A flame or teardrop. (Inigo Quilez's exact version.)
+fn sd_uneven_capsule(p_in: vec2f, r1: f32, r2: f32, h: f32) -> f32 {
+    let p = vec2f(abs(p_in.x), p_in.y);
+    let b = (r1 - r2) / h;
+    let a = sqrt(1.0 - b * b);
+    let k = dot(p, vec2f(-b, a));
+    if (k < 0.0) {
+        return length(p) - r1;
     }
-    if (n >= 1.5) {
-        let elbow = vec2f(-0.55, 1.0);
-        let arm = min(sd_segment(p, vec2f(0.0, 1.0), elbow), sd_segment(p, elbow, vec2f(-0.55, 1.45)));
-        d = min(d, arm - 0.15);
+    if (k > a * h) {
+        return length(p - vec2f(0.0, h)) - r2;
     }
-    return d;
+    return dot(p, vec2f(a, b)) - r1;
+}
+
+// Union that rounds the joint over about `k`, so parts grow into each
+// other like one plant instead of meeting at a sharp notch.
+fn smin(a: f32, b: f32, k: f32) -> f32 {
+    let h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+// Plants come in two parts so they can have two colours: x = distance to
+// the trunk, y = distance to the crown (or the whole cactus). A plant
+// without a trunk returns NO_PART for it.
+const NO_PART: f32 = 1000.0;
+
+// Trees, by variant: 0 round, 1 pine, 2 palm, 3 bush, 4 willow, 5 poplar.
+fn tree_parts(p: vec2f, v: u32) -> vec2f {
+    switch v {
+        case 1u: { // pine: a tall triangle crown
+            let trunk = sd_box(p - vec2f(0.0, 0.3), vec2f(0.11, 0.3));
+            let crown = sd_triangle(vec2f(p.x, 2.0 - p.y), vec2f(0.7, 1.5));
+            return vec2f(trunk, crown);
+        }
+        case 2u: { // palm: a thin bending trunk and four drooping fronds
+            let trunk = min(sd_taper(p, vec2f(0.0, 0.0), vec2f(0.08, 0.8), 0.09, 0.07),
+                            sd_taper(p, vec2f(0.08, 0.8), vec2f(0.22, 1.55), 0.07, 0.05));
+            let c = vec2f(0.22, 1.6);
+            var crown = length(p - c) - 0.11;
+            crown = min(crown, min(sd_taper(p, c, vec2f(-0.2, 1.88), 0.09, 0.07), sd_taper(p, vec2f(-0.2, 1.88), vec2f(-0.65, 1.5), 0.07, 0.02)));
+            crown = min(crown, min(sd_taper(p, c, vec2f(0.6, 1.9), 0.09, 0.07), sd_taper(p, vec2f(0.6, 1.9), vec2f(0.95, 1.45), 0.07, 0.02)));
+            crown = min(crown, min(sd_taper(p, c, vec2f(-0.2, 1.62), 0.08, 0.06), sd_taper(p, vec2f(-0.2, 1.62), vec2f(-0.5, 1.15), 0.06, 0.02)));
+            crown = min(crown, min(sd_taper(p, c, vec2f(0.6, 1.62), 0.08, 0.06), sd_taper(p, vec2f(0.6, 1.62), vec2f(0.8, 1.15), 0.06, 0.02)));
+            return vec2f(trunk, crown);
+        }
+        case 3u: { // bush: three round clumps sitting on the ground, no trunk
+            var crown = smin(length(p - vec2f(-0.42, 0.38)) - 0.38, length(p - vec2f(0.42, 0.38)) - 0.38, 0.1);
+            crown = smin(crown, length(p - vec2f(0.0, 0.62)) - 0.5, 0.1);
+            return vec2f(NO_PART, max(crown, -p.y));
+        }
+        case 4u: { // willow: a dome with a curtain of hanging strands
+            let trunk = sd_box(p - vec2f(0.0, 0.45), vec2f(0.1, 0.45));
+            var crown = length(p - vec2f(0.0, 1.4)) - 0.6;
+            var xs = array<f32, 5>(-0.5, -0.25, 0.0, 0.25, 0.5);
+            var low = array<f32, 5>(0.55, 0.75, 0.9, 0.7, 0.5);
+            for (var i = 0; i < 5; i++) {
+                let strand = sd_segment(p, vec2f(xs[i], 1.35), vec2f(xs[i], low[i])) - 0.14;
+                crown = smin(crown, strand, 0.08);
+            }
+            return vec2f(trunk, crown);
+        }
+        case 5u: { // poplar / cypress: a tall narrow flame
+            let trunk = sd_box(p - vec2f(0.0, 0.2), vec2f(0.07, 0.2));
+            let crown = sd_uneven_capsule(p - vec2f(0.0, 0.65), 0.32, 0.05, 1.27);
+            return vec2f(trunk, crown);
+        }
+        default: { // round: a trunk under a round crown
+            let trunk = sd_box(p - vec2f(0.0, 0.4), vec2f(0.11, 0.4));
+            let crown = length(p - vec2f(0.0, 1.3)) - 0.7;
+            return vec2f(trunk, crown);
+        }
+    }
+}
+
+// Cacti, by variant: 0 saguaro (`n` = 0..2 arms), 1 barrel, 2 prickly
+// pear, 3 organ pipe. All one part (no trunk colour).
+fn cactus_parts(p: vec2f, v: u32, n: f32) -> vec2f {
+    var d: f32;
+    switch v {
+        case 1u: { // barrel: a squat rounded drum with a flower on top
+            d = sd_box(p - vec2f(0.0, 0.5), vec2f(0.52 - 0.4, 0.55 - 0.4)) - 0.4;
+            d = min(max(d, -p.y), length(p - vec2f(0.0, 1.08)) - 0.13);
+        }
+        case 2u: { // prickly pear: flat oval paddles stacked on each other
+            d = sd_segment(p, vec2f(0.0, 0.32), vec2f(0.0, 0.5)) - 0.3;
+            d = smin(d, sd_segment(p, vec2f(-0.28, 0.92), vec2f(-0.4, 1.15)) - 0.24, 0.08);
+            d = smin(d, sd_segment(p, vec2f(0.3, 1.0), vec2f(0.42, 1.3)) - 0.22, 0.08);
+            d = smin(d, sd_segment(p, vec2f(-0.5, 1.55), vec2f(-0.55, 1.72)) - 0.18, 0.08);
+            d = max(d, -p.y);
+        }
+        case 3u: { // organ pipe: several columns rising from one base
+            d = sd_segment(p, vec2f(-0.35, 0.05), vec2f(0.35, 0.05)) - 0.2;
+            var xs = array<f32, 4>(-0.42, -0.14, 0.14, 0.42);
+            var tops = array<f32, 4>(1.12, 1.67, 1.47, 0.97);
+            for (var i = 0; i < 4; i++) {
+                d = smin(d, sd_segment(p, vec2f(xs[i], 0.0), vec2f(xs[i], tops[i])) - 0.13, 0.06);
+            }
+            d = max(d, -p.y);
+        }
+        default: { // saguaro: a round-topped column with `n` arms bending up
+            // Cut at y = 0 so the column stands flat instead of on a round end.
+            d = max(sd_segment(p, vec2f(0.0, 0.0), vec2f(0.0, 1.75)) - 0.24, -p.y);
+            if (n >= 0.5) {
+                let elbow = vec2f(0.6, 0.75);
+                let arm = min(sd_segment(p, vec2f(0.0, 0.75), elbow), sd_segment(p, elbow, vec2f(0.6, 1.3)));
+                d = min(d, arm - 0.15);
+            }
+            if (n >= 1.5) {
+                let elbow = vec2f(-0.55, 1.0);
+                let arm = min(sd_segment(p, vec2f(0.0, 1.0), elbow), sd_segment(p, elbow, vec2f(-0.55, 1.45)));
+                d = min(d, arm - 0.15);
+            }
+        }
+    }
+    return vec2f(NO_PART, d);
+}
+
+fn plant_parts(p: vec2f, tree: bool, v: u32, n: f32) -> vec2f {
+    if (tree) {
+        return tree_parts(p, v);
+    }
+    return cactus_parts(p, v, n);
+}
+
+// How much a point belongs to the trunk (1) rather than the crown (0):
+// whichever part is nearer, softened over a small band.
+fn trunk_share(parts: vec2f) -> f32 {
+    return 1.0 - smoothstep(-0.03, 0.03, parts.x - parts.y);
 }
 
 @fragment
 fn fs_body(in: VOut) -> @location(0) vec4f {
-    let b = P.bodies[min(in.index, 31u)];
+    let b = P.bodies[min(in.index, 47u)];
 
     // Rotate shape space (counter-clockwise rotation of the shape).
     let rot = b.shape.z;
@@ -194,16 +306,24 @@ fn fs_body(in: VOut) -> @location(0) vec4f {
     let ph = b.morph.y;
     let n = round(b.shape.y);
     var d: f32;
+    var trunk_w = 0.0; // 0 = `color`, 1 = trunk colour (plants only)
     let id = u32(b.shape.x + 0.5);
     if (is_plant(b)) {
         // Sway: bend sideways, more the higher up (squared, like a stem
         // flexing), so the base stays put and the top moves `wobble`.
         let h = clamp(p.y * 0.5, 0.0, 1.0);
         p.x -= b.morph.x * h * h * (0.7 * sin(ph) + 0.3 * sin(2.3 * ph + 1.0));
-        if (id == 4u) {
-            d = sd_tree(p, n);
-        } else {
-            d = sd_cactus(p, n);
+        // Morph: blend the two outlines' distances, which melts one shape
+        // smoothly into the other; the trunk colour share blends the same way.
+        let tree = id == 4u;
+        let own = plant_parts(p, tree, u32(b.plant.x), n);
+        d = min(own.x, own.y);
+        trunk_w = trunk_share(own);
+        let m = clamp(b.trunk.a, 0.0, 1.0);
+        if (m > 0.0) {
+            let other = plant_parts(p, !tree, u32(b.plant.y), n);
+            d = mix(d, min(other.x, other.y), m);
+            trunk_w = mix(trunk_w, trunk_share(other), m);
         }
     } else {
         // Morph: stretch the outline by an amount that varies around it and
@@ -230,7 +350,8 @@ fn fs_body(in: VOut) -> @location(0) vec4f {
     let rim = 1.0 - smoothstep(half_width - aa, half_width + aa, abs(d));
     let inside = 1.0 - smoothstep(-aa, aa, d);
 
-    var rgb = b.color_fill.rgb * (rim + b.color_fill.a * inside) * in.fog;
+    let base = mix(b.color_fill.rgb, b.trunk.rgb, trunk_w);
+    var rgb = base * (rim + b.color_fill.a * inside) * in.fog;
     var shade = b.morph.z * inside * in.fog;
     if (b.morph.w > 0.5) {
         // Solid sphere: an opaque dark ball (alpha 1 wipes out the grid and

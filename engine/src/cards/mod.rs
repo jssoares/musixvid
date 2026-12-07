@@ -111,10 +111,16 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
 /// (the camera has its own card).
 fn scene_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
     ui.horizontal(|ui| {
-        if ui.color_edit_button_rgb(&mut scene.render.background).changed() {
-            ed.mark_field("render.background".into());
+        // A `{ mix: ... }` background follows the music: a picker here
+        // would save over it with one colour, so only say so.
+        if scene.render.background_mix.is_some() {
+            ui.label("background: a mix of two colours (edit in the file)");
+        } else {
+            if ui.color_edit_button_rgb(&mut scene.render.background).changed() {
+                ed.mark_field("render.background".into());
+            }
+            ui.label("background");
         }
-        ui.label("background");
     });
     for (name, pal) in &mut scene.palette {
         ui.horizontal(|ui| {

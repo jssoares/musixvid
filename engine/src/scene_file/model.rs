@@ -465,6 +465,8 @@ pub struct Follow {
 pub struct Depth {
     pub fog_density: Value,
     pub fog_color: [f32; 3],
+    /// Optional `{ mix: [a, b], by: v }`: fades `fog_color` (= a) towards b.
+    pub fog_mix: Option<ColorMix>,
     pub size_attenuation: bool,
 }
 
@@ -484,6 +486,27 @@ pub struct Render {
     pub bloom_intensity: Value,
     pub bloom_threshold: Value,
     pub background: [f32; 3],
+    /// Optional `{ mix: [a, b], by: v }`: fades `background` (= a) towards b.
+    pub background_mix: Option<ColorMix>,
+}
+
+/// The bindable part of a scene colour written `{ mix: [a, b], by: v }`.
+/// The first colour `a` stays in the plain colour field (so the colour
+/// pickers keep working on it); this holds the second one and the amount.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorMix {
+    /// Linear RGB reached when `by` is 1.
+    pub to: [f32; 3],
+    /// 0 = the first colour, 1 = `to` (clamped to 0..1).
+    pub by: Value,
+}
+
+impl ColorMix {
+    /// Blend `from` towards `to` by `t` (clamped to 0..1).
+    pub fn blend(from: [f32; 3], to: [f32; 3], t: f32) -> [f32; 3] {
+        let t = t.clamp(0.0, 1.0);
+        [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * t)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -545,6 +568,31 @@ impl Shape {
         matches!(self, Shape::Tree | Shape::Cactus)
     }
 
+    /// How many outlines a plant family has (`variant:` 0..n-1).
+    /// Tree: round, pine, palm, bush, willow, poplar.
+    /// Cactus: saguaro, barrel, prickly pear, organ pipe.
+    pub fn variant_count(self) -> u32 {
+        match self {
+            Shape::Tree => 6,
+            Shape::Cactus => 4,
+            _ => 1,
+        }
+    }
+
+    /// The other plant family, the one `morph` blends towards.
+    pub fn other_plant(self) -> Shape {
+        if self == Shape::Tree { Shape::Cactus } else { Shape::Tree }
+    }
+
+    /// A raw (maybe bound, maybe fractional) variant number as a whole
+    /// variant of this family: rounded down, then wrapped, so
+    /// `{ from: seed, scale: 6 }` picks each of six variants equally often.
+    pub fn variant_index(self, raw: f32) -> u32 {
+        // The small nudge keeps an exact `2` from landing on 1.9999 -> 1.
+        let n = self.variant_count() as i64;
+        ((raw + 1e-4).floor() as i64).rem_euclid(n) as u32
+    }
+
     /// The YAML spelling.
     pub fn name(self) -> &'static str {
         match self {
@@ -568,8 +616,18 @@ pub struct Body {
     pub size: Value,
     /// Degrees, counter-clockwise.
     pub rotation: Value,
-    /// Rim colour (glows additively).
+    /// Rim colour (glows additively). On plants: the crown / cactus body.
     pub color: Color,
+    /// Plants only: trunk colour of trees. `None` = same as `color`.
+    pub trunk_color: Option<Color>,
+    /// Plants only: which outline of the family (see `PlantVariant`).
+    /// `None` = from `sides` like before (tree: below 5 = pine).
+    pub variant: Option<Value>,
+    /// Plants only: 0 = this plant, 1 = the other plant (tree <-> cactus).
+    pub morph: Value,
+    /// Plants only: the other plant's variant that `morph` blends towards.
+    /// `None` = the same number as `variant`.
+    pub morph_variant: Option<Value>,
     /// Inside brightness as a fraction of the rim colour (0 = hollow).
     pub fill: Value,
     /// How much the inside darkens what is behind it (0..1).

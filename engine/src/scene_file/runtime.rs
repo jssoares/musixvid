@@ -468,7 +468,7 @@ impl SceneRuntime {
         let d = &mut scene.depth;
         let depth = DepthState {
             fog_density: eval(&mut d.fog_density, &cx).max(0.0),
-            fog_color: d.fog_color,
+            fog_color: mixed(d.fog_color, &mut d.fog_mix, &cx),
             size_attenuation: d.size_attenuation,
         };
         let f = &mut scene.fields;
@@ -485,7 +485,7 @@ impl SceneRuntime {
             exposure: eval(&mut r.exposure, &cx),
             bloom_intensity: eval(&mut r.bloom_intensity, &cx),
             bloom_threshold: eval(&mut r.bloom_threshold, &cx),
-            background: r.background,
+            background: mixed(r.background, &mut r.background_mix, &cx),
         };
         let p = &mut scene.post;
         let post = PostState {
@@ -875,20 +875,45 @@ fn hsvi(c: &mut Color, cx: &Ctx) -> Hsvi {
     }
 }
 
+/// A scene colour this frame: plain, or faded towards `mix.to` by `mix.by`.
+fn mixed(color: [f32; 3], mix: &mut Option<ColorMix>, cx: &Ctx) -> [f32; 3] {
+    match mix {
+        Some(m) => ColorMix::blend(color, m.to, eval(&mut m.by, cx)),
+        None => color,
+    }
+}
+
+/// Linear RGB times intensity, from a `{ hue, sat, value, intensity }`.
+fn rgb(c: &mut Color, cx: &Ctx) -> [f32; 3] {
+    let c = hsvi(c, cx);
+    let rgb = hsv_to_rgb(c.hue, c.sat.clamp(0.0, 1.0), c.value.max(0.0));
+    let intensity = c.intensity.max(0.0);
+    rgb.map(|x| x * intensity)
+}
+
 /// Evaluate a body at its entity's position. Values that would break the
 /// shape (negative size, < 3 sides) are clamped rather than rejected, since
 /// a binding can wander anywhere.
 fn body(b: &mut Body, pos: Vec3, cx: &Ctx) -> BodyState {
-    let c = hsvi(&mut b.color, cx);
-    let rgb = hsv_to_rgb(c.hue, c.sat.clamp(0.0, 1.0), c.value.max(0.0));
-    let intensity = c.intensity.max(0.0);
+    let color = rgb(&mut b.color, cx);
+    // No trunk colour: the whole plant is `color`, as before.
+    let trunk_color = match &mut b.trunk_color {
+        Some(t) => rgb(t, cx),
+        None => color,
+    };
+    let sides = eval(&mut b.sides, cx).clamp(if b.shape.is_plant() { 0.0 } else { 3.0 }, 32.0);
+    let (variant, morph_variant) = plant_variants(b, sides, cx);
     BodyState {
         shape: b.shape,
         pos,
-        sides: eval(&mut b.sides, cx).clamp(if b.shape.is_plant() { 0.0 } else { 3.0 }, 32.0),
+        sides,
+        trunk_color,
+        variant,
+        morph: eval(&mut b.morph, cx).clamp(0.0, 1.0),
+        morph_variant,
         size: eval(&mut b.size, cx).max(0.0),
         rotation: eval(&mut b.rotation, cx),
-        color: rgb.map(|x| x * intensity),
+        color,
         fill: eval(&mut b.fill, cx).max(0.0),
         shade: eval(&mut b.shade, cx).clamp(0.0, 1.0),
         line_width: eval(&mut b.line_width, cx).clamp(0.0, 1.0),
@@ -896,6 +921,25 @@ fn body(b: &mut Body, pos: Vec3, cx: &Ctx) -> BodyState {
         wobble_speed: eval(&mut b.wobble_speed, cx),
         sphere: b.sphere,
     }
+}
+
+/// Which outline a plant draws (its own family) and which outline of the
+/// other family `morph` blends towards. Without `variant:` a tree keeps the
+/// old rule (sides below 5 = pine, else round) and a cactus is a saguaro.
+fn plant_variants(b: &mut Body, sides: f32, cx: &Ctx) -> (u32, u32) {
+    if !b.shape.is_plant() {
+        return (0, 0);
+    }
+    let raw = match &mut b.variant {
+        Some(v) => eval(v, cx),
+        None if b.shape == Shape::Tree && sides < 5.0 => 1.0, // pine
+        None => 0.0,
+    };
+    let other_raw = match &mut b.morph_variant {
+        Some(v) => eval(v, cx),
+        None => raw,
+    };
+    (b.shape.variant_index(raw), b.shape.other_plant().variant_index(other_raw))
 }
 
 fn vec3(xyz: &mut [Value; 3], cx: &Ctx) -> Vec3 {

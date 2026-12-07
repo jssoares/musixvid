@@ -159,6 +159,9 @@ pub fn hint(path: &str) -> &'static str {
         "line_width" => "Thickness of the outline.",
         "wobble" => "How much the outline wobbles.",
         "wobble_speed" => "How fast the outline wobbles.",
+        "variant" => "Which plant: tree 0 round, 1 pine, 2 palm, 3 bush, 4 willow, 5 poplar; cactus 0 saguaro, 1 barrel, 2 prickly pear, 3 organ pipe.",
+        "morph" => "0 = this plant, 1 = turned into the other plant (tree <-> cactus).",
+        "morph_variant" => "Which of the other plants the morph turns into.",
         "flow_scale" => "Size of the swirling currents that push particles.",
         "flow_speed" => "How quickly the currents change.",
         "flow_strength" => "How hard the currents push.",
@@ -200,6 +203,8 @@ pub fn range(path: &str) -> Option<RangeInclusive<f32>> {
         "flow_scale" => 0.0..=5.0,
         "amplitude" => 0.0..=0.2,
         "sides" => 0.0..=12.0, // 0..2 matter for a cactus
+        "morph" => 0.0..=1.0,
+        "variant" | "morph_variant" => 0.0..=5.0,
         _ => return None,
     })
 }

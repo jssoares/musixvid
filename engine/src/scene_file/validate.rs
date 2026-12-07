@@ -349,7 +349,9 @@ fn body_values(b: &Option<Body>, f: &mut dyn FnMut(&Value, bool)) {
         let c = &b.color;
         [&b.sides, &b.size, &b.rotation, &c.hue, &c.sat, &c.value, &c.intensity]
             .into_iter()
-            .chain([&b.fill, &b.shade, &b.line_width, &b.wobble, &b.wobble_speed])
+            .chain([&b.fill, &b.shade, &b.line_width, &b.wobble, &b.wobble_speed, &b.morph])
+            .chain(b.variant.iter().chain(&b.morph_variant))
+            .chain(b.trunk_color.iter().flat_map(|t| [&t.hue, &t.sat, &t.value, &t.intensity]))
             .for_each(|v| f(v, false));
     }
 }
@@ -412,6 +414,7 @@ fn for_each_value(s: &Scene, f: &mut dyn FnMut(&Value, bool)) {
     [&c.fov, &c.roll, &s.depth.fog_density, &fl.flow_scale, &fl.flow_speed, &fl.flow_strength, &fl.drag]
         .into_iter()
         .chain(&fl.gravity)
+        .chain(r.background_mix.iter().chain(&s.depth.fog_mix).map(|m| &m.by))
         .chain([&r.exposure, &r.bloom_intensity, &r.bloom_threshold, &p.vignette, &p.chromatic, &p.grain, &p.shake])
         .for_each(|v| f(v, false));
     if let Some(l) = &s.lattice {

@@ -410,6 +410,87 @@ fn plants_parse_with_their_own_sides() {
 }
 
 #[test]
+fn plant_variant_morph_and_trunk_default_to_the_old_look() {
+    // No new fields: variant from `sides` (tree below 5 = pine), no morph,
+    // and the trunk the same colour as the rest.
+    let mut rt = runtime(
+        "emitters:\n  - { id: a, body: { shape: tree, color: { hue: 0.3, sat: 1 } } }\n  - { id: b, body: { shape: tree, sides: 3 } }\n  - { id: c, body: { shape: cactus } }\n",
+    );
+    let bodies = rt.evaluate(&frame(0.0, 0.0), 1.0).bodies;
+    assert_eq!([bodies[0].variant, bodies[1].variant, bodies[2].variant], [0, 1, 0]);
+    assert_eq!(bodies[0].trunk_color, bodies[0].color);
+    assert!(bodies.iter().all(|b| b.morph == 0.0));
+    // The morph target defaults to the same number: pine -> barrel.
+    assert_eq!([bodies[0].morph_variant, bodies[1].morph_variant, bodies[2].morph_variant], [0, 1, 0]);
+}
+
+#[test]
+fn plant_variant_morph_and_trunk_parse_and_bind() {
+    let mut rt = runtime(
+        "emitters:
+  - id: e
+    body:
+      shape: tree
+      variant: 5
+      morph: { from: time, scale: 0.5 }
+      morph_variant: 2
+      trunk_color: { hue: 0, sat: 1, value: 1, intensity: 2 }
+  - id: f
+    body: { shape: cactus, variant: 7.5, morph: 3 }
+",
+    );
+    let bodies = rt.evaluate(&frame(1.0, 0.0), 1.0).bodies;
+    let (t, c) = (&bodies[0], &bodies[1]);
+    assert_eq!((t.variant, t.morph_variant), (5, 2));
+    assert!(close(t.morph, 0.5));
+    assert!(close(t.trunk_color[0], 2.0) && close(t.trunk_color[1], 0.0), "red x2: {:?}", t.trunk_color);
+    assert_eq!(t.color, [1.0, 1.0, 1.0], "the crown keeps `color`");
+    // Cactus has 4 variants: 7.5 -> 7 -> 3; the morph target (a tree) is 7 -> 1.
+    assert_eq!((c.variant, c.morph_variant), (3, 1));
+    assert!(close(c.morph, 1.0), "morph is clamped to 0..1");
+}
+
+#[test]
+fn variant_numbers_round_down_and_wrap() {
+    assert_eq!(Shape::Tree.variant_index(2.0), 2);
+    assert_eq!(Shape::Tree.variant_index(2.99), 2);
+    assert_eq!(Shape::Tree.variant_index(6.0), 0);
+    assert_eq!(Shape::Tree.variant_index(-1.0), 5);
+    assert_eq!(Shape::Cactus.variant_index(5.0), 1);
+    // `{ from: seed, scale: 6 }`: seed 0..1 covers every tree variant.
+    let picked: Vec<u32> = (0..60).map(|i| Shape::Tree.variant_index(i as f32 / 60.0 * 6.0)).collect();
+    assert!((0..6).all(|v| picked.contains(&v)));
+}
+
+#[test]
+fn plant_fields_on_other_shapes_are_errors() {
+    let e = errors("sinks:\n  - id: a\n    body: { shape: circle, morph: 0.5 }\n");
+    assert_eq!(e, "scene.yaml:3 sinks[0].body.morph: only for plants (shape: tree or cactus)");
+    let e = errors("emitters:\n  - id: a\n    body: { shape: tree, variant: { from: nope.rms } }\n");
+    assert!(e.contains("nope.rms"), "{e}");
+}
+
+#[test]
+fn background_and_fog_take_a_plain_colour_or_a_mix() {
+    // Plain hex still works.
+    let mut rt = runtime("render: { background: \"#ffffff\" }\ndepth: { fog: { color: [0.5, 0, 0] } }\n");
+    let s = rt.evaluate(&frame(0.0, 0.0), 1.0);
+    assert_eq!((s.render.background, s.depth.fog_color), ([1.0, 1.0, 1.0], [0.5, 0.0, 0.0]));
+
+    // A mix fades from the first colour to the second as `by` goes 0 -> 1.
+    let mut rt = runtime(
+        "render:\n  background: { mix: [[0, 0, 0], [1, 0.5, 0]], by: { from: time, scale: 0.25 } }\ndepth:\n  fog: { color: { mix: [[0, 0, 1], [1, 0, 0]], by: 2 } }\n",
+    );
+    let s = rt.evaluate(&frame(2.0, 0.0), 1.0);
+    assert!(close(s.render.background[0], 0.5) && close(s.render.background[1], 0.25), "{:?}", s.render.background);
+    assert_eq!(s.depth.fog_color, [1.0, 0.0, 0.0], "by is clamped to 1");
+
+    let e = errors("render:\n  background: { mix: [\"#000000\"], by: 0 }\n");
+    assert_eq!(e, "scene.yaml:2 render.background: expected mix: [colour, colour] and by: <value>");
+    assert!(errors("render:\n  background: { mix: [[0, 0, 0], [1, 1, 1]], by: nope.rms }\n").contains("nope.rms"));
+}
+
+#[test]
 fn body_fields_parse_and_bind() {
     let mut rt = runtime(
         "emitters:

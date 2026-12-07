@@ -319,7 +319,23 @@ fn body(p: &mut Parser, entity: &Node, entity_path: &str) -> Option<Body> {
     p.check_keys(
         node,
         &path,
-        &["shape", "sides", "size", "rotation", "color", "fill", "shade", "line_width", "wobble", "wobble_speed", "sphere"],
+        &[
+            "shape",
+            "sides",
+            "size",
+            "rotation",
+            "color",
+            "trunk_color",
+            "variant",
+            "morph",
+            "morph_variant",
+            "fill",
+            "shade",
+            "line_width",
+            "wobble",
+            "wobble_speed",
+            "sphere",
+        ],
     );
     let shape = match get(node, "shape") {
         None => Shape::Circle,
@@ -347,6 +363,19 @@ fn body(p: &mut Parser, entity: &Node, entity_path: &str) -> Option<Body> {
     {
         p.error(n, &join(&path, "sides"), "must be at least 3");
     }
+    // The plant-only fields mean nothing on other shapes: say so rather
+    // than silently ignore them.
+    if !shape.is_plant() {
+        for key in ["trunk_color", "variant", "morph", "morph_variant"] {
+            if let Some(n) = get(node, key) {
+                p.error(n, &join(&path, key), "only for plants (shape: tree or cactus)");
+            }
+        }
+    }
+    let optional = |p: &mut Parser, key: &str| get(node, key).map(|n| p.value(n, &join(&path, key)));
+    let variant = optional(p, "variant");
+    let morph_variant = optional(p, "morph_variant");
+    let trunk_color = get(node, "trunk_color").map(|n| hsvi(p, Some(n), &join(&path, "trunk_color"), 0.0));
     // Only the blob morphs unless asked: it is what makes it a blob.
     let wobble = if shape == Shape::Blob { 0.15 } else { 0.0 };
     Some(Body {
@@ -355,6 +384,10 @@ fn body(p: &mut Parser, entity: &Node, entity_path: &str) -> Option<Body> {
         size: val(p, node, "size", &path, 0.05),
         rotation: val(p, node, "rotation", &path, 0.0),
         color: hsvi(p, get(node, "color"), &join(&path, "color"), 0.0),
+        trunk_color,
+        variant,
+        morph: val(p, node, "morph", &path, 0.0),
+        morph_variant,
         fill: val(p, node, "fill", &path, 0.0),
         shade: val(p, node, "shade", &path, 0.0),
         line_width: val(p, node, "line_width", &path, 0.1),
@@ -586,14 +619,14 @@ fn follow(p: &mut Parser, node: &Node) -> Follow {
 }
 
 fn depth(p: &mut Parser, node: Option<&Node>) -> Depth {
-    let mut d = Depth { fog_density: Value::constant(0.0), fog_color: [0.0; 3], size_attenuation: false };
+    let mut d = Depth { fog_density: Value::constant(0.0), fog_color: [0.0; 3], fog_mix: None, size_attenuation: false };
     let Some(node) = node else { return d };
     p.check_keys(node, "depth", &["fog", "size_attenuation"]);
     if let Some(fog) = get(node, "fog") {
         p.check_keys(fog, "depth.fog", &["density", "color"]);
         d.fog_density = val(p, fog, "density", "depth.fog", 0.0);
         if let Some(c) = get(fog, "color") {
-            d.fog_color = p.color(c, "depth.fog.color");
+            (d.fog_color, d.fog_mix) = scene_color(p, c, "depth.fog.color");
         }
     }
     if let Some(n) = get(node, "size_attenuation") {
@@ -643,13 +676,37 @@ fn render(p: &mut Parser, node: Option<&Node>) -> Render {
     p.check_keys(node, "render", &["particle", "exposure", "bloom", "background"]);
     let bloom = get(node, "bloom").unwrap_or(&empty);
     p.check_keys(bloom, "render.bloom", &["intensity", "threshold"]);
+    let (background, background_mix) = match get(node, "background") {
+        Some(n) => scene_color(p, n, "render.background"),
+        None => ([0.0; 3], None),
+    };
     Render {
         particle: get(node, "particle").map(|n| p.text(n, "render.particle")).unwrap_or_else(|| "points".into()),
         exposure: val(p, node, "exposure", "render", 1.0),
         bloom_intensity: val(p, bloom, "intensity", "render.bloom", 0.8),
         bloom_threshold: val(p, bloom, "threshold", "render.bloom", 1.0),
-        background: get(node, "background").map(|n| p.color(n, "render.background")).unwrap_or([0.0; 3]),
+        background,
+        background_mix,
     }
+}
+
+/// A plain colour (`"#hex"` / `[r, g, b]`), or `{ mix: [a, b], by: v }`
+/// that fades from colour a to colour b as the value goes 0 -> 1.
+fn scene_color(p: &mut Parser, node: &Node, path: &str) -> ([f32; 3], Option<ColorMix>) {
+    if !matches!(node.kind, Kind::Map(_)) {
+        return (p.color(node, path), None);
+    }
+    p.check_keys(node, path, &["mix", "by"]);
+    let pair = match get(node, "mix").map(|n| &n.kind) {
+        Some(Kind::Seq(s)) if s.len() == 2 => Some((p.color(&s[0], path), p.color(&s[1], path))),
+        _ => None,
+    };
+    let Some((from, to)) = pair else {
+        p.error(node, path, "expected mix: [colour, colour] and by: <value>");
+        return ([0.0; 3], None);
+    };
+    let by = val(p, node, "by", path, 0.0);
+    (from, Some(ColorMix { to, by }))
 }
 
 fn post(p: &mut Parser, node: Option<&Node>) -> Post {

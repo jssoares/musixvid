@@ -76,6 +76,19 @@ pub(super) fn body(ui: &mut Ui, ed: &mut Ed, p: &str, yaml: &str, b: &mut Option
         value(ui, ed, "line width", &format!("{p}.line_width"), &mut b.line_width);
         value(ui, ed, "wobble", &format!("{p}.wobble"), &mut b.wobble);
         value(ui, ed, "wobble speed", &format!("{p}.wobble_speed"), &mut b.wobble_speed);
+        if b.shape.is_plant() {
+            if let Some(v) = &mut b.variant {
+                value(ui, ed, "variant", &format!("{p}.variant"), v);
+            }
+            value(ui, ed, "morph", &format!("{p}.morph"), &mut b.morph);
+            if let Some(v) = &mut b.morph_variant {
+                value(ui, ed, "morph variant", &format!("{p}.morph_variant"), v);
+            }
+            if let Some(t) = &mut b.trunk_color {
+                ui.label("trunk");
+                hsvi(ui, ed, &format!("{p}.trunk_color"), t);
+            }
+        }
     });
 }
 
@@ -131,6 +144,18 @@ pub(super) fn position(ui: &mut Ui, ed: &mut Ed, path: &str, p: &mut Position) {
 
 /// A colour picker for a linear-RGB colour (egui shows it as sRGB).
 pub(super) fn color(ui: &mut Ui, ed: &mut Ed, label: &str, path: &str, rgb: &mut [f32; 3]) {
+    color_or_mix(ui, ed, label, path, rgb, None);
+}
+
+/// A scene colour that may be a `{ mix: [a, b], by: v }`. Mixed, the picker
+/// is hidden (saving it would overwrite the mix with one colour); the
+/// fade amount is still shown and editable.
+pub(super) fn color_or_mix(ui: &mut Ui, ed: &mut Ed, label: &str, path: &str, rgb: &mut [f32; 3], mix: Option<&mut ColorMix>) {
+    if let Some(m) = mix {
+        ui.label(format!("{label}: a mix of two colours (edit in the file)")).on_hover_text(path);
+        value(ui, ed, &format!("{label} mix"), &format!("{path}.by"), &mut m.by);
+        return;
+    }
     let dirty = ed.insp.is_dirty(path);
     ui.horizontal(|ui| {
         ui.label(label_text(label, dirty)).on_hover_text(path);
