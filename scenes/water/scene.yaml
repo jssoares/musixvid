@@ -43,9 +43,9 @@
 # grows there. Moss lines the shore (0.6 .. 1.0 out), trees stand on the
 # lower slopes (0.65 .. 1.35), cacti on the drier ground further up (1.45 .. 2.2).
 #
-# Engine limits used: 31 of 32 emitters, 8 of 8 sinks, 7 of 8 vortices
+# Engine limits (peak over the whole song): 31 of 32 emitters, 8 of 8 sinks, 6 of 8 vortices
 # (cacti are zero-strength vortices: a body without using an emitter),
-# 30 of 48 bodies.
+# 29 of 48 bodies.
 
 camera:
   projection: perspective
@@ -188,9 +188,9 @@ emitters:
     pos: { around: cloud-a, radius: 0 }
     bursts: { on: bass, count: { mul: [{ from: velocity, range: [0.3, 1.0] }, { mass: cloud-a, clamp: [0, 1], range: [0, 700] }] } }
     direction: [0, 0, -1]         # straight down
-    spread: 8
-    speed: [1.1, 1.5]
-    life: [0.8, 1.1]              # roughly long enough to reach the sea
+    spread: 14                    # a wider shower under the bigger cloud
+    speed: [1.4, 1.8]
+    life: [1.2, 1.5]              # roughly long enough to fall the ~1.7 to the sea
     size: 1.6
     shape: drop
     weight: 0
@@ -199,9 +199,9 @@ emitters:
     pos: { around: cloud-b, radius: 0 }
     bursts: { on: bass, count: { mul: [{ from: velocity, range: [0.3, 1.0] }, { mass: cloud-b, clamp: [0, 1], range: [0, 700] }] } }
     direction: [0, 0, -1]
-    spread: 8
-    speed: [1.1, 1.5]
-    life: [0.8, 1.1]
+    spread: 14
+    speed: [1.4, 1.8]
+    life: [1.2, 1.5]
     size: 1.6
     shape: drop
     weight: 0
@@ -210,9 +210,9 @@ emitters:
     pos: { around: cloud-c, radius: 0 }
     bursts: { on: bass, count: { mul: [{ from: velocity, range: [0.3, 1.0] }, { mass: cloud-c, clamp: [0, 1], range: [0, 700] }] } }
     direction: [0, 0, -1]
-    spread: 8
-    speed: [1.1, 1.5]
-    life: [0.8, 1.1]
+    spread: 14
+    speed: [1.4, 1.8]
+    life: [1.2, 1.5]
     size: 1.6
     shape: drop
     weight: 0
@@ -221,9 +221,9 @@ emitters:
     pos: { around: cloud-d, radius: 0 }
     bursts: { on: bass, count: { mul: [{ from: velocity, range: [0.3, 1.0] }, { mass: cloud-d, clamp: [0, 1], range: [0, 700] }] } }
     direction: [0, 0, -1]
-    spread: 8
-    speed: [1.1, 1.5]
-    life: [0.8, 1.1]
+    spread: 14
+    speed: [1.4, 1.8]
+    life: [1.2, 1.5]
     size: 1.6
     shape: drop
     weight: 0
@@ -317,57 +317,112 @@ emitters:
     color: { hue: { from: rainfall, range: [0.22, 0.28] }, sat: 0.95, value: 1.0, intensity: { from: rainfall, range: [0.45, 0.75] } }
 
 # ---------------------------------------------------------------------------
-# CLOUDS (condensation): four clouds that catch the rising vapour, swell and
-# darken to grey as they fill, and let go on bass hits (then they're pale
-# white again). Lumpy, soft and matt: no glow, unlike the sun. Each glides
-# from far ahead (y = 7) to behind the camera (y = -3) over 10 bars, then
-# quietly starts again far ahead (the jump back happens out of sight).
+# CLOUDS (condensation): four big cumulus clouds that catch the rising
+# vapour, swell and darken from white to grey as they fill, and let go on
+# bass hits (then they're white again). Matt: no glow, unlike the sun.
+# Each glides from far ahead (y = 7) to behind the camera (y = -3) over 10
+# bars, then quietly starts again far ahead (out of sight). Gusts (the
+# `wind` signal) push them sideways, into each other now and then.
+# `merge: true`: a passing cloud (spawners below) that touches one of these
+# is swallowed by it, which then holds its vapour and grows. Two of these
+# fixed clouds never swallow each other: they bump apart instead.
+# (The engine's "touching" test is a circle of radius `size` round each
+# cloud; a cloud is wider than tall, so above and below it is generous.)
+# Each has its own outline (`variant`: 0 cumulus, 1 towering, 2 flat,
+# 3 twin heaps). Up at z 1.5-1.9, above the hills.
 sinks:
   - id: cloud-a
-    pos: [-0.7, { lfo: saw, period: 10bars, phase: 0.0, range: [7, -3] }, 1.05]
+    pos:
+      # across the valley, pushed about by gusts (stronger with more wind)
+      valley: { sum: [-0.8, { mul: [{ lfo: noise, period: 6bars, phase: 0.0, range: [-1, 1] }, { from: wind, range: [0.2, 0.7] }] }] }
+      y: { lfo: saw, period: 10bars, phase: 0.0, range: [7, -3] }
+      z: 1.6
     strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }   # pulls harder as it fills
-    radius: 0.9
+    radius: 1.2
     absorb: true
     hold: 12                      # caught vapour stays at most 12 s
     # Rain: a bass hit opens the cloud and the caught vapour falls out.
     release: { when: { hits: bass, above: 0.35 }, force: 0.4 }
-    body: &cloud
-      shape: blob
-      size: { sum: [0.12, { from: mass, clamp: [0, 1], range: [0, 0.2] }] }   # grows with what it holds
-      color:
-        hue: 0.6
-        sat: { from: mass, clamp: [0, 1], range: [0.02, 0.1] }
-        value: { from: mass, clamp: [0, 1], range: [0.95, 0.5] }    # white when empty, grey when full
-        intensity: 0.75           # stays below the bloom threshold: no glow
-      fill: 0.85
-      line_width: 0.12
-      shade: { from: mass, clamp: [0, 1], range: [0.15, 0.6] }      # a full cloud blocks more sky
-      wobble: 0.3                 # lumpy
-      wobble_speed: 0.08
+    merge: true                   # swallows the passing clouds it touches
+    body:
+      shape: cloud
+      variant: 0                    # 0 cumulus
+      size: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.4] }] }   # half its width; grows with what it holds
+      color: { hue: 0.6, sat: { from: mass, clamp: [0, 1], range: [0.02, 0.08] }, value: { from: mass, clamp: [0, 1], range: [0.95, 0.55] }, intensity: 0.8 }
+      fill: 0.9
+      line_width: 0               # no outline: a soft edge
+      shade: { from: mass, clamp: [0, 1], range: [0.55, 0.85] }   # hides the sky; a full cloud more
+      wobble: 0.25                # the puffs billow
+      wobble_speed: 0.06
   - id: cloud-b
-    pos: [0.5, { lfo: saw, period: 10bars, phase: 0.25, range: [7, -3] }, 1.2]
-    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }
-    radius: 0.9
+    pos:
+      # across the valley, pushed about by gusts (stronger with more wind)
+      valley: { sum: [0.6, { mul: [{ lfo: noise, period: 6bars, phase: 0.3, range: [-1, 1] }, { from: wind, range: [0.2, 0.7] }] }] }
+      y: { lfo: saw, period: 10bars, phase: 0.25, range: [7, -3] }
+      z: 1.8
+    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }   # pulls harder as it fills
+    radius: 1.2
     absorb: true
-    hold: 12
+    hold: 12                      # caught vapour stays at most 12 s
+    # Rain: a bass hit opens the cloud and the caught vapour falls out.
     release: { when: { hits: bass, above: 0.35 }, force: 0.4 }
-    body: *cloud
+    merge: true                   # swallows the passing clouds it touches
+    body:
+      shape: cloud
+      variant: 1                    # 1 towering
+      size: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.4] }] }   # half its width; grows with what it holds
+      color: { hue: 0.6, sat: { from: mass, clamp: [0, 1], range: [0.02, 0.08] }, value: { from: mass, clamp: [0, 1], range: [0.95, 0.55] }, intensity: 0.8 }
+      fill: 0.9
+      line_width: 0               # no outline: a soft edge
+      shade: { from: mass, clamp: [0, 1], range: [0.55, 0.85] }   # hides the sky; a full cloud more
+      wobble: 0.25                # the puffs billow
+      wobble_speed: 0.06
   - id: cloud-c
-    pos: [-0.2, { lfo: saw, period: 10bars, phase: 0.5, range: [7, -3] }, 0.95]
-    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }
-    radius: 0.9
+    pos:
+      # across the valley, pushed about by gusts (stronger with more wind)
+      valley: { sum: [-0.1, { mul: [{ lfo: noise, period: 6bars, phase: 0.55, range: [-1, 1] }, { from: wind, range: [0.2, 0.7] }] }] }
+      y: { lfo: saw, period: 10bars, phase: 0.5, range: [7, -3] }
+      z: 1.5
+    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }   # pulls harder as it fills
+    radius: 1.2
     absorb: true
-    hold: 12
+    hold: 12                      # caught vapour stays at most 12 s
+    # Rain: a bass hit opens the cloud and the caught vapour falls out.
     release: { when: { hits: bass, above: 0.35 }, force: 0.4 }
-    body: *cloud
+    merge: true                   # swallows the passing clouds it touches
+    body:
+      shape: cloud
+      variant: 2                    # 2 flat
+      size: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.4] }] }   # half its width; grows with what it holds
+      color: { hue: 0.6, sat: { from: mass, clamp: [0, 1], range: [0.02, 0.08] }, value: { from: mass, clamp: [0, 1], range: [0.95, 0.55] }, intensity: 0.8 }
+      fill: 0.9
+      line_width: 0               # no outline: a soft edge
+      shade: { from: mass, clamp: [0, 1], range: [0.55, 0.85] }   # hides the sky; a full cloud more
+      wobble: 0.25                # the puffs billow
+      wobble_speed: 0.06
   - id: cloud-d
-    pos: [1.0, { lfo: saw, period: 10bars, phase: 0.75, range: [7, -3] }, 1.1]
-    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }
-    radius: 0.9
+    pos:
+      # across the valley, pushed about by gusts (stronger with more wind)
+      valley: { sum: [1.0, { mul: [{ lfo: noise, period: 6bars, phase: 0.8, range: [-1, 1] }, { from: wind, range: [0.2, 0.7] }] }] }
+      y: { lfo: saw, period: 10bars, phase: 0.75, range: [7, -3] }
+      z: 1.7
+    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }   # pulls harder as it fills
+    radius: 1.2
     absorb: true
-    hold: 12
+    hold: 12                      # caught vapour stays at most 12 s
+    # Rain: a bass hit opens the cloud and the caught vapour falls out.
     release: { when: { hits: bass, above: 0.35 }, force: 0.4 }
-    body: *cloud
+    merge: true                   # swallows the passing clouds it touches
+    body:
+      shape: cloud
+      variant: 3                    # 3 twin heaps
+      size: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.4] }] }   # half its width; grows with what it holds
+      color: { hue: 0.6, sat: { from: mass, clamp: [0, 1], range: [0.02, 0.08] }, value: { from: mass, clamp: [0, 1], range: [0.95, 0.55] }, intensity: 0.8 }
+      fill: 0.9
+      line_width: 0               # no outline: a soft edge
+      shade: { from: mass, clamp: [0, 1], range: [0.55, 0.85] }   # hides the sky; a full cloud more
+      wobble: 0.25                # the puffs billow
+      wobble_speed: 0.06
 
 # ---------------------------------------------------------------------------
 # WIND: a slow whirlwind ahead that the vocals spin up.
@@ -380,36 +435,42 @@ vortices:
 
 spawners:
   # Extra clouds rolling in on strong bass hits, wherever they land across
-  # the sky. (The engine can't make spawned clouds rain on cue yet, so they
-  # just gather vapour and carry it off behind us.)
+  # the sky. They drift towards the other clouds (`attract`: the pull of
+  # each other cloud's `strength`) and MERGE: when two touch, the bigger
+  # one swallows the smaller and keeps its vapour, so clouds clump into
+  # bigger clouds. (The engine can't make spawned clouds rain or let go
+  # on cue yet: what they hold goes into the cloud that swallows them, or
+  # behind us with them.)
   - id: passing-clouds
     on: bass
     threshold: 0.4
-    cooldown: 2bars
+    cooldown: 1bar
     max: 4
     when_full: skip
     life: 10bars
     make: sink
     template:
-      pos: [{ from: seed, range: [-1.4, 1.4] }, { from: age, range: [7, -3] }, { from: seed2, range: [0.9, 1.4] }]
+      pos:
+        valley: { sum: [{ from: seed, range: [-1.5, 1.5] }, { mul: [{ lfo: noise, period: 5bars, range: [-1, 1] }, { from: wind, range: [0.2, 0.7] }] }] }
+        y: { from: age, range: [7, -3] }
+        z: { from: seed2, range: [1.45, 1.9] }
       strength: { sum: [0.4, { from: mass, clamp: [0, 1], range: [0, 0.6] }] }
-      radius: 0.8
+      radius: 1.0
       absorb: true
-      hold: 12
+      hold: 12                    # (spawned clouds can't `release` yet: they carry it off)
+      attract: 0.06               # drifts towards the other clouds...
+      merge: true                 # ...and merges with them when they touch
       body:
-        shape: blob
+        shape: cloud
+        variant: { from: seed, scale: 40 }   # any of the 4 outlines
         # grows in from nothing over the first 5 % of its life
-        size: { mul: [{ sum: [{ from: strength, range: [0.08, 0.14] }, { from: mass, clamp: [0, 1], range: [0, 0.18] }] }, { from: age, range: [0, 20], clamp: [0, 1] }] }
-        color:
-          hue: 0.6
-          sat: { from: mass, clamp: [0, 1], range: [0.02, 0.1] }
-          value: { from: mass, clamp: [0, 1], range: [0.95, 0.5] }
-          intensity: 0.7
-        fill: 0.85
-        line_width: 0.12
-        shade: { from: mass, clamp: [0, 1], range: [0.15, 0.6] }
-        wobble: 0.3
-        wobble_speed: 0.08
+        size: { mul: [{ sum: [{ from: seed2, range: [0.3, 0.45] }, { from: mass, clamp: [0, 1], range: [0, 0.3] }] }, { from: age, range: [0, 20], clamp: [0, 1] }] }
+        color: { hue: 0.6, sat: { from: mass, clamp: [0, 1], range: [0.02, 0.08] }, value: { from: mass, clamp: [0, 1], range: [0.95, 0.55] }, intensity: 0.75 }
+        fill: 0.9
+        line_width: 0
+        shade: { from: mass, clamp: [0, 1], range: [0.55, 0.85] }
+        wobble: 0.25
+        wobble_speed: 0.07
 
   # TREES on the lower slopes either side, never on the sea (the valley
   # floor reaches 0.5 out; trees start at 0.65). A new tree on every bar on
@@ -448,7 +509,7 @@ spawners:
         # 2 palm, 3 bush, 4 willow, 5 poplar (see Bodies > variant in the docs).
         variant: { from: seed, scale: 60 }   # x60 then wrap: the kind does not follow the position
         size: { mul: [
-          { from: seed2, range: [0.04, 0.11] },                  # small bushes .. big trees
+          { from: seed2, range: [0.11, 0.28] },                  # small bushes .. big trees (up to ~0.55 tall)
           { sum: [0.5, { from: growth, scale: 0.35 }, { accumulate: { hits: bass }, scale: 0.025, clamp: [0, 0.15] }] },
           { from: age, range: [0, 20], clamp: [0, 1] } ] }       # grows in from nothing at first
         color:
@@ -510,7 +571,7 @@ spawners:
         variant: { from: seed, scale: 40 }  # x40 then wrap: the kind does not follow the position
         sides: { from: seed2, range: [0, 2] }
         size: { mul: [
-          { from: seed2, range: [0.035, 0.07] },
+          { from: seed2, range: [0.09, 0.18] },                  # about as tall as a small tree
           { sum: [0.5, { from: sunshine, scale: 0.4 }, { accumulate: { from: mix.rms, curve: 2 }, scale: 0.02, clamp: [0, 0.1] }] },
           { from: age, range: [0, 20], clamp: [0, 1] } ] }
         color:
@@ -537,11 +598,17 @@ spawners:
       radius: 0.1
       body: *cactus
 
-  # A RIVER coming down a side valley on the left into the sea: its source
-  # rides with the land high on the slope; the water runs downhill (towards
-  # the valley, and down) while the headwind keeps it moving with the land.
-  # Fuller as the rain adds up; it glints on drum hits. Pale and bright,
-  # like the sea's highlights: plain blue would vanish on the blue sky.
+  # A RIVER coming down a side valley on the left into the sea. It is
+  # painted ONTO the land: the emitter runs down the slope over and over
+  # (from 1.75 out, high on the mountain, to 0.55 out, the shore just
+  # beyond the sea) with `ground:` keeping it on the ground the whole way,
+  # and every drop it leaves rides with the land (like the moss), so the
+  # river can't float above or sink into the hill. Each run takes two beats:
+  # a bright head racing downhill, like water flowing. The course bows a
+  # little (y = s - s^2 of the run) so it isn't a ruler-straight line.
+  # Pale cyan-white and bright, so it stands out on both the green slope
+  # and the blue sky (the engine adds light: dark blue would vanish).
+  # Wider and brighter as the rain adds up; it glints on drum hits.
   - id: river
     on: bar
     cooldown: 8bars
@@ -550,18 +617,21 @@ spawners:
     life: 7bars
     make: emitter
     template:
-      pos: { valley: -1.75, y: { from: age, range: [5.6, -1.4] }, ground: 0.02 }
-      rate: { sum: [90, { from: rainfall, range: [0, 160] }] }
-      bursts: { on: drums, count: { from: velocity, range: [0, 15] } }
-      # 0.4 towards the sea, 0.5 towards us (= the land's speed), a little down the slope
-      direction: [0.4, -0.5, -0.12]
-      spread: 4
-      speed: 0.65
-      life: [4.5, 6.0]            # about long enough to reach the shore
-      size: 0.55
+      pos:
+        valley: { lfo: saw, period: 2beats, range: [-1.75, -0.55] }
+        # rides with the land, plus the gentle bow of the course
+        y: { sum: [{ from: age, range: [5.6, -1.4] }, { mul: [{ lfo: saw, period: 2beats }, { lfo: saw, period: 2beats, range: [1, 0] }, 0.6] }] }
+        ground: 0.015
+      rate: { sum: [500, { from: rainfall, range: [0, 400] }] }
+      bursts: { on: drums, count: { from: velocity, range: [0, 40] } }
+      direction: [0, -1, 0]       # at the land's speed: each drop stays where it fell
+      spread: { from: rainfall, range: [1, 3] }   # a touch wider as the rain adds up (kept small so drops stay on the ground)
+      speed: 0.5
+      life: [2.0, 3.0]            # a little longer than one run, so the course stays drawn
+      size: 0.9
       shape: dot
       weight: 0
-      color: { hue: 0.52, sat: 0.4, value: 1.0, intensity: { sum: [0.8, { hits: drums, envelope: [0.005, 0.1], range: [0, 1.4] }] } }
+      color: { hue: 0.52, sat: 0.25, value: 1.0, intensity: { sum: [1.1, { hits: drums, envelope: [0.005, 0.1], range: [0, 1.2] }] } }
 
   # A BIRD drifting across the sky, left to right, on a vocal phrase:
   # a little pale chevron with a slight flap. (Light, not dark: the engine
