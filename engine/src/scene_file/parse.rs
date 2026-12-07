@@ -476,7 +476,7 @@ fn spin(p: &mut Parser, node: &Node) -> Spin {
 fn moves(p: &mut Parser, node: &Node) -> Moves {
     let path = "camera.moves";
     p.entries(node, path);
-    let keys = ["steer_by", "sensitivity", "compare_over", "every", "turn_time", "views", "tilt", "swing", "roll", "shift", "calm_with", "calmness", "flat", "spin"];
+    let keys = ["steer_by", "sensitivity", "compare_over", "every", "turn_time", "views", "tilt", "swing", "roll", "shift", "calm_with", "calmness", "flat", "across", "spin"];
     p.check_keys(node, path, &keys);
     let mut m = Moves::default();
     let num = |p: &mut Parser, key: &str, x: &mut f32| {
@@ -489,6 +489,7 @@ fn moves(p: &mut Parser, node: &Node) -> Moves {
     num(p, "turn_time", &mut m.turn_time);
     num(p, "calmness", &mut m.calmness);
     num(p, "flat", &mut m.flat);
+    num(p, "across", &mut m.across);
     m.spin = get(node, "spin").map(|n| spin(p, n));
     if let Some(n) = get(node, "steer_by") {
         // `stereo` = the mix, `bass stereo` = that voice, `none` = off.

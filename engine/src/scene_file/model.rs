@@ -325,6 +325,10 @@ pub struct Moves {
     pub shift: Value,
     /// Share of the time to spend in a flat home view (0..1).
     pub flat: f32,
+    /// Landscape output only: turn the picture this many degrees, one way
+    /// then the other on each homecoming (0 = off, 90 = stream crosses
+    /// the screen sideways).
+    pub across: f32,
     /// `spin`: full turns on big moments. None = off.
     pub spin: Option<Spin>,
     /// Calm passages move less (`calm_with: energy`).
@@ -387,6 +391,7 @@ impl Default for Moves {
             roll: v(70.0, "roll"),
             shift: v(0.9, "shift"),
             flat: 0.6,
+            across: 0.0,
             spin: None,
             calm_with_energy: true,
             calmness: 0.8,

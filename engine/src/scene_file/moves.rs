@@ -24,8 +24,9 @@ use crate::frame::FrameContext;
 const PAN_NOW: f32 = 0.5;
 
 /// The glide's dials (0 = top-down home):
-/// [banked lane -1..1, banked side 0..1, straight lane -1..1, edge-on 0..1].
-type Pose = [f32; 4];
+/// [banked lane -1..1, banked side 0..1, straight lane -1..1, edge-on -1..1,
+/// sideways home -1..1 (which way `across` turns the picture)].
+type Pose = [f32; 5];
 
 /// Smoothers, the current view and the last change. Kept between frames.
 #[derive(Debug, Default, Clone)]
@@ -77,6 +78,9 @@ pub struct MovesNow {
     pub spin: f32,
     /// Spin orbit, degrees (0 unless `spin.orbit`).
     pub spin_orbit: f32,
+    /// Sideways home: -1 / 1, which way `across` turns the picture
+    /// (alternates each time it comes home).
+    pub across: f32,
 }
 
 impl MovesNow {
@@ -95,8 +99,10 @@ impl MovesNow {
     /// look, roll], degrees (look in scene units). Banked: swing, tilt and
     /// roll. Straight: a quarter-turn roll, level. Edge-on: a quarter turn
     /// down, level with the grid. Spins add on top.
-    pub fn turn(&self, swing: f32, tilt: f32, shift: f32, roll: f32) -> [f32; 4] {
-        let r = roll * self.bank_lane + 90.0 * self.straight;
+    /// `across` (degrees) turns everything sideways, e.g. 90 so the stream
+    /// crosses a landscape screen instead of running down it.
+    pub fn turn(&self, swing: f32, tilt: f32, shift: f32, roll: f32, across: f32) -> [f32; 4] {
+        let r = roll * self.bank_lane + 90.0 * self.straight + across * self.across;
         // WHY tilt follows the side's sign but swing and shift don't: with the
         // orbit's z axis, elevation is the camera's screen-sideways move and
         // the angle its screen-up/down move. Mirror leans must mirror on screen.
@@ -190,6 +196,10 @@ impl MovesState {
             self.away_time[usize::from(self.side > 0)] += f64::from(dt);
         }
 
+        // Start sideways one way; each homecoming flips it.
+        if self.slot.is_none() && m.across != 0.0 {
+            (self.aim[4], self.from[4]) = (1.0, 1.0);
+        }
         // Decide only on the first frame of each slot (bar line etc.).
         let slot = grid.cycles(m.every, t).floor() as i64;
         if self.slot != Some(slot) {
@@ -207,7 +217,7 @@ impl MovesState {
             }
             None => (0.0, 0.0),
         };
-        MovesNow { bank_lane: p[0] * scale, bank_side: p[1] * scale, straight: p[2], edge: p[3], spin, spin_orbit }
+        MovesNow { bank_lane: p[0] * scale, bank_side: p[1] * scale, straight: p[2], edge: p[3], spin, spin_orbit, across: p[4] }
     }
 
     /// One decision per slot: leave home for the leaning side, or come home.
@@ -235,7 +245,9 @@ impl MovesState {
             let want = if l + r > 8.0 && mine > 0.55 * (l + r) { -want } else { want };
             self.side = want;
             let d = want as f32;
-            if straight { [0.0, 0.0, d, 0.0] } else { [d, d.abs(), 0.0, 0.0] }
+            // Excursions keep the current sideways direction.
+            let a = self.aim[4];
+            if straight { [0.0, 0.0, d, 0.0, a] } else { [d, d.abs(), 0.0, 0.0, a] }
         } else {
             // Away: come home when the lean fades or flips (always via the
             // middle), or after a few slots anyway.
@@ -260,7 +272,9 @@ impl MovesState {
                 self.edge_visits += 1;
                 if self.edge_visits % 2 == 1 { 1.0 } else { -1.0 }
             };
-            [0.0, 0.0, 0.0, tip]
+            // WHY flip: a sideways stream always flowing one way would favour
+            // one side; alternating keeps both even.
+            [0.0, 0.0, 0.0, tip, -self.aim[4]]
         };
         self.held = 0;
         self.from = self.pose_at(m.turn_time, t);
@@ -355,6 +369,31 @@ mod tests {
         out
     }
 
+    /// `across` flips the sideways direction on each homecoming, so a
+    /// landscape stream flows each way for about the same time.
+    #[test]
+    fn across_alternates_evenly() {
+        let m = Moves { calmness: 0.0, across: 90.0, flat: 0.6, turn_time: 0.5, ..moves() };
+        let (grid, events) = (Grid::fixed(120.0, 4), HashMap::new());
+        let mut st = MovesState::default();
+        let (mut ways, mut flips, mut last) = ([0.0f64; 2], 0, 1.0f32);
+        for i in 0..(240 * 30) {
+            let t = i as f64 / 30.0;
+            // The sound swings left and right every 3 s.
+            let pan = if (t / 3.0) as i64 % 2 == 0 { 0.3 } else { -0.3 };
+            let r = st.step(&m, &frame(t, 1.0 / 30.0, pan, 1.0), &grid, &events);
+            if r.across.abs() > 0.9 {
+                ways[usize::from(r.across > 0.0)] += 1.0 / 30.0;
+                if r.across.signum() != last {
+                    (flips, last) = (flips + 1, r.across.signum());
+                }
+            }
+        }
+        assert!(flips >= 4, "flips {flips}");
+        let share = ways[1] / (ways[0] + ways[1]);
+        assert!((0.35..0.65).contains(&share), "{ways:?}");
+    }
+
     #[test]
     fn leans_choose_left_centre_right() {
         let m = Moves { calmness: 0.0, ..moves() };
@@ -434,7 +473,7 @@ mod tests {
     fn entry_edge(n: MovesNow) -> Vec3 {
         use crate::camera::{Camera, Projection};
         use glam::Quat;
-        let [angle, elev, shift, roll] = n.turn(25.0, 35.0, 0.9, 70.0);
+        let [angle, elev, shift, roll] = n.turn(25.0, 35.0, 0.9, 70.0, 0.0);
         let (a, e) = (angle.to_radians(), elev.to_radians());
         // The same orbit maths as `runtime::position_turned` (axis z).
         let centre = Vec3::new(0.0, 0.3, 0.0);

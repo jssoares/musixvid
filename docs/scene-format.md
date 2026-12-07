@@ -81,6 +81,7 @@ camera:
     roll: 70                # banked: degrees of bank, so the stream enters from that side
     shift: 0.9              # banked: sideways look offset
     flat: 0.6               # share of the time at home (0..0.95)
+    across: 90              # landscape only: turn the picture sideways, flipping way on each homecoming (0 = off)
     calm_with: energy       # energy | none: calm passages bank less
     calmness: 0.8           # 0 = ignore the feel, 1 = calm passages hardly move
     spin:                   # optional: full 360° turns on big moments

@@ -361,7 +361,9 @@ impl SceneRuntime {
             Some(m) => {
                 // Straight across: level, with a full quarter-turn roll.
                 let (swing, tilt, shift, roll) = (eval(&mut m.swing, &cx), eval(&mut m.tilt, &cx), eval(&mut m.shift, &cx), eval(&mut m.roll, &cx));
-                moves.turn(swing, tilt, shift, roll)
+                // Sideways only when the output is wider than tall.
+                let across = if cx.aspect > 1.0 { m.across } else { 0.0 };
+                moves.turn(swing, tilt, shift, roll, across)
             }
             None => [0.0; 4],
         };
