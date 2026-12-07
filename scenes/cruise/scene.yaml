@@ -25,7 +25,7 @@ camera:
   moves:
     steer_by: stereo
     views: [top_down, edge_on, banked, straight]
-    every: 2bars         # changes start on a bar line, at most every 2 bars
+    every: 1bar          # changes start on a bar line
     turn_time: 4
     tilt: 35
     swing: 25
