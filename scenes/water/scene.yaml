@@ -1,0 +1,461 @@
+# Water cycle: flying low over a sea, past mountain islands, under clouds.
+# Uses only generic signals, so it runs on any track.
+#
+# How the music drives the water cycle:
+#   mix    -> the sun's warmth: how much vapour rises off the sea
+#   bass   -> rain: every bass hit makes the clouds let go and rain
+#             (heavier hits and fuller clouds = heavier rain);
+#             strong bass hits also bring new clouds in from the distance
+#   tempo  -> our flying speed: sea, clouds and mountains all pass at the
+#             same pace, a quarter of a unit per beat
+#   other  -> wind: the breeze over the sea (the flow field)
+#   vocals -> a slow whirlwind that stirs the air ahead
+#   drums  -> a glint on the sea surface on each hit
+#
+# Geometry (different from the space scenes!):
+#   x = left / right, y = AHEAD (into the distance), z = UP (altitude).
+#   The sea is the flat grid at z = 0. The camera sits a little above the
+#   sea, behind the action, looking ahead and slightly down, so the sea
+#   recedes to a horizon. Everything (clouds, mountains) glides towards the
+#   camera, which itself never moves: that is what sells "flying forwards".
+#
+# Speed bookkeeping: everything travels 0.25 units per beat.
+#   sea grid: lines 0.125 apart, scrolling 2 lines per beat = 0.25 / beat
+#   clouds and mountains: 10 units in 10 bars (40 beats) = 0.25 / beat
+
+camera:
+  projection: perspective
+  pos: [0, -2.4, 0.6]       # behind and a little above the sea
+  target: [0, 2.0, 0.25]    # looking ahead, tilted gently down
+  fov: 60
+  roll: 0
+  # No `moves` and no `follow`: a steady, level glide. No wobble, no banking.
+
+depth:
+  # A pale haze: far-away things fade into it, giving a sense of horizon.
+  fog: { density: 0.18, color: "#a8cbe6" }
+  size_attenuation: true
+
+# Clouds swallow vapour; 400 held drops of vapour = a "full" cloud (mass 1.0).
+absorb_scale: 400
+
+signals:
+  level: { from: mix.rms, smooth: 0.4 }
+  # A short pulse on each bass hit (used for the rain and the clouds' sag).
+  rain:  { hits: bass, envelope: [0.01, 0.6] }
+  wind:  { from: other.rms, smooth: 1.0 }
+  # How freshly watered the land is: rises over a second or so after each
+  # bass hit (= rain) and dries out slowly over ~10 s. Plants get greener,
+  # brighter and a touch fuller while it's high.
+  wet:   { hits: bass, envelope: [0.8, 10.0], clamp: [0, 1] }
+  # How much the plants sway: a slow back-and-forth, wider when the wind
+  # (the "other" instruments) picks up. In degrees of lean.
+  sway:  { mul: [{ lfo: sine, period: 2bars, range: [-1, 1] }, { from: wind, curve: 0.7, range: [2, 14] }] }
+
+# ---------------------------------------------------------------------------
+# EVAPORATION: vapour rising off the sea.
+# Three patches of sea near the camera breathe out small pale particles,
+# more when the music is louder ("the sun is hotter"). They rise slowly and
+# drift towards the camera with the flight (see fields.gravity below) until a
+# cloud catches them.
+emitters:
+  - id: vapour-left
+    pos: [-0.9, 0.8, 0.02]
+    rate: { from: level, curve: 0.8, range: [30, 450] }
+    direction: [0, 0, 1]          # straight up
+    spread: 35
+    speed: [0.25, 0.5]
+    life: [3.0, 5.0]
+    size: 0.7
+    shape: dot
+    weight: 1
+    color: { hue: 0.55, sat: 0.15, value: 1.0, intensity: 0.6 }
+  - id: vapour-mid
+    pos: [0.0, 1.6, 0.02]
+    rate: { from: level, curve: 0.8, range: [30, 450] }
+    direction: [0, 0, 1]
+    spread: 35
+    speed: [0.25, 0.5]
+    life: [3.0, 5.0]
+    size: 0.7
+    shape: dot
+    weight: 1
+    color: { hue: 0.55, sat: 0.15, value: 1.0, intensity: 0.6 }
+  - id: vapour-right
+    pos: [0.9, 0.8, 0.02]
+    rate: { from: level, curve: 0.8, range: [30, 450] }
+    direction: [0, 0, 1]
+    spread: 35
+    speed: [0.25, 0.5]
+    life: [3.0, 5.0]
+    size: 0.7
+    shape: dot
+    weight: 1
+    color: { hue: 0.55, sat: 0.15, value: 1.0, intensity: 0.6 }
+
+  # The sun: just a warm glowing disc, high and far ahead. Brighter when loud.
+  - id: sun
+    pos: [1.3, 5.5, 2.3]
+    rate: 0
+    body:
+      shape: circle
+      size: 0.32
+      fill: 1
+      color: { hue: 0.12, sat: 0.45, value: 1.0, intensity: { from: level, range: [1.2, 2.2] } }
+
+  # RAIN: each fixed cloud has a rain emitter riding along with it. On every
+  # bass hit it drops a shower of raindrops; how many depends on the hit's
+  # strength AND on how full that cloud is (an empty cloud stays dry).
+  # (The vapour itself can't turn into raindrops, so the drops are new
+  # particles; the cloud's caught vapour is let go at the same moment.)
+  - id: rain-a
+    pos: { around: cloud-a, radius: 0 }
+    bursts: { on: bass, count: { mul: [{ from: velocity, range: [0.3, 1.0] }, { mass: cloud-a, clamp: [0, 1], range: [0, 700] }] } }
+    direction: [0, 0, -1]         # straight down
+    spread: 8
+    speed: [0.9, 1.3]
+    life: [0.8, 1.1]              # roughly long enough to reach the sea
+    size: 1.6
+    shape: drop
+    weight: 0
+    color: { hue: 0.57, sat: 0.5, value: 1.0, intensity: 1.0 }
+  - id: rain-b
+    pos: { around: cloud-b, radius: 0 }
+    bursts: { on: bass, count: { mul: [{ from: velocity, range: [0.3, 1.0] }, { mass: cloud-b, clamp: [0, 1], range: [0, 700] }] } }
+    direction: [0, 0, -1]
+    spread: 8
+    speed: [0.9, 1.3]
+    life: [0.8, 1.1]
+    size: 1.6
+    shape: drop
+    weight: 0
+    color: { hue: 0.57, sat: 0.5, value: 1.0, intensity: 1.0 }
+  - id: rain-c
+    pos: { around: cloud-c, radius: 0 }
+    bursts: { on: bass, count: { mul: [{ from: velocity, range: [0.3, 1.0] }, { mass: cloud-c, clamp: [0, 1], range: [0, 700] }] } }
+    direction: [0, 0, -1]
+    spread: 8
+    speed: [0.9, 1.3]
+    life: [0.8, 1.1]
+    size: 1.6
+    shape: drop
+    weight: 0
+    color: { hue: 0.57, sat: 0.5, value: 1.0, intensity: 1.0 }
+  - id: rain-d
+    pos: { around: cloud-d, radius: 0 }
+    bursts: { on: bass, count: { mul: [{ from: velocity, range: [0.3, 1.0] }, { mass: cloud-d, clamp: [0, 1], range: [0, 700] }] } }
+    direction: [0, 0, -1]
+    spread: 8
+    speed: [0.9, 1.3]
+    life: [0.8, 1.1]
+    size: 1.6
+    shape: drop
+    weight: 0
+    color: { hue: 0.57, sat: 0.5, value: 1.0, intensity: 1.0 }
+
+# ---------------------------------------------------------------------------
+# CLOUDS (condensation): four clouds that catch the rising vapour, swell as
+# they fill, and let go on bass hits. Each glides from far ahead (y = 7) to
+# behind the camera (y = -3) over 10 bars, then quietly starts again far
+# ahead (the jump back happens out of sight, behind the camera).
+sinks:
+  - id: cloud-a
+    pos: [-0.7, { lfo: saw, period: 10bars, phase: 0.0, range: [7, -3] }, 1.05]
+    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }   # pulls harder as it fills
+    radius: 0.9
+    absorb: true
+    hold: 12                      # caught vapour stays at most 12 s
+    # Rain: a bass hit opens the cloud and the caught vapour falls out.
+    release: { when: { hits: bass, above: 0.35 }, force: 0.4 }
+    body: &cloud
+      shape: blob
+      size: { sum: [0.12, { from: mass, clamp: [0, 1], range: [0, 0.2] }] }   # grows with what it holds
+      color: { hue: 0.58, sat: 0.06, value: 1.0, intensity: { sum: [0.7, { from: mass, clamp: [0, 1], range: [0, 0.5] }] } }
+      fill: 0.7                   # a soft, mostly solid white puff
+      line_width: 0.25
+      wobble: 0.22
+      wobble_speed: 0.12
+  - id: cloud-b
+    pos: [0.5, { lfo: saw, period: 10bars, phase: 0.25, range: [7, -3] }, 1.2]
+    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }
+    radius: 0.9
+    absorb: true
+    hold: 12
+    release: { when: { hits: bass, above: 0.35 }, force: 0.4 }
+    body: *cloud
+  - id: cloud-c
+    pos: [-0.2, { lfo: saw, period: 10bars, phase: 0.5, range: [7, -3] }, 0.95]
+    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }
+    radius: 0.9
+    absorb: true
+    hold: 12
+    release: { when: { hits: bass, above: 0.35 }, force: 0.4 }
+    body: *cloud
+  - id: cloud-d
+    pos: [1.0, { lfo: saw, period: 10bars, phase: 0.75, range: [7, -3] }, 1.1]
+    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 0.8] }] }
+    radius: 0.9
+    absorb: true
+    hold: 12
+    release: { when: { hits: bass, above: 0.35 }, force: 0.4 }
+    body: *cloud
+
+# ---------------------------------------------------------------------------
+# WIND: a slow whirlwind ahead that the vocals spin up.
+vortices:
+  - id: whirlwind
+    pos: [0, 2.2, 0.6]
+    strength: { from: vocals.rms, smooth: 0.8, range: [0, 0.8] }
+    radius: 0.9
+    axis: [0, 0, 1]               # spins flat, like a storm seen from above
+
+spawners:
+  # Extra clouds rolling in on strong bass hits, wherever they land across
+  # the sky. (The engine can't make spawned clouds rain on cue yet, so they
+  # just gather vapour and carry it off behind us.)
+  - id: passing-clouds
+    on: bass
+    threshold: 0.4
+    cooldown: 2bars
+    max: 4
+    when_full: skip
+    life: 10bars
+    make: sink
+    template:
+      pos: [{ from: seed, range: [-1.4, 1.4] }, { from: age, range: [7, -3] }, { from: seed2, range: [0.9, 1.4] }]
+      strength: { sum: [0.4, { from: mass, clamp: [0, 1], range: [0, 0.6] }] }
+      radius: 0.8
+      absorb: true
+      hold: 12
+      body:
+        shape: blob
+        # grows in from nothing over the first 5 % of its life
+        size: { mul: [{ sum: [{ from: strength, range: [0.08, 0.14] }, { from: mass, clamp: [0, 1], range: [0, 0.18] }] }, { from: age, range: [0, 20], clamp: [0, 1] }] }
+        color: { hue: 0.58, sat: 0.06, value: 1.0, intensity: { sum: [0.6, { from: mass, clamp: [0, 1], range: [0, 0.5] }] } }
+        fill: 0.7
+        line_width: 0.25
+        wobble: 0.22
+        wobble_speed: 0.12
+
+  # MOUNTAINS, left and right of our path, gliding past.
+  # A mountain is a dark triangle (a picture that always faces the camera)
+  # with an invisible air current around it: a vortex turning about the
+  # left-right axis, so air reaching its far side is lifted UP and rolled
+  # OVER the top towards us. That's an approximation of "air forced over a
+  # mountain": nothing actually stops at the slope; there are no solid
+  # surfaces in the engine.
+  - id: mountains-left
+    on: bar
+    cooldown: 4bars
+    max: 3
+    when_full: replace
+    life: 10bars
+    make: vortex
+    template:
+      # size (0.35..0.7) comes from seed2; z = half the size so the base sits on the sea
+      pos: [{ from: seed, range: [-1.8, -0.7] }, { from: age, range: [7, -3] }, { from: seed2, range: [0.175, 0.35] }]
+      strength: 0.7
+      radius: { from: seed2, range: [0.5, 0.9] }
+      axis: [1, 0, 0]
+      body: &mountain
+        shape: polygon
+        sides: 3                  # one corner up: a peak
+        size: { from: seed2, range: [0.35, 0.7] }
+        color: { hue: 0.6, sat: 0.3, value: 0.35, intensity: 0.5 }
+        fill: 0.6
+        line_width: 0.06
+        shade: 0.85               # mostly blocks out the sky behind it
+  - id: mountains-right
+    on: bar
+    cooldown: 4bars
+    max: 3
+    when_full: replace
+    life: 10bars
+    make: vortex
+    template:
+      # offset 2 units (two bars) from the left range, so peaks alternate sides
+      pos: [{ from: seed, range: [0.7, 1.8] }, { from: age, range: [5, -5] }, { from: seed2, range: [0.175, 0.35] }]
+      strength: 0.7
+      radius: { from: seed2, range: [0.5, 0.9] }
+      axis: [1, 0, 0]
+      body: *mountain
+
+  # VEGETATION along the shores either side of our path, gliding past at the
+  # same flying speed as everything else (6 units in 6 bars = 0.25 / beat).
+  # They start at y = 3.6 (faint in the haze, growing in) and pass out of
+  # sight beside the camera. x stays outside the sea channel (|x| >= 0.55),
+  # in front of and among the mountain feet (the mountains sit at |x| 0.7-1.8).
+  #
+  # Each plant is an emitter with a picture (body):
+  #   - it leans back and forth with the wind (`sway`, from the "other" part)
+  #   - after rain (bass hits) it turns greener, brighter and slightly bigger
+  #     (`wet`), then fades back as the land dries
+  #   - trees let go of a few pollen/seed specks on "other" hits, which drift
+  #     off on the breeze; bushes push up little grass blades after rain and
+  #     shed a puff of leaves when the vocals come in.
+  # Four spawners x 2 plants each = 8 emitters, which is exactly the engine's
+  # 16-emitter limit together with the 8 fixed ones above. That's why there
+  # are only ~4 plants per side on screen at once.
+  #
+  # Spawn timing: all four spawn every 3 bars, but `lead` shifts each one so
+  # a new plant appears every bar or so, alternating sides.
+
+  # Trees (round leafy crowns): bigger, darker greens.
+  - id: trees-left
+    on: bar
+    cooldown: 3bars
+    max: 2
+    when_full: replace
+    life: 6bars
+    make: emitter
+    template:
+      # size 0.09..0.16 from seed2; z = size so the crown sits on the ground,
+      # a bit higher for the bigger ones (they stand on the foothills)
+      pos: [{ from: seed, range: [-1.5, -0.6] }, { from: age, range: [3.6, -2.4] }, { from: seed2, range: [0.09, 0.2] }]
+      # pollen / seeds: a trickle in the wind plus a few on each "other" hit
+      rate: { from: wind, range: [0, 4] }
+      bursts: { on: other, count: { from: velocity, range: [0, 6] } }
+      direction: [0, 0, 1]
+      spread: 80
+      speed: [0.05, 0.15]
+      life: [2.0, 3.5]
+      size: 0.45
+      shape: dot
+      weight: 0                   # clouds that catch pollen don't get heavier
+      color: { hue: 0.16, sat: 0.5, value: 1.0, intensity: 0.7 }
+      body: &tree
+        shape: star               # a ragged round crown
+        sides: 9
+        # grows in from nothing over the first 5 % of its life; fuller when wet
+        size: { mul: [{ from: seed2, range: [0.09, 0.16] }, { from: wet, range: [1.0, 1.08] }, { from: age, range: [0, 20], clamp: [0, 1] }] }
+        rotation: { from: sway }
+        color:
+          hue: { from: seed2, range: [0.30, 0.38] }      # yellow-green .. deep green
+          sat: { from: wet, range: [0.45, 0.75] }
+          value: { from: wet, range: [0.45, 0.8] }
+          intensity: { from: wet, range: [0.45, 0.8] }
+        fill: 0.75
+        line_width: 0.15
+        shade: 0.6                # solid enough to hide the sky behind it
+        wobble: { from: wind, range: [0.06, 0.16] }    # leaves rustle more in wind
+        wobble_speed: { from: wind, range: [0.2, 0.6] }
+  - id: trees-right
+    on: bar
+    cooldown: 3bars
+    lead: 1bar                    # a bar out of step with the left trees
+    max: 2
+    when_full: replace
+    life: 6bars
+    make: emitter
+    # same as trees-left, mirrored to the right
+    template:
+      pos: [{ from: seed, range: [0.6, 1.5] }, { from: age, range: [3.6, -2.4] }, { from: seed2, range: [0.09, 0.2] }]
+      rate: { from: wind, range: [0, 4] }
+      bursts: { on: other, count: { from: velocity, range: [0, 6] } }
+      direction: [0, 0, 1]
+      spread: 80
+      speed: [0.05, 0.15]
+      life: [2.0, 3.5]
+      size: 0.45
+      shape: dot
+      weight: 0
+      color: { hue: 0.16, sat: 0.5, value: 1.0, intensity: 0.7 }
+      body: *tree
+
+  # Bushes and grass: small, brighter, closer to the water's edge.
+  - id: bushes-left
+    on: bar
+    cooldown: 3bars
+    lead: 2bars
+    max: 2
+    when_full: replace
+    life: 6bars
+    make: emitter
+    template:
+      pos: [{ from: seed, range: [-1.1, -0.55] }, { from: age, range: [3.6, -2.4] }, { from: seed2, range: [0.035, 0.06] }]
+      # grass blades: short green streaks shooting up, many more after rain
+      rate: { from: wet, curve: 1.5, range: [3, 40] }
+      # a puff of leaves when the vocals come in
+      bursts: { on: vocals, count: { from: velocity, range: [10, 30] } }
+      direction: [0, 0, 1]
+      spread: 30
+      speed: [0.08, 0.2]
+      life: [0.3, 0.6]
+      size: 0.6
+      shape: streak
+      weight: 0
+      color: { hue: 0.29, sat: 0.7, value: 1.0, intensity: { from: wet, range: [0.4, 0.8] } }
+      body: &bush
+        shape: blob
+        size: { mul: [{ from: seed2, range: [0.035, 0.06] }, { from: wet, range: [1.0, 1.1] }, { from: age, range: [0, 20], clamp: [0, 1] }] }
+        rotation: { from: sway, scale: 1.5 }
+        color:
+          hue: { from: seed, range: [0.24, 0.33] }       # fresher, yellower greens
+          sat: { from: wet, range: [0.5, 0.8] }
+          value: { from: wet, range: [0.55, 0.9] }
+          intensity: { from: wet, range: [0.5, 0.9] }
+        fill: 0.8
+        line_width: 0.2
+        shade: 0.5
+        wobble: { from: wind, range: [0.12, 0.25] }
+        wobble_speed: { from: wind, range: [0.25, 0.7] }
+  - id: bushes-right
+    on: beat
+    cooldown: 3bars
+    lead: 6beats                  # half-way between the other spawners
+    max: 2
+    when_full: replace
+    life: 6bars
+    make: emitter
+    # same as bushes-left, mirrored to the right
+    template:
+      pos: [{ from: seed, range: [0.55, 1.1] }, { from: age, range: [3.6, -2.4] }, { from: seed2, range: [0.035, 0.06] }]
+      rate: { from: wet, curve: 1.5, range: [3, 40] }
+      bursts: { on: vocals, count: { from: velocity, range: [10, 30] } }
+      direction: [0, 0, 1]
+      spread: 30
+      speed: [0.08, 0.2]
+      life: [0.3, 0.6]
+      size: 0.6
+      shape: streak
+      weight: 0
+      color: { hue: 0.29, sat: 0.7, value: 1.0, intensity: { from: wet, range: [0.4, 0.8] } }
+      body: *bush
+
+# ---------------------------------------------------------------------------
+fields:
+  # Breeze over the sea, stronger when the "other" instruments are busy.
+  flow: { scale: 1.5, speed: { from: wind, range: [0.05, 0.3] }, strength: { from: wind, range: [0.03, 0.25] } }
+  drag: 0.3
+  # Gravity pulls rain down (-z). Its small -y part, balanced by drag, is a
+  # steady headwind that carries loose vapour and rain towards the camera at
+  # roughly our flying speed. (Gravity is global, so vapour feels it too:
+  # that's why vapour starts with a firm upward push.)
+  gravity: [0, -0.12, -0.06]
+
+# The sea surface: the grid, flattened under us, tinted teal, scrolling
+# towards the camera with the tempo, with a gentle swell.
+lattice:
+  spacing: 0.125
+  color: "#2aa6b8"
+  intensity: { sum: [{ from: level, range: [0.25, 0.45] }, { hits: drums, envelope: [0.005, 0.15], range: [0, 0.2] }] }
+  pos: [0, 0, 0]
+  scroll: [0, -2]                 # 2 lines per beat towards the camera
+  size: [30, 40]
+  wave:
+    amplitude: { from: level, range: [0.005, 0.03] }
+    speed: { from: level, range: [0.4, 1.0] }
+    wavelength: 6
+  wells: 0                        # clouds don't dent the sea
+
+palette:
+  default: ["#4f86b8", "#2aa6b8", "#ffffff"]
+
+render:
+  background: "#4a7fb0"           # daylight sky blue (flat: no gradient yet)
+  exposure: { from: mix.rms, smooth: 0.5, range: [0.9, 1.1] }
+  bloom: { intensity: 0.5, threshold: 1.2 }
+
+post:
+  vignette: 0.15
+  grain: 0.02
