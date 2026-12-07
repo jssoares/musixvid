@@ -16,10 +16,10 @@
 camera:
   projection: perspective
   # Home: top-down (elevation 0). `moves` turn it with the stereo.
-  pos: { around: [0, 0.3, 0], radius: 2.8, elevation: 0 }
+  pos: { around: [0, 0.3, 0], radius: 2.8, elevation: -35 }   # 3D: looking ahead over the grid
   target: [0, 0.3, 0]
   fov: 55
-  roll: 90                        # quarter turn: aiming for the grid to flow from the centre to the RIGHT
+  roll: 0
   # Stereo leaning (relative to the last 4 s): visit that side, then come
   # home. Banked or straight across; home is top-down or a flat edge-on line.
   moves:
