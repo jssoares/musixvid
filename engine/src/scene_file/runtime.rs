@@ -1011,6 +1011,11 @@ fn body(b: &mut Body, pos: Vec3, cx: &Ctx) -> BodyState {
 /// other family `morph` blends towards. Without `variant:` a tree keeps the
 /// old rule (sides below 5 = pine, else round) and a cactus is a saguaro.
 fn plant_variants(b: &mut Body, sides: f32, cx: &Ctx) -> (u32, u32) {
+    if b.shape == Shape::Cloud {
+        // A cloud only has its own puff layout (no morph to another family).
+        let raw = b.variant.as_mut().map_or(0.0, |v| eval(v, cx));
+        return (b.shape.variant_index(raw), 0);
+    }
     if !b.shape.is_plant() {
         return (0, 0);
     }

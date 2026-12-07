@@ -471,6 +471,23 @@ fn plant_fields_on_other_shapes_are_errors() {
 }
 
 #[test]
+fn cloud_parses_with_a_variant_but_no_plant_fields() {
+    // A cloud picks its puff layout with `variant` (4 layouts, wrapped);
+    // without one it is the classic cumulus (0).
+    let mut rt = runtime(
+        "sinks:\n  - { id: a, body: { shape: cloud, variant: 6, wobble: 0.2 } }\n  - { id: b, body: { shape: cloud } }\n",
+    );
+    let bodies = rt.evaluate(&frame(0.0, 0.0), 1.0).bodies;
+    assert_eq!((bodies[0].shape, bodies[0].variant, bodies[1].variant), (Shape::Cloud, 2, 0));
+    assert!(close(bodies[0].wobble, 0.2) && !bodies[0].sphere);
+    // Plant-only fields are still refused on a cloud, and `variant` on a circle.
+    let e = errors("sinks:\n  - id: a\n    body: { shape: cloud, morph: 0.5 }\n");
+    assert_eq!(e, "scene.yaml:3 sinks[0].body.morph: only for plants (shape: tree or cactus)");
+    let e = errors("sinks:\n  - id: a\n    body: { shape: circle, variant: 1 }\n");
+    assert_eq!(e, "scene.yaml:3 sinks[0].body.variant: only for plants and clouds (shape: tree, cactus or cloud)");
+}
+
+#[test]
 fn background_and_fog_take_a_plain_colour_or_a_mix() {
     // Plain hex still works.
     let mut rt = runtime("render: { background: \"#ffffff\" }\ndepth: { fog: { color: [0.5, 0, 0] } }\n");
@@ -520,7 +537,7 @@ fn body_fields_parse_and_bind() {
 #[test]
 fn body_errors_name_file_line_and_field() {
     let e = errors("sinks:\n  - id: a\n    body:\n      shape: hexagon\n");
-    assert_eq!(e, "scene.yaml:4 sinks[0].body.shape: expected circle, polygon, star, blob, tree or cactus");
+    assert_eq!(e, "scene.yaml:4 sinks[0].body.shape: expected circle, polygon, star, blob, tree, cactus or cloud");
     let e = errors("sinks:\n  - id: a\n    body: { shape: polygon, sides: 2 }\n");
     assert_eq!(e, "scene.yaml:3 sinks[0].body.sides: must be at least 3");
     let e = errors("emitters:\n  - id: a\n    body:\n      size: { from: nope.rms }\n");

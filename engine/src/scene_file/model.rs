@@ -645,10 +645,12 @@ pub enum Shape {
     Tree,
     /// Saguaro column standing on the body's position, `sides` arms (0..2).
     Cactus,
+    /// Cumulus cloud: round puffs on a flat bottom, about 2.5x wider than tall.
+    Cloud,
 }
 
 impl Shape {
-    pub const ALL: [Shape; 6] = [Shape::Circle, Shape::Polygon, Shape::Star, Shape::Blob, Shape::Tree, Shape::Cactus];
+    pub const ALL: [Shape; 7] = [Shape::Circle, Shape::Polygon, Shape::Star, Shape::Blob, Shape::Tree, Shape::Cactus, Shape::Cloud];
 
     /// Plants stand on their position instead of being centred on it, and
     /// use `sides` for their own small counts (so it may be below 3).
@@ -656,13 +658,20 @@ impl Shape {
         matches!(self, Shape::Tree | Shape::Cactus)
     }
 
+    /// Shapes that come in several outlines picked with `variant:`.
+    pub fn has_variants(self) -> bool {
+        self.is_plant() || self == Shape::Cloud
+    }
+
     /// How many outlines a plant family has (`variant:` 0..n-1).
     /// Tree: round, pine, palm, bush, willow, poplar.
     /// Cactus: saguaro, barrel, prickly pear, organ pipe.
+    /// Cloud: cumulus, towering, flat (stratocumulus), twin heaps.
     pub fn variant_count(self) -> u32 {
         match self {
             Shape::Tree => 6,
             Shape::Cactus => 4,
+            Shape::Cloud => 4,
             _ => 1,
         }
     }
@@ -690,6 +699,7 @@ impl Shape {
             Shape::Blob => "blob",
             Shape::Tree => "tree",
             Shape::Cactus => "cactus",
+            Shape::Cloud => "cloud",
         }
     }
 }
@@ -708,7 +718,7 @@ pub struct Body {
     pub color: Color,
     /// Plants only: trunk colour of trees. `None` = same as `color`.
     pub trunk_color: Option<Color>,
-    /// Plants only: which outline of the family (see `PlantVariant`).
+    /// Plants and clouds: which outline of the family (see `variant_count`).
     /// `None` = from `sides` like before (tree: below 5 = pine).
     pub variant: Option<Value>,
     /// Plants only: 0 = this plant, 1 = the other plant (tree <-> cactus).

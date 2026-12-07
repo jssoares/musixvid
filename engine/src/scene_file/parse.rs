@@ -358,7 +358,7 @@ fn body(p: &mut Parser, entity: &Node, entity_path: &str) -> Option<Body> {
             match Shape::ALL.into_iter().find(|s| s.name() == name) {
                 Some(s) => s,
                 None => {
-                    p.error(n, &join(&path, "shape"), "expected circle, polygon, star, blob, tree or cactus");
+                    p.error(n, &join(&path, "shape"), "expected circle, polygon, star, blob, tree, cactus or cloud");
                     Shape::Circle
                 }
             }
@@ -381,8 +381,13 @@ fn body(p: &mut Parser, entity: &Node, entity_path: &str) -> Option<Body> {
     // than silently ignore them.
     if !shape.is_plant() {
         for key in ["trunk_color", "variant", "morph", "morph_variant"] {
+            // Clouds pick their puff layout with `variant` too.
+            if key == "variant" && shape.has_variants() {
+                continue;
+            }
             if let Some(n) = get(node, key) {
-                p.error(n, &join(&path, key), "only for plants (shape: tree or cactus)");
+                let msg = if key == "variant" { "only for plants and clouds (shape: tree, cactus or cloud)" } else { "only for plants (shape: tree or cactus)" };
+                p.error(n, &join(&path, key), msg);
             }
         }
     }

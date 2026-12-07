@@ -11,7 +11,7 @@
 struct Body {
     pos_size: vec4f,     // xyz = position, w = size (radius, scene units)
     color_fill: vec4f,   // rgb = rim colour * intensity, a = fill
-    shape: vec4f,        // x = shape id (0 circle, 1 polygon, 2 star, 3 blob, 4 tree, 5 cactus), y = sides, z = rotation (rad), w = line width
+    shape: vec4f,        // x = shape id (0 circle, 1 polygon, 2 star, 3 blob, 4 tree, 5 cactus, 6 cloud), y = sides, z = rotation (rad), w = line width
     morph: vec4f,        // x = wobble, y = wobble phase (rad), z = shade, w = 1 for a solid sphere
     trunk: vec4f,        // plants: rgb = trunk colour * intensity, a = morph towards the other plant (0..1)
     plant: vec4f,        // plants: x = variant, y = the other plant's variant, zw unused
@@ -53,7 +53,11 @@ struct VOut {
 // their base and they reach up to y = 2 (so a plant is 2 * size tall, about
 // as big as a circle of the same size).
 fn is_plant(b: Body) -> bool {
-    return b.shape.x > 3.5;
+    return b.shape.x > 3.5 && b.shape.x < 5.5;
+}
+
+fn is_cloud(b: Body) -> bool {
+    return b.shape.x > 5.5;
 }
 
 // How far the quad reaches in shape space: room for wobble, star tips and
@@ -280,6 +284,43 @@ fn cactus_parts(p: vec2f, v: u32, n: f32) -> vec2f {
     return vec2f(NO_PART, d);
 }
 
+// Clouds, by variant: 0 cumulus, 1 towering, 2 flat (stratocumulus),
+// 3 twin heaps. Five round puffs (x, y, radius) melted together on a long
+// base, cut flat underneath at y = -0.3. Centred on the position, about
+// 2 wide and 0.8 tall, so `size` is half the width (the rim `merge` uses).
+// `wobble` makes each puff swell and shrink on its own slow beat
+// (`ph` is the wobble phase), so the cloud billows instead of stretching.
+const CLOUD_BOTTOM: f32 = -0.3;
+
+fn sd_cloud(p: vec2f, v: u32, wobble: f32, ph: f32) -> f32 {
+    var puffs: array<vec3f, 5>;
+    switch v {
+        case 1u: { // towering: one tall heap in the middle
+            puffs = array<vec3f, 5>(vec3f(-0.62, -0.1, 0.25), vec3f(-0.25, 0.12, 0.36), vec3f(0.12, 0.3, 0.38), vec3f(0.5, 0.04, 0.32), vec3f(0.8, -0.12, 0.2));
+        }
+        case 2u: { // flat: a long low row of small puffs
+            puffs = array<vec3f, 5>(vec3f(-0.78, -0.14, 0.18), vec3f(-0.44, -0.04, 0.25), vec3f(-0.05, 0.02, 0.27), vec3f(0.35, -0.02, 0.26), vec3f(0.74, -0.13, 0.2));
+        }
+        case 3u: { // twin heaps with a dip between them
+            puffs = array<vec3f, 5>(vec3f(-0.72, -0.1, 0.22), vec3f(-0.38, 0.1, 0.34), vec3f(0.0, -0.06, 0.22), vec3f(0.38, 0.12, 0.35), vec3f(0.74, -0.1, 0.23));
+        }
+        default: { // cumulus: rising to a round top just off centre
+            puffs = array<vec3f, 5>(vec3f(-0.68, -0.08, 0.25), vec3f(-0.32, 0.08, 0.36), vec3f(0.1, 0.12, 0.4), vec3f(0.52, 0.0, 0.32), vec3f(0.8, -0.1, 0.2));
+        }
+    }
+    // The base: a flat slab the puffs sit on.
+    var d = sd_segment(p, vec2f(-0.72, -0.14), vec2f(0.78, -0.14)) - 0.16;
+    for (var i = 0; i < 5; i++) {
+        let f = f32(i);
+        // Each puff breathes at its own speed and moment (WHY: in step it
+        // would look like the whole cloud pulsing).
+        let breathe = 1.0 + 0.6 * wobble * sin(ph * (1.0 + 0.37 * f) + 1.9 * f);
+        let c = puffs[i].xy + vec2f(0.1 * wobble * sin(ph * 0.7 + 2.3 * f), 0.0);
+        d = smin(d, length(p - c) - puffs[i].z * breathe, 0.1);
+    }
+    return max(d, CLOUD_BOTTOM - p.y);
+}
+
 fn plant_parts(p: vec2f, tree: bool, v: u32, n: f32) -> vec2f {
     if (tree) {
         return tree_parts(p, v);
@@ -325,6 +366,8 @@ fn fs_body(in: VOut) -> @location(0) vec4f {
             d = mix(d, min(other.x, other.y), m);
             trunk_w = mix(trunk_w, trunk_share(other), m);
         }
+    } else if (is_cloud(b)) {
+        d = sd_cloud(p, u32(b.plant.x), b.morph.x, ph);
     } else {
         // Morph: stretch the outline by an amount that varies around it and
         // drifts with the phase, like a slowly breathing membrane. Three
@@ -347,12 +390,24 @@ fn fs_body(in: VOut) -> @location(0) vec4f {
     let aa = max(fwidth(d), 1e-4);
     // The rim is at least ~1.5 pixels so a thin outline never vanishes.
     let half_width = max(b.shape.w * 0.5, aa * 0.75);
-    let rim = 1.0 - smoothstep(half_width - aa, half_width + aa, abs(d));
+    var rim = 1.0 - smoothstep(half_width - aa, half_width + aa, abs(d));
+    if (is_cloud(b) && b.shape.w <= 0.0) {
+        rim = 0.0; // a cloud with line_width 0 has no outline at all, only its soft edge
+    }
     let inside = 1.0 - smoothstep(-aa, aa, d);
 
-    let base = mix(b.color_fill.rgb, b.trunk.rgb, trunk_w);
-    var rgb = base * (rim + b.color_fill.a * inside) * in.fog;
-    var shade = b.morph.z * inside * in.fog;
+    var base = mix(b.color_fill.rgb, b.trunk.rgb, trunk_w);
+    var fill_in = inside;
+    if (is_cloud(b)) {
+        // Soft-ish edge: the fill fades in over a band instead of one
+        // pixel, like vapour thinning out at the edge of a cloud.
+        fill_in = 1.0 - smoothstep(-0.08, aa, d);
+        // Mass: darker towards the flat bottom, brightest at the tops,
+        // the way sunlight falls on a real cumulus.
+        base *= mix(0.62, 1.0, smoothstep(CLOUD_BOTTOM, 0.45, p.y));
+    }
+    var rgb = base * (rim + b.color_fill.a * fill_in) * in.fog;
+    var shade = b.morph.z * fill_in * in.fog;
     if (b.morph.w > 0.5) {
         // Solid sphere: an opaque dark ball (alpha 1 wipes out the grid and
         // glow behind it; particles behind it are hidden in particles.wgsl).

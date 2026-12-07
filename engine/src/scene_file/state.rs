@@ -229,7 +229,7 @@ pub struct BodyState {
     pub color: [f32; 3],
     /// Plants: tree trunk colour, like `color` (equal to it if unset).
     pub trunk_color: [f32; 3],
-    /// Plants: outline within the family (tree 0..5, cactus 0..3).
+    /// Plants and clouds: outline within the family (tree 0..5, cactus 0..3, cloud 0..3).
     pub variant: u32,
     /// Plants: 0 = this plant .. 1 = the other plant (tree <-> cactus).
     pub morph: f32,

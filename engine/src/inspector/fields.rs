@@ -76,10 +76,12 @@ pub(super) fn body(ui: &mut Ui, ed: &mut Ed, p: &str, yaml: &str, b: &mut Option
         value(ui, ed, "line width", &format!("{p}.line_width"), &mut b.line_width);
         value(ui, ed, "wobble", &format!("{p}.wobble"), &mut b.wobble);
         value(ui, ed, "wobble speed", &format!("{p}.wobble_speed"), &mut b.wobble_speed);
+        if b.shape.has_variants()
+            && let Some(v) = &mut b.variant
+        {
+            value(ui, ed, "variant", &format!("{p}.variant"), v);
+        }
         if b.shape.is_plant() {
-            if let Some(v) = &mut b.variant {
-                value(ui, ed, "variant", &format!("{p}.variant"), v);
-            }
             value(ui, ed, "morph", &format!("{p}.morph"), &mut b.morph);
             if let Some(v) = &mut b.morph_variant {
                 value(ui, ed, "morph variant", &format!("{p}.morph_variant"), v);

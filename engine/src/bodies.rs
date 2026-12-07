@@ -63,6 +63,7 @@ fn shape_id(shape: Shape) -> f32 {
         Shape::Blob => 3.0,
         Shape::Tree => 4.0,
         Shape::Cactus => 5.0,
+        Shape::Cloud => 6.0,
     }
 }
 

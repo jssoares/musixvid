@@ -159,7 +159,7 @@ pub fn hint(path: &str) -> &'static str {
         "line_width" => "Thickness of the outline.",
         "wobble" => "How much the outline wobbles.",
         "wobble_speed" => "How fast the outline wobbles.",
-        "variant" => "Which plant: tree 0 round, 1 pine, 2 palm, 3 bush, 4 willow, 5 poplar; cactus 0 saguaro, 1 barrel, 2 prickly pear, 3 organ pipe.",
+        "variant" => "Which plant: tree 0 round, 1 pine, 2 palm, 3 bush, 4 willow, 5 poplar; cactus 0 saguaro, 1 barrel, 2 prickly pear, 3 organ pipe; cloud 0 cumulus, 1 towering, 2 flat, 3 twin heaps.",
         "morph" => "0 = this plant, 1 = turned into the other plant (tree <-> cactus).",
         "morph_variant" => "Which of the other plants the morph turns into.",
         "flow_scale" => "Size of the swirling currents that push particles.",

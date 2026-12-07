@@ -636,13 +636,13 @@ sinks:
     pos: { around: [0, 0], radius: 0.8, angle: { lfo: saw, period: 16bars, range: [0, 360] } }
     strength: { from: bass.rms, range: [0.4, 2.5] }
     body:
-      shape: blob                 # circle (default), polygon, star, blob, tree, cactus
+      shape: blob                 # circle (default), polygon, star, blob, tree, cactus, cloud
       sides: 6                    # polygon corners / star points (default 6, star 5; at least 3); tree crown / cactus arms, see below
       size: { from: bass.rms, envelope: [0.03, 0.4], range: [0.09, 0.14] }  # radius, scene units (default 0.05)
       rotation: 0                 # degrees, counter-clockwise (default 0)
       color: { hue: 0.6, sat: 0.35, value: 1.0, intensity: 2.5 }  # rim colour, like emitter colour (default white, 1)
+      variant: 2                  # plants and clouds: which tree / cactus / cloud outline (default: from sides, see below)
       # plants only (tree, cactus), see below:
-      variant: 2                  # which tree / cactus outline (default: from sides, see below)
       trunk_color: { hue: 0.08, sat: 0.6, value: 0.4 }  # tree trunk colour, same format as color (default = color)
       morph: 0                    # 0 = this plant .. 1 = turned into the other plant (default 0)
       morph_variant: 1            # which outline of the other plant morph turns into (default = variant)
@@ -693,7 +693,29 @@ sinks:
 - **`trunk_color:`** (same format as `color`, bindable): the colour of a tree's trunk, with
   `color` the crown, e.g. brown under green. Default: the same as `color` (one colour, as
   before). Cacti and the bush have no trunk: they are all `color`. `fill` applies to both parts.
-- `variant`, `morph`, `morph_variant` and `trunk_color` on a non-plant shape are an error.
+- **`cloud`**: a cumulus silhouette, several overlapping round puffs melted onto a flat
+  bottom, about 2.5 × wider than tall. Centred on the entity's position; it is `2 × size`
+  wide and about `0.8 × size` tall (so `size` is half its width). `variant:` (same rules as
+  plants: rounded down, wrapped; `{ from: seed, scale: 4 }` picks at random) chooses the puff
+  layout:
+
+  | variant | `cloud` |
+  |---|---|
+  | 0 | cumulus: rising to a round top just off centre |
+  | 1 | towering: one tall heap in the middle |
+  | 2 | flat: a long low row of small puffs (stratocumulus) |
+  | 3 | twin heaps with a dip between them |
+
+  `wobble` makes each puff swell and shrink on its own slow beat (it billows rather than
+  stretching; try 0.2–0.3 with `wobble_speed` 0.05–0.1). `fill` and `shade` work as usual
+  (fill ~0.9 and shade 0.5–0.9 make a solid, matt cloud that hides the sky); the edge of the
+  fill is soft, the bottom is drawn a little darker than the tops, and `line_width: 0` drops
+  the outline altogether (other shapes always keep a thin rim). Leave `sphere` off. On a sink
+  with `merge`, the horizon is still a circle of radius `size` round the centre, i.e. as wide
+  as the cloud but taller than it: clouds stacked above each other "touch" before their
+  outlines do.
+- `variant` on a shape other than a plant or `cloud` is an error, and so are `morph`,
+  `morph_variant` and `trunk_color` on a non-plant shape.
 
   ```yaml
   # A pine that grows over the song (see `accumulate`) and sways gently.
