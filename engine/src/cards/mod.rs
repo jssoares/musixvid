@@ -231,6 +231,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 });
                 number(ui, &mut ed, "sag into wells", &mut l.wells, 0.0..=1.0);
                 number(ui, &mut ed, "sway", &mut l.wave_amplitude, 0.0..=0.1);
+                number(ui, &mut ed, "sway speed (slower ← → faster)", &mut l.wave_speed, 0.0..=4.0);
                 // Drift: where the grid sits (follow the music to make it
                 // lean), and an endless scroll in lines per beat.
                 let [px, py, _] = &mut l.pos;

@@ -161,7 +161,8 @@ pub(super) fn camera_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene, voices: &
         m.every = EVERY[i].1;
         ed.mark_field("camera.moves.every".into());
     }
-    plain(ui, ed, "Turn time (s)", &mut m.turn_time, 0.2..=8.0, "turn_time");
+    // The owner wants this easy to find: how slowly the camera swings round.
+    plain(ui, ed, "Turn slowness (seconds per turn)", &mut m.turn_time, 0.5..=30.0, "turn_time");
     let mut flat = m.flat * 100.0;
     plain(ui, ed, "Time spent flat (%)", &mut flat, 0.0..=95.0, "flat");
     m.flat = flat / 100.0;
