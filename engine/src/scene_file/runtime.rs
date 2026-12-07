@@ -15,6 +15,7 @@ use super::moves::{MovesNow, MovesState, turn_offset};
 use super::spawn::{SpawnerRun, instance_key};
 use super::state::*;
 use super::validate::{EntityRef, Names, Plan, validate};
+use super::wells::{self, Well};
 use crate::analysis::Analysis;
 use crate::frame::FrameContext;
 use crate::bodies::MAX_BODIES;
@@ -42,6 +43,9 @@ pub struct SceneRuntime {
     voice_events: HashMap<String, Vec<(f64, f32)>>,
     /// Track length (seconds), for beat/bar spawners without a beat grid.
     duration: f64,
+    /// A cheap copy of the bundle (its data is shared), to precompute
+    /// `accumulate` values when the scene is loaded or edited.
+    analysis: Analysis,
     /// One running state per `scene.spawners` entry.
     spawn_runs: Vec<SpawnerRun>,
     /// Spawned things dropped last frame because a GPU list was full.
@@ -58,6 +62,12 @@ pub struct SceneRuntime {
     /// The lattice's scroll so far (lines, 0..1) and the beat position it
     /// was last advanced at.
     scroll: ([f32; 2], Option<f64>),
+    /// Drift offset of each authored sink from wells pulling on each other
+    /// (spawned wells keep theirs in their `Instance`).
+    well_drift: Vec<Vec3>,
+    /// Playhead last frame, to reset `well_drift` on a backwards seek
+    /// (spawners replay from the start then, so everything starts fresh).
+    wells_t: f64,
 }
 
 impl SceneRuntime {
@@ -86,6 +96,7 @@ impl SceneRuntime {
             notes: HashMap::new(),
             voice_events,
             duration: analysis.duration_s(),
+            analysis: analysis.clone(),
             spawn_runs: Vec::new(),
             last_dropped: 0,
             focus: Focus::default(),
@@ -93,9 +104,12 @@ impl SceneRuntime {
             moves_state: MovesState::default(),
             masses: HashMap::new(),
             scroll: ([0.0; 2], None),
+            well_drift: Vec::new(),
+            wells_t: f64::NEG_INFINITY,
         };
         rt.spawn_runs = rt.build_spawn_runs();
         rt.fill_step_times();
+        rt.fill_accumulators();
         Ok(rt)
     }
 
@@ -130,8 +144,24 @@ impl SceneRuntime {
         });
     }
 
+    /// Work out the running total of every `accumulate` value over the whole
+    /// song (after `fill_step_times`, so `steps` inside it work). Skipped
+    /// for those whose input hasn't changed since, so live edits stay cheap.
+    fn fill_accumulators(&mut self) {
+        let (analysis, grid, dur) = (&self.analysis, &self.grid, self.duration);
+        super::edit::for_each_value(&mut self.scene, &mut |_, v| {
+            if let Source::Accumulate(a) = &mut v.source {
+                let key = (a.input.clone(), a.decay);
+                if a.built_from.as_ref() != Some(&key) {
+                    a.table = accumulate_table(&key.0, a.decay, analysis, grid, dur);
+                    a.built_from = Some(key);
+                }
+            }
+        });
+    }
+
     /// How many spawned things were dropped last frame because the GPU
-    /// lists (8 sinks, 16 emitters, 8 vortices, 32 bodies) were full.
+    /// lists (8 sinks, 32 emitters, 8 vortices, 48 bodies) were full.
     /// Hand over the total particle weight each sink holds (by
     /// `SinkState::key`), read back from the GPU a frame or two late.
     pub fn set_sink_weights(&mut self, weights: &HashMap<String, f32>) {
@@ -189,12 +219,14 @@ impl SceneRuntime {
         // Keep release edge memory per sink (entities are not added/removed
         // by the inspector, but stay safe if the count changes).
         self.release_was_on.resize(scene.sinks.len(), false);
+        self.well_drift.resize(scene.sinks.len(), Vec3::ZERO);
         self.scene = scene;
         self.plan = plan;
         self.positions.clear();
         self.generation += 1;
         self.spawn_runs = self.build_spawn_runs();
         self.fill_step_times();
+        self.fill_accumulators();
         Ok(())
     }
 
@@ -206,9 +238,16 @@ impl SceneRuntime {
     /// Evaluate every binding for this frame. `aspect` is output width / height.
     pub fn evaluate(&mut self, frame: &FrameContext, aspect: f32) -> SceneState {
         let SceneRuntime {
-            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, masses, scroll, voice_events, ..
+            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, masses, scroll, voice_events, well_drift, wells_t, ..
         } = self;
         let masses = &*masses;
+        // Authored wells start from their own place again after a backwards
+        // seek, like spawned ones do (so a replay looks the same).
+        well_drift.resize(scene.sinks.len(), Vec3::ZERO);
+        if frame.t < *wells_t {
+            well_drift.fill(Vec3::ZERO);
+        }
+        *wells_t = frame.t;
 
         // Last frame's focus, readable as `focus.x` etc. by any value below.
         for (name, x) in focus.signals() {
@@ -256,7 +295,10 @@ impl SceneRuntime {
                     (&e.id, &mut e.pos)
                 }
             };
-            let p = position(pos, &cx, positions);
+            let mut p = position(pos, &cx, positions);
+            if let EntityRef::Sink(i) = *r {
+                p += well_drift[i]; // the pull from other wells, on top
+            }
             match positions.get_mut(id.as_str()) {
                 Some(slot) => *slot = p,
                 None => _ = positions.insert(id.clone(), p),
@@ -268,9 +310,19 @@ impl SceneRuntime {
         for e in &mut scene.emitters {
             bodies.extend(e.body.as_mut().map(|b| body(b, positions[&e.id], &cx)));
         }
-        for s in &mut scene.sinks {
+        // Which entity (and body) each real well came from, so the well
+        // step below can write back. A fixed array: no allocation per frame.
+        let mut links = [WellLink::default(); MAX_SINKS];
+        for (i, s) in scene.sinks.iter_mut().enumerate() {
             let scx = sink_ctx(&cx, &s.id);
-            bodies.extend(s.body.as_mut().map(|b| body(b, positions[&s.id], &scx)));
+            if let Some(b) = s.body.as_mut() {
+                if let Some(l) = links.get_mut(i) {
+                    *l = WellLink { owner: WellOwner::Authored(i), body: Some(bodies.len()) };
+                }
+                bodies.push(body(b, positions[&s.id], &scx));
+            } else if let Some(l) = links.get_mut(i) {
+                *l = WellLink { owner: WellOwner::Authored(i), body: None };
+            }
         }
         for v in &mut scene.vortices {
             bodies.extend(v.body.as_mut().map(|b| body(b, positions[&v.id], &cx)));
@@ -296,7 +348,12 @@ impl SceneRuntime {
                 release_was_on[index] = on;
             }
             let scx = sink_ctx(&cx, &s.id);
-            sinks.push(sink_state(s, positions[&s.id], &scx, s.id.clone()));
+            let mut st = sink_state(s, positions[&s.id], &scx, s.id.clone());
+            if let Some(b) = links.get(index).and_then(|l| l.body).map(|b| &bodies[b]) {
+                st.rim = b.size;
+                st.ball = if b.sphere { b.size } else { 0.0 };
+            }
+            sinks.push(st);
         }
 
         let mut vortices: Vec<VortexState> =
@@ -304,9 +361,12 @@ impl SceneRuntime {
 
         // Spawned instances go after the fixed entities, within the GPU caps.
         let mut dropped = 0;
-        for (sp, run) in scene.spawners.iter().zip(spawn_runs.iter_mut()) {
+        for (spi, (sp, run)) in scene.spawners.iter().zip(spawn_runs.iter_mut()).enumerate() {
             run.advance(sp, grid, frame.t);
             for i in 0..run.instances.len() {
+                if run.instances[i].merged {
+                    continue; // swallowed by another well: ended early
+                }
                 // The mass belongs to the instance (its key), not to a GPU slot.
                 let inst = &mut run.instances[i];
                 let key = inst.key.get_or_insert_with(|| instance_key(&sp.id, inst.index)).as_str();
@@ -317,12 +377,16 @@ impl SceneRuntime {
                 // Borrow the two fields separately so both can be used below.
                 let inst = &mut run.instances[i];
                 let inst_key = &inst.key;
+                let drift = inst.drift;
                 let entity = inst.entity.get_or_insert_with(|| sp.template.clone());
+                let mut well = None;
                 // Each arm: skip (and count) if that list is full, else evaluate.
                 let (pos, b) = match entity {
                     Template::Sink(s) if sinks.len() < MAX_SINKS => {
-                        let pos = position(&mut s.pos, &icx, positions);
+                        let pos = position(&mut s.pos, &icx, positions) + drift;
                         let key = inst_key.clone().unwrap_or_default();
+                        well = Some(sinks.len());
+                        links[sinks.len()] = WellLink { owner: WellOwner::Spawned(spi, i), body: None };
                         sinks.push(sink_state(s, pos, &icx, key));
                         (pos, &mut s.body)
                     }
@@ -344,13 +408,23 @@ impl SceneRuntime {
                 };
                 if let Some(b) = b {
                     if bodies.len() < MAX_BODIES {
-                        bodies.push(body(b, pos, &icx));
+                        // A spawned well's rim (horizon) is its body's size.
+                        let bs = body(b, pos, &icx);
+                        if let Some(k) = well {
+                            links[k].body = Some(bodies.len());
+                            sinks[k].rim = bs.size;
+                            sinks[k].ball = if bs.sphere { bs.size } else { 0.0 };
+                        }
+                        bodies.push(bs);
                     } else {
                         dropped += 1;
                     }
                 }
             }
         }
+        // Wells pull on each other and merge where their rims touch.
+        let merges = step_wells(&mut sinks, &mut bodies, &links, well_drift, spawn_runs, frame.dt);
+
         // Emitters with `pull` also act as wells, after the real ones.
         dropped += add_pull_sinks(&mut sinks, &emitters);
         *last_dropped = dropped;
@@ -454,12 +528,13 @@ impl SceneRuntime {
         focus.update(frame.dt, &emitters, &sinks, &vortices, &bodies, &bursts);
 
         let signals = scene.signals.iter().map(|(n, _)| (n.clone(), signal_values[n])).collect();
-        SceneState {
+        let state = SceneState {
             emitters,
             sinks,
             vortices,
             bursts,
             releases,
+            merges,
             camera,
             depth,
             fields,
@@ -470,7 +545,15 @@ impl SceneRuntime {
             bodies,
             signals,
             dropped,
+        };
+        // A merged well's mass now belongs to the one that swallowed it (the
+        // GPU readback confirms this a frame or two later).
+        for (from, into) in &state.merges {
+            if let Some(m) = self.masses.remove(from) {
+                *self.masses.entry(into.clone()).or_default() += m;
+            }
         }
+        state
     }
 }
 
@@ -483,6 +566,66 @@ struct FollowSettings {
 
 /// Move the authored camera towards the focus and zoom in on it.
 /// Sorted times of the events that advance a `steps` value.
+/// The running total of `input` every `ACC_STEP` seconds from 0 to
+/// `duration`: each step adds `input * ACC_STEP` (a bare `hits:` adds each
+/// hit's strength once instead) and first lets the old total leak by
+/// `decay` per second. The input is replayed from the start with fresh
+/// operator state on a fixed step, so the result is the same every time.
+pub(crate) fn accumulate_table(input: &Value, decay: f32, analysis: &Analysis, grid: &Grid, duration: f64) -> Vec<f32> {
+    let mut input = input.clone();
+    let per_hit = matches!(input.source, Source::Hits(_)) && input.ops.is_empty();
+    let keep = (-decay * ACC_STEP as f32).exp();
+    let (empty, notes, masses) = (HashMap::new(), HashMap::new(), HashMap::new());
+    // Only sample what the input reads (much faster than a full frame per
+    // step: a long song is ~45 000 steps).
+    let (mut names, mut voices) = (Vec::new(), Vec::new());
+    super::validate::walk(&input, &mut |w| match &w.source {
+        Source::Signal(n) => names.push(n.clone()),
+        Source::Hits(v) => voices.push(v.clone()),
+        _ => {}
+    });
+    let index: std::sync::Arc<HashMap<String, usize>> =
+        std::sync::Arc::new(names.iter().enumerate().map(|(i, n)| (n.clone(), i)).collect());
+    let n = (duration.max(0.0) / ACC_STEP).ceil() as usize + 1;
+    let mut table = Vec::with_capacity(n);
+    table.push(0.0);
+    let mut total = 0.0f32;
+    let mut frame = FrameContext { dt: ACC_STEP as f32, playing: true, signal_index: index, ..Default::default() };
+    for i in 1..n {
+        let (t0, t) = ((i - 1) as f64 * ACC_STEP, i as f64 * ACC_STEP);
+        frame.t = t;
+        frame.signals.clear();
+        frame.signals.extend(names.iter().map(|n| analysis.signals.get(n).map_or(0.0, |s| s.sample(t, 0))));
+        // Events in (t0, t], so each counts in exactly one step.
+        frame.events.clear();
+        for v in &voices {
+            for e in analysis.events_between(v, t0, t) {
+                frame.events.push(crate::frame::FiredEvent { voice: v.clone(), time_s: e.time_s, strength: e.strength, pitch_hz: e.pitch_hz });
+            }
+        }
+        let section = analysis.section_at(t);
+        frame.section_changed = section != frame.section_index;
+        if frame.section_changed {
+            frame.section_label = section.map(|k| analysis.manifest.sections[k].label.clone()).unwrap_or_default();
+        }
+        frame.section_index = section;
+        let cx = Ctx {
+            frame: &frame,
+            grid,
+            scene_signals: &empty,
+            notes: &notes,
+            velocity: 0.0,
+            aspect: 16.0 / 9.0,
+            inst: None,
+            masses: &masses,
+        };
+        let x = eval(&mut input, &cx);
+        total = total * keep + if per_hit { x } else { x * ACC_STEP as f32 };
+        table.push(total);
+    }
+    table
+}
+
 pub(crate) fn step_times(g: &Grid, duration: f64, events: &HashMap<String, Vec<(f64, f32)>>, on: &SpawnOn, threshold: f32) -> Vec<f64> {
     let mut times: Vec<f64> = match on {
         SpawnOn::Voice(v) => events.get(v).map_or_else(Vec::new, |evs| evs.iter().filter(|e| e.1 >= threshold).map(|e| e.0).collect()),
@@ -594,7 +737,96 @@ fn sink_state(s: &mut Sink, pos: Vec3, cx: &Ctx, key: String) -> SinkState {
         radius: eval(&mut s.radius, cx).max(0.0),
         absorb: s.absorb,
         hold: eval(&mut s.hold, cx).max(0.1),
+        attract: eval(&mut s.attract, cx),
+        merge: s.merge,
+        rim: 0.0,  // the body's size, filled in by the caller
+        ball: 0.0, // likewise, when the body is a sphere
+        mass: cx.inst.map_or(0.0, |i| i.mass),
+        disc: s.disc,
     }
+}
+
+/// Which entity a real well came from (see `step_wells`).
+#[derive(Debug, Clone, Copy)]
+enum WellOwner {
+    /// Index into `scene.sinks`.
+    Authored(usize),
+    /// (spawner index, instance index).
+    Spawned(usize, usize),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct WellLink {
+    owner: WellOwner,
+    /// Index of its body in this frame's `bodies`, if it has one.
+    body: Option<usize>,
+}
+
+impl Default for WellLink {
+    fn default() -> Self {
+        WellLink { owner: WellOwner::Authored(0), body: None }
+    }
+}
+
+/// Run the well step (`wells::step`) on this frame's real wells, then apply
+/// it: move wells and their bodies by the new drift, remember the drift,
+/// and drop merged-away wells (their spawned instance ends early). Returns
+/// the merges as (gone key, survivor key) for the GPU hand-over.
+fn step_wells(
+    sinks: &mut Vec<SinkState>,
+    bodies: &mut Vec<BodyState>,
+    links: &[WellLink; MAX_SINKS],
+    well_drift: &mut [Vec3],
+    runs: &mut [SpawnerRun],
+    dt: f32,
+) -> Vec<(String, String)> {
+    let n = sinks.len().min(MAX_SINKS);
+    // Opt-in: costs nothing unless some well attracts or merges.
+    if !sinks[..n].iter().any(|s| s.attract != 0.0 || s.merge) {
+        return Vec::new();
+    }
+    let mut ws = [Well::default(); MAX_SINKS];
+    for (k, s) in sinks[..n].iter().enumerate() {
+        let (drift, spawned) = match links[k].owner {
+            WellOwner::Authored(i) => (well_drift[i], false),
+            WellOwner::Spawned(a, b) => (runs[a].instances[b].drift, true),
+        };
+        // `s.pos` already has the drift in it; the step wants it apart.
+        ws[k] = Well { pos: s.pos - drift, drift, strength: s.strength, rim: s.rim, mass: s.mass, attract: s.attract, merge: s.merge, spawned, gone_into: None };
+    }
+    wells::step(&mut ws[..n], dt);
+
+    let mut merges = Vec::new();
+    for k in 0..n {
+        let w = ws[k];
+        match links[k].owner {
+            WellOwner::Authored(i) => well_drift[i] = w.drift,
+            WellOwner::Spawned(a, b) => {
+                let inst = &mut runs[a].instances[b];
+                inst.drift = w.drift;
+                inst.merged = w.gone_into.is_some();
+            }
+        }
+        sinks[k].pos = w.at();
+        sinks[k].mass = w.mass;
+        if let Some(b) = links[k].body {
+            bodies[b].pos = w.at();
+        }
+        if let Some(into) = w.gone_into {
+            merges.push((sinks[k].key.clone(), sinks[into].key.clone()));
+        }
+    }
+    // Remove the merged ones, last first so the earlier indices stay valid
+    // (body indices grow with the well index, so the same holds for them).
+    for k in (0..n).rev() {
+        if ws[k].gone_into.is_some() {
+            sinks.remove(k);
+            if let Some(b) = links[k].body {
+                bodies.remove(b);
+            }
+        }
+    }
+    merges
 }
 
 /// Append one implicit, non-swallowing sink per emitter with a `pull`, so
@@ -618,15 +850,8 @@ fn add_pull_sinks(sinks: &mut Vec<SinkState>, emitters: &[EmitterState]) -> usiz
     let free = MAX_SINKS.saturating_sub(sinks.len());
     let dropped = pulls.len().saturating_sub(free);
     for e in pulls.into_iter().take(free) {
-        sinks.push(SinkState {
-            id: e.id.clone(),
-            key: format!("{}{}", SinkState::PULL_KEY, e.id),
-            pos: e.pos,
-            strength: e.pull,
-            radius: e.pull_radius,
-            absorb: false,
-            hold: 1.0,
-        });
+        let key = format!("{}{}", SinkState::PULL_KEY, e.id);
+        sinks.push(SinkState { hold: 1.0, ..SinkState::plain(&e.id, &key, e.pos, e.pull, e.pull_radius) });
     }
     dropped
 }
@@ -660,7 +885,7 @@ fn body(b: &mut Body, pos: Vec3, cx: &Ctx) -> BodyState {
     BodyState {
         shape: b.shape,
         pos,
-        sides: eval(&mut b.sides, cx).clamp(3.0, 32.0),
+        sides: eval(&mut b.sides, cx).clamp(if b.shape.is_plant() { 0.0 } else { 3.0 }, 32.0),
         size: eval(&mut b.size, cx).max(0.0),
         rotation: eval(&mut b.rotation, cx),
         color: rgb.map(|x| x * intensity),
@@ -669,6 +894,7 @@ fn body(b: &mut Body, pos: Vec3, cx: &Ctx) -> BodyState {
         line_width: eval(&mut b.line_width, cx).clamp(0.0, 1.0),
         wobble: eval(&mut b.wobble, cx).max(0.0),
         wobble_speed: eval(&mut b.wobble_speed, cx),
+        sphere: b.sphere,
     }
 }
 
@@ -745,7 +971,7 @@ mod tests {
     }
 
     fn real_sink(id: &str) -> SinkState {
-        SinkState { id: id.into(), key: id.into(), pos: Vec3::ZERO, strength: 1.0, radius: 0.5, absorb: true, hold: 8.0 }
+        SinkState { absorb: true, ..SinkState::plain(id, id, Vec3::ZERO, 1.0, 0.5) }
     }
 
     /// An emitter with `pull` becomes a non-swallowing sink at its place;

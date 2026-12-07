@@ -37,6 +37,9 @@ pub struct Inst {
     pub mass: f32,
     pub arrival: f32,
     pub to_event: f32,
+    /// Spawn time of a spawned instance (None for fixed sinks): where an
+    /// `accumulate` inside a template starts counting.
+    pub born: Option<f64>,
 }
 
 impl Inst {
@@ -107,6 +110,8 @@ fn eval_inner(v: &mut Value, cx: &Ctx) -> f32 {
         Source::BarPhase => cx.grid.bar_pos(t).rem_euclid(1.0) as f32,
         Source::SectionProgress => cx.grid.section_progress(t),
         Source::SectionIndex => cx.grid.section_index(t).map_or(0.0, |i| i as f32),
+        Source::SectionLast => cx.grid.section_last(t),
+        Source::SongProgress => cx.grid.song_progress(t),
         // The label is used by the `map` operator below.
         Source::Section | Source::Orientation => 0.0,
         Source::Aspect => cx.aspect,
@@ -115,6 +120,17 @@ fn eval_inner(v: &mut Value, cx: &Ctx) -> f32 {
             // Evaluate every step (so their own smoothers keep ticking).
             let vals: Vec<f32> = s.values.iter_mut().map(|i| eval(i, cx)).collect();
             step_value(&s.times, s.every, s.glide, &vals, t)
+        }
+        Source::Accumulate(a) => {
+            let total = acc_at(&a.table, a.decay, t);
+            match cx.inst.and_then(|i| i.born) {
+                // Inside a template: only what came in since this instance
+                // was born. The total at birth has leaked away since then
+                // just as the instance's own total would have, so subtract
+                // it decayed (exact, because the sum is linear).
+                Some(born) => total - acc_at(&a.table, a.decay, born) * (-a.decay * (t - born).max(0.0) as f32).exp(),
+                None => total,
+            }
         }
         Source::Combine(op, items) => {
             let vals = items.iter_mut().map(|i| eval(i, cx));
@@ -164,6 +180,23 @@ fn eval_inner(v: &mut Value, cx: &Ctx) -> f32 {
         };
     }
     if x.is_finite() { x } else { 0.0 }
+}
+
+/// The precomputed running total at time `t` (linear between table
+/// entries; before the start 0; after the end it only decays).
+pub fn acc_at(table: &[f32], decay: f32, t: f64) -> f32 {
+    let Some(&last) = table.last() else { return 0.0 };
+    let pos = t / ACC_STEP;
+    if pos <= 0.0 {
+        return 0.0;
+    }
+    let end = (table.len() - 1) as f64;
+    if pos >= end {
+        return last * (-decay * ((pos - end) * ACC_STEP) as f32).exp();
+    }
+    let i = pos.floor() as usize;
+    let f = (pos - i as f64) as f32;
+    table[i] + (table[i + 1] - table[i]) * f
 }
 
 /// Latest note of `voice`; middle C (60) before its first pitched event.

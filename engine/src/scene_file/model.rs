@@ -45,6 +45,10 @@ pub enum Source {
     BarPhase,
     SectionProgress,
     SectionIndex,
+    /// 1 from the start of the last section on, else 0.
+    SectionLast,
+    /// 0..1 through the whole track.
+    SongProgress,
     /// The section label; only meaningful followed by `map`.
     Section,
     /// The output's orientation label (`portrait`/`landscape`); only with `map`.
@@ -58,7 +62,29 @@ pub enum Source {
     Combine(Combine, Vec<Value>),
     /// Steps through a list of values, one step per musical event (`steps:`).
     Steps(Box<Steps>),
+    /// Running total over the song of another value (`accumulate:`).
+    Accumulate(Box<Accumulate>),
 }
+
+/// `{ accumulate: <value>, decay }`: adds up `input` per second (each hit
+/// counts once if the input is a bare `hits:`), leaking `decay` per second.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Accumulate {
+    pub input: Value,
+    /// Fraction lost per second (0 = keep everything forever).
+    pub decay: f32,
+    /// The running total sampled every `ACC_STEP` seconds from the start of
+    /// the song, filled in by the runtime. WHY precomputed: the value is
+    /// then a pure function of time, so seeking either way and replaying
+    /// give exactly the same answer (a live running sum would be lost on a
+    /// seek).
+    pub table: Vec<f32>,
+    /// `input` and `decay` the table was built from (rebuilt only on change).
+    pub built_from: Option<(Value, f32)>,
+}
+
+/// Seconds between entries of `Accumulate::table`.
+pub const ACC_STEP: f64 = 1.0 / 60.0;
 
 /// `{ steps: [..], on, threshold, every, glide }`: the value is
 /// `values[k % len]`, where k counts the qualifying events so far.
@@ -271,6 +297,31 @@ pub struct Sink {
     pub hold: Value,
     pub release: Option<Release>,
     pub body: Option<Body>,
+    /// How fast this well drifts towards the other wells (`attract:`,
+    /// default 0 = stays where its `pos` says).
+    pub attract: Value,
+    /// Rims never overlap: touching wells merge (`merge:`, default false).
+    pub merge: bool,
+    /// Swallowed particles orbit in a flat disc (`disc:`), if set.
+    pub disc: Option<Disc>,
+}
+
+/// A sink's accretion disc (`disc: { radius, spin, anti }`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Disc {
+    /// Disc radius as a multiple of the rim (body size).
+    pub radius: f32,
+    /// Turns per second at mass 0 (heavier wells spin faster).
+    pub spin: f32,
+    /// Share of held particles that become "antiparticles" (inverted
+    /// colour, opposite spin), 0..1.
+    pub anti: f32,
+}
+
+impl Default for Disc {
+    fn default() -> Self {
+        Disc { radius: 1.6, spin: 0.5, anti: 0.0 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -479,10 +530,20 @@ pub enum Shape {
     Star,
     /// A circle that morphs organically (wobbles by default).
     Blob,
+    /// Trunk and crown, standing on the body's position (`sides` < 5: pine).
+    Tree,
+    /// Saguaro column standing on the body's position, `sides` arms (0..2).
+    Cactus,
 }
 
 impl Shape {
-    pub const ALL: [Shape; 4] = [Shape::Circle, Shape::Polygon, Shape::Star, Shape::Blob];
+    pub const ALL: [Shape; 6] = [Shape::Circle, Shape::Polygon, Shape::Star, Shape::Blob, Shape::Tree, Shape::Cactus];
+
+    /// Plants stand on their position instead of being centred on it, and
+    /// use `sides` for their own small counts (so it may be below 3).
+    pub fn is_plant(self) -> bool {
+        matches!(self, Shape::Tree | Shape::Cactus)
+    }
 
     /// The YAML spelling.
     pub fn name(self) -> &'static str {
@@ -491,6 +552,8 @@ impl Shape {
             Shape::Polygon => "polygon",
             Shape::Star => "star",
             Shape::Blob => "blob",
+            Shape::Tree => "tree",
+            Shape::Cactus => "cactus",
         }
     }
 }
@@ -517,6 +580,9 @@ pub struct Body {
     pub wobble: Value,
     /// Morph speed, cycles per second.
     pub wobble_speed: Value,
+    /// Fill the inside with a solid dark ball that hides the particles
+    /// behind it (a black hole the accretion disc orbits).
+    pub sphere: bool,
 }
 
 /// Three linear-RGB colours: dark, mid, highlight.

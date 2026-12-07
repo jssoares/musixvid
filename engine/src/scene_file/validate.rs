@@ -117,6 +117,7 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
                     _ if st.values.is_empty() => Some("steps: needs at least one value".into()),
                     _ => None,
                 },
+                Source::Accumulate(a) => acc_problem(&a.input, names),
                 Source::Velocity if !in_burst => Some("`velocity` only works inside bursts.count".into()),
                 Source::Section | Source::Orientation if !matches!(v.ops.first(), Some(Op::Map { .. })) => {
                     Some("`section`/`orientation` are labels: follow with `map`".into())
@@ -278,6 +279,28 @@ fn period_text(p: Period) -> String {
     }
 }
 
+/// What an `accumulate` input may not use. WHY: its running total is worked
+/// out once, ahead of time, from the analysis alone, so it can't read
+/// anything that only exists while the scene runs (scene signals, focus,
+/// instance values, masses, held notes) or another accumulate.
+fn acc_problem(input: &Value, names: &Names) -> Option<String> {
+    let mut bad = None;
+    walk(input, &mut |w| {
+        let why = match &w.source {
+            Source::Signal(s) if !names.signals.contains(s) => Some(format!("\"{s}\" (only analysis signals)")),
+            Source::Mass(_) => Some("mass".into()),
+            Source::Velocity => Some("velocity".into()),
+            Source::Pitch(_) | Source::Note(_) => Some("pitch/note".into()),
+            Source::Accumulate(_) => Some("another accumulate".into()),
+            _ => None,
+        };
+        if bad.is_none() {
+            bad = why;
+        }
+    });
+    bad.map(|b| format!("accumulate can't use {b}: its input is precomputed from the analysis"))
+}
+
 pub fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
@@ -289,6 +312,9 @@ pub fn walk(v: &Value, f: &mut dyn FnMut(&Value)) {
     }
     if let Source::Steps(st) = &v.source {
         st.values.iter().for_each(|i| walk(i, f));
+    }
+    if let Source::Accumulate(a) = &v.source {
+        walk(&a.input, f);
     }
     for op in &v.ops {
         if let Op::Scale(x) | Op::Offset(x) = op {

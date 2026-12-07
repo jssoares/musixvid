@@ -15,9 +15,9 @@ use crate::particles::uniform_entry;
 use crate::scene_file::{BodyState, Shape};
 use crate::shaders::{self, Shaders};
 
-/// The shader has room for this many bodies (16 emitters + 8 sinks + 8
+/// The shader has room for this many bodies (32 emitters + 8 sinks + 8
 /// vortices, so every entity can have one).
-pub const MAX_BODIES: usize = 32;
+pub const MAX_BODIES: usize = 48;
 
 /// One body as the shader sees it. Must match `Body` in bodies.wgsl.
 #[repr(C)]
@@ -29,7 +29,7 @@ pub struct GpuBody {
     pub color_fill: [f32; 4],
     /// x = shape id, y = sides, z = rotation (radians), w = line width.
     pub shape: [f32; 4],
-    /// x = wobble, y = wobble phase (radians), z = shade, w unused.
+    /// x = wobble, y = wobble phase (radians), z = shade, w = 1 for a solid sphere.
     pub morph: [f32; 4],
 }
 
@@ -57,6 +57,8 @@ fn shape_id(shape: Shape) -> f32 {
         Shape::Polygon => 1.0,
         Shape::Star => 2.0,
         Shape::Blob => 3.0,
+        Shape::Tree => 4.0,
+        Shape::Cactus => 5.0,
     }
 }
 
@@ -75,7 +77,7 @@ pub fn pack(bodies: &[BodyState], phases: &mut Vec<f32>, dt: f32, aspect: f32) -
             pos_size: [b.pos.x, b.pos.y, b.pos.z, b.size],
             color_fill: [b.color[0], b.color[1], b.color[2], b.fill],
             shape: [shape_id(b.shape), b.sides, b.rotation.to_radians(), b.line_width],
-            morph: [b.wobble, *phase, b.shade, 0.0],
+            morph: [b.wobble, *phase, b.shade, if b.sphere { 1.0 } else { 0.0 }],
         };
     }
     params
@@ -251,21 +253,23 @@ mod tests {
             line_width: 0.1,
             wobble: 0.3,
             wobble_speed: 0.5,
+            sphere: i % 2 == 1,
         }
     }
 
     #[test]
     fn packs_fields_and_caps_the_count() {
-        let bodies: Vec<BodyState> = (0..40).map(body).collect();
+        let bodies: Vec<BodyState> = (0..60).map(body).collect();
         let mut phases = Vec::new();
         let p = pack(&bodies, &mut phases, 0.0, 1.5);
-        assert_eq!((p.count, p.aspect, phases.len()), (32, 1.5, 32));
+        assert_eq!((p.count, p.aspect, phases.len()), (48, 1.5, 48));
         let b = p.bodies[31];
         assert_eq!(b.pos_size, [31.0, 0.5, -1.0, 0.1]);
         assert_eq!(b.color_fill, [1.0, 0.5, 0.25, 0.2]);
         assert_eq!(b.shape[0], 2.0);
         assert!((b.shape[2] - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
-        assert_eq!([b.morph[0], b.morph[2]], [0.3, 0.8]);
+        assert_eq!([b.morph[0], b.morph[2], b.morph[3]], [0.3, 0.8, 1.0]);
+        assert_eq!(p.bodies[0].morph[3], 0.0);
     }
 
     #[test]

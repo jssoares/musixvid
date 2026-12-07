@@ -12,7 +12,7 @@ use crate::camera::{Camera, DepthParams, Projection};
 use crate::scene_file::{self, SceneState};
 
 /// Limits of scene format v1 (also the WGSL array sizes).
-pub const MAX_EMITTERS: usize = 16;
+pub const MAX_EMITTERS: usize = 32;
 pub const MAX_SINKS: usize = 8;
 pub const MAX_VORTICES: usize = 8;
 
@@ -37,7 +37,7 @@ pub struct GpuEmitter {
     pub extra: [f32; 4],
 }
 
-/// One sink (2 x vec4). Matches `Sink` in particles.wgsl.
+/// One sink (4 x vec4). Matches `Sink` in particles.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct GpuSink {
@@ -47,6 +47,13 @@ pub struct GpuSink {
     /// w = where the particles held in this slot LAST frame go now (j + 1 =
     /// slot j, 0 = their sink is gone: release them).
     pub params: [f32; 4],
+    /// Accretion disc: x = radius (0 = no disc), y = spin (radians per
+    /// second), z = share of antiparticles (0..1), w = radius of the solid
+    /// ball (body `sphere: true`) that hides particles behind it, 0 = none.
+    pub disc: [f32; 4],
+    /// xyz = how fast the sink moves (scene units per second), so its disc
+    /// can travel with it; w spare.
+    pub vel: [f32; 4],
 }
 
 /// One vortex (2 x vec4). Matches `Vortex` in particles.wgsl.
@@ -121,6 +128,8 @@ pub struct ScenePacker {
     /// WHY Arc: the GPU readback keeps this frame's list while in flight;
     /// sharing it avoids copying every key String each frame.
     slot_keys: std::sync::Arc<[String]>,
+    /// Where the sink in each GPU slot was last frame (for `GpuSink::vel`).
+    slot_pos: [Vec3; MAX_SINKS],
 }
 
 impl ScenePacker {
@@ -215,7 +224,23 @@ impl ScenePacker {
         } else {
             state.sinks.iter().take(MAX_SINKS).map(|s| s.key.clone()).collect()
         };
-        let remap = crate::mass::slot_remap(&self.slot_keys, &keys);
+        let mut remap = crate::mass::slot_remap(&self.slot_keys, &keys);
+        // Each sink's last position, found via its old slot (same key).
+        let mut prev_pos: [Option<Vec3>; MAX_SINKS] = [None; MAX_SINKS];
+        for (j, r) in remap.iter().enumerate() {
+            if *r > 0.0 {
+                prev_pos[*r as usize - 1] = Some(self.slot_pos[j]);
+            }
+        }
+        // A merged-away well's particles go to the well that swallowed it.
+        for (j, old) in self.slot_keys.iter().enumerate().take(MAX_SINKS) {
+            if remap[j] == 0.0
+                && let Some((_, into)) = state.merges.iter().find(|(from, _)| from == old)
+                && let Some(k) = keys.iter().position(|key| key == into)
+            {
+                remap[j] = (k + 1) as f32;
+            }
+        }
         // Every slot gets its remap, also slots beyond `sink_count` (an
         // instance that died there may still hold particles).
         for (k, r) in remap.iter().enumerate() {
@@ -226,9 +251,20 @@ impl ScenePacker {
         p.sink_count = sinks.len() as u32;
         for (k, s) in sinks.enumerate() {
             let release: f32 = state.releases.iter().filter(|r| r.sink == k).map(|r| r.force).sum();
+            let (disc_r, spin) = s.disc_orbit().unwrap_or((0.0, 0.0));
+            let anti = s.disc.map_or(0.0, |d| d.anti);
+            let vel = match prev_pos[k] {
+                Some(was) if dt > 0.0 => (s.pos - was) / dt,
+                _ => Vec3::ZERO,
+            };
+            self.slot_pos[k] = s.pos;
             p.sinks[k] = GpuSink {
                 pos: [s.pos.x, s.pos.y, s.pos.z, s.strength],
                 params: [s.radius.max(1e-3), if s.absorb { s.hold.max(0.1) } else { 0.0 }, release.max(0.0), remap[k]],
+                // w: the solid ball's radius, so the particle shader can hide
+                // what is behind it.
+                disc: [disc_r, spin, anti, s.ball],
+                vel: [vel.x, vel.y, vel.z, 0.0],
             };
         }
 
@@ -312,7 +348,7 @@ mod tests {
     #[test]
     fn gpu_struct_sizes() {
         assert_eq!(std::mem::size_of::<GpuEmitter>(), 96);
-        assert_eq!(std::mem::size_of::<GpuSink>(), 32);
+        assert_eq!(std::mem::size_of::<GpuSink>(), 64);
         assert_eq!(std::mem::size_of::<GpuVortex>(), 32);
         assert_eq!(std::mem::size_of::<SimParams>() % 16, 0);
     }

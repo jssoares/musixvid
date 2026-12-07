@@ -14,13 +14,15 @@ pub struct Grid {
     beats_per_bar: u32,
     /// Beat number (counted like `beat_pos`) of the first bar line.
     bar_offset: f64,
+    /// Track length in seconds (0 = unknown), for `song.progress`.
+    duration: f64,
 }
 
 impl Grid {
     /// A steady grid with no beat list (tests).
     #[cfg(test)]
     pub fn fixed(bpm: f64, beats_per_bar: u32) -> Grid {
-        Grid { beats: Vec::new(), sections: Vec::new(), bpm, beats_per_bar, bar_offset: 0.0 }
+        Grid { beats: Vec::new(), sections: Vec::new(), bpm, beats_per_bar, bar_offset: 0.0, duration: 0.0 }
     }
 
     pub fn from_manifest(m: &Manifest) -> Grid {
@@ -35,6 +37,7 @@ impl Grid {
             bpm,
             beats_per_bar,
             bar_offset,
+            duration: m.duration_s(),
         }
     }
 
@@ -116,6 +119,23 @@ impl Grid {
             }
             None => 0.0,
         }
+    }
+
+    /// 1 from the start of the last section onwards (also past its end),
+    /// else 0. No sections: 0. Pure function of `t`, so seeking just works.
+    pub fn section_last(&self, t: f64) -> f32 {
+        match self.sections.last() {
+            Some(&(start, _)) if t >= start => 1.0,
+            _ => 0.0,
+        }
+    }
+
+    /// 0..1 through the whole track (0 if the length is unknown).
+    pub fn song_progress(&self, t: f64) -> f32 {
+        if self.duration <= 0.0 {
+            return 0.0;
+        }
+        (t / self.duration).clamp(0.0, 1.0) as f32
     }
 }
 
@@ -234,5 +254,27 @@ mod tests {
         assert_eq!(g.beats_per_bar(), 2);
         assert!((g.bar_pos(1.5) - 1.5).abs() < 1e-9);
         assert_eq!(g.beat_times(true, 3.0), vec![0.0, 1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn song_progress_and_last_section() {
+        let mut m = manifest("[]", "[]", None);
+        let sec = |a: f64, b: f64| crate::analysis::Section { start_s: a, end_s: b, label: "A".into() };
+        m.sections = vec![sec(0.0, 4.0), sec(4.0, 9.0)];
+        let g = Grid::from_manifest(&m);
+        // The track is 10 s long (source.duration_s).
+        assert_eq!(g.song_progress(0.0), 0.0);
+        assert!((g.song_progress(2.5) - 0.25).abs() < 1e-6);
+        assert_eq!(g.song_progress(12.0), 1.0);
+        assert_eq!(g.song_progress(-1.0), 0.0);
+        // Last section from 4 s on, and still "last" after it ends (9.5 s).
+        assert_eq!(g.section_last(3.9), 0.0);
+        assert_eq!(g.section_last(4.0), 1.0);
+        assert_eq!(g.section_last(9.5), 1.0);
+        // Pure functions of time: jumping back gives the same answers (seeking).
+        assert_eq!(g.section_last(1.0), 0.0);
+        // No sections: never "last"; unknown length: progress 0.
+        assert_eq!(Grid::fixed(120.0, 4).section_last(5.0), 0.0);
+        assert_eq!(Grid::fixed(120.0, 4).song_progress(5.0), 0.0);
     }
 }

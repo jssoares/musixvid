@@ -210,6 +210,9 @@ pub(super) fn binding(ui: &mut Ui, ed: &mut Ed, path: &str, v: &mut Value, origi
             value(ui, ed, &format!("steps[{i}]"), &format!("{path}.steps[{i}]"), item);
         }
     }
+    if let Source::Accumulate(a) = &mut v.source {
+        value(ui, ed, "accumulate", &format!("{path}.accumulate"), &mut a.input);
+    }
     for op in &mut v.ops {
         match op {
             Op::Scale(inner) => value(ui, ed, "scale", &format!("{path}.scale"), inner),
@@ -244,7 +247,7 @@ pub(super) fn binding(ui: &mut Ui, ed: &mut Ed, path: &str, v: &mut Value, origi
 }
 
 /// Source kinds offered in the dropdown (combines can't be switched to).
-pub(super) const KINDS: [&str; 14] = [
+pub(super) const KINDS: [&str; 16] = [
     "signal",
     "hits",
     "pitch",
@@ -255,6 +258,8 @@ pub(super) const KINDS: [&str; 14] = [
     "bar_phase",
     "section_progress",
     "section_index",
+    "section_last",
+    "song_progress",
     "section",
     "orientation",
     "aspect",
@@ -275,12 +280,15 @@ pub(super) fn kind(s: &Source) -> &'static str {
         Source::BarPhase => "bar_phase",
         Source::SectionProgress => "section_progress",
         Source::SectionIndex => "section_index",
+        Source::SectionLast => "section_last",
+        Source::SongProgress => "song_progress",
         Source::Section => "section",
         Source::Orientation => "orientation",
         Source::Aspect => "aspect",
         Source::Velocity => "velocity",
         Source::Combine(c, _) => combine_name(*c),
         Source::Steps(_) => "steps",
+        Source::Accumulate(_) => "accumulate",
     }
 }
 
@@ -297,6 +305,8 @@ pub(super) fn new_source(k: &str, ed: &Ed) -> Source {
         "bar_phase" => Source::BarPhase,
         "section_progress" => Source::SectionProgress,
         "section_index" => Source::SectionIndex,
+        "section_last" => Source::SectionLast,
+        "song_progress" => Source::SongProgress,
         "section" => Source::Section,
         "orientation" => Source::Orientation,
         "aspect" => Source::Aspect,
@@ -310,7 +320,7 @@ pub(super) fn source(ui: &mut Ui, ed: &Ed, path: &str, s: &mut Source) -> bool {
     let mut changed = false;
     let current = kind(s);
     // Lists of values are edited item by item (steps: in the card ♪ menu).
-    if matches!(s, Source::Combine(..) | Source::Steps(_)) {
+    if matches!(s, Source::Combine(..) | Source::Steps(_) | Source::Accumulate(_)) {
         ui.label(current);
     } else {
         egui::ComboBox::from_id_salt(format!("{path}.kind")).selected_text(current).show_ui(ui, |ui| {

@@ -162,7 +162,7 @@ mod tests {
         let mut f = Focus::default();
         f.update(1.0 / 60.0, &[], &[], &[], &[], &[]);
         assert_eq!(f.activity, 0.0);
-        let sink = SinkState { id: "s".into(), key: "s".into(), pos: Vec3::new(0.5, 1.0, 0.0), strength: -2.0, radius: 0.3, absorb: false, hold: 8.0 };
+        let sink = SinkState::plain("s", "s", Vec3::new(0.5, 1.0, 0.0), -2.0, 0.3);
         for _ in 0..120 {
             f.update(1.0 / 60.0, &[], std::slice::from_ref(&sink), &[], &[], &[]);
         }

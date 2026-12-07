@@ -17,6 +17,8 @@ pub fn friendly(id: &str) -> String {
         "bar.phase" => return "Bar position".into(),
         "section.progress" => return "Section progress".into(),
         "section.index" => return "Section number".into(),
+        "section.last" => return "In the last section".into(),
+        "song.progress" => return "Song progress".into(),
         "section" => return "Section name".into(),
         "velocity" => return "Hit strength".into(),
         "orientation" => return "Screen orientation".into(),
@@ -145,7 +147,7 @@ pub fn hint(path: &str) -> &'static str {
         "spread" => "How wide the spray is, in degrees.",
         "life" => "How long each particle lives, in seconds.",
         "strength" => "How hard it pulls (well) or spins (swirl) particles.",
-        "sides" => "Number of corners for a polygon shape.",
+        "sides" => "Corners of a polygon, points of a star, arms of a cactus (0-2); a tree below 5 is a pine.",
         "size" => "How big it is on screen.",
         "rotation" => "Turns the shape, in degrees.",
         "hue" => "Colour around the colour wheel (0 and 1 are both red).",
@@ -197,7 +199,7 @@ pub fn range(path: &str) -> Option<RangeInclusive<f32>> {
         "radius" | "strength" | "flow_strength" | "drag" | "spacing" | "wavelength" | "life" => 0.0..=10.0,
         "flow_scale" => 0.0..=5.0,
         "amplitude" => 0.0..=0.2,
-        "sides" => 3.0..=12.0,
+        "sides" => 0.0..=12.0, // 0..2 matter for a cactus
         _ => return None,
     })
 }

@@ -19,7 +19,7 @@ struct Particle {
 
 // Slot counts. Must equal MAX_EMITTERS / MAX_SINKS / MAX_VORTICES in
 // src/scene.rs (a test in src/shaders.rs checks this).
-const MAX_EMITTERS: u32 = 16u;
+const MAX_EMITTERS: u32 = 32u;
 const MAX_SINKS: u32 = 8u;
 const MAX_VORTICES: u32 = 8u;
 
@@ -57,6 +57,9 @@ struct Sink {
     pos: vec4f,     // xyz, w = strength (negative repels)
     params: vec4f,  // x = radius, y = hold seconds (0 = doesn't absorb), z = release force this frame,
                     // w = where last frame's slot went (k + 1 = slot k, 0 = gone)
+    disc: vec4f,    // accretion disc: x = radius (0 = none), y = spin rad/s, z = antiparticle share,
+                    // w = solid ball radius (0 = none): particles behind it are hidden
+    vel: vec4f,     // xyz = the sink's own velocity (its disc travels with it)
 }
 
 // Must match `GpuVortex` in src/scene.rs.
@@ -295,7 +298,29 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
             // Release: fling outward from the centre, varied per particle.
             let out_dir = select(-to / r, random_dir(p.seed, fract(p.seed * 13.7)), r < 1e-3);
             p.vel = out_dir * s.params.z * (0.5 + rand(i, P.frame_seed + 7.0));
+            if (s.disc.x > 0.0) {
+                // Disc matter keeps its orbital swing: it spirals out.
+                p.vel += p.motion;
+            }
             p.sink = 0u;
+        } else if (s.disc.x > 0.0) {
+            // Accretion disc: orbit flat in the sink's xy plane (the grid),
+            // in a band around the disc radius. Placed directly (not by
+            // force) so the disc stays tidy while the sink glides along.
+            // Offset from where the sink was last step, so the disc moves with it.
+            let off = p.pos - (s.pos.xyz - s.vel.xyz * dt);
+            let anti = fract(p.seed * 7.13) < s.disc.z;
+            let band = s.disc.x * (0.8 + 0.4 * fract(p.seed * 5.31));
+            // Settle onto the band and into the plane over a fraction of a second.
+            let ease = 1.0 - exp(-3.0 * dt);
+            let rad = mix(length(off.xy), band, ease);
+            let z = mix(off.z, 0.0, ease);
+            // Inner matter goes round faster (Kepler: speed ~ r^-1.5);
+            // antiparticles go the other way.
+            let omega = s.disc.y * pow(s.disc.x / band, 1.5) * select(1.0, -1.0, anti);
+            let ang = atan2(off.y, off.x) + omega * dt;
+            let goal = s.pos.xyz + vec3f(cos(ang) * rad, sin(ang) * rad, z);
+            p.vel = select(vec3f(0.0), (goal - p.pos) / max(dt, 1e-6), dt > 0.0);
         } else {
             // Spring towards a small shell around the centre + a swirl, with
             // heavy damping so the hoard stays compact.
@@ -317,8 +342,19 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
             let falloff = 1.0 / (1.0 + (r / radius) * (r / radius));
             let near = smoothstep(0.0, 0.1 * radius, r);
             p.vel += (to / r) * s.pos.w * falloff * near * dt;
-            if (s.params.y > 0.0 && s.pos.w > 0.0 && r < 0.15 * radius) {
+            // With a disc, matter is caught as it reaches the disc's outer
+            // edge, so it never has to fall through the rim first.
+            let catch_r = select(0.15 * radius, 1.2 * s.disc.x, s.disc.x > 0.0);
+            if (s.params.y > 0.0 && s.pos.w > 0.0 && r < catch_r) {
                 p.sink = k + 1u;
+                if (s.disc.x > 0.0 && fract(p.seed * 7.13) < s.disc.z) {
+                    // An antiparticle: the opposite hue at the same brightness
+                    // (mirror each channel around the middle of its range).
+                    let c = vec3f(unpack2x16float(p.color_rg), unpack2x16float(p.color_b).x);
+                    let inv = vec3f(max(c.r, max(c.g, c.b)) + min(c.r, min(c.g, c.b))) - c;
+                    p.color_rg = pack2x16float(inv.rg);
+                    p.color_b = pack2x16float(vec2f(inv.b, unpack2x16float(p.color_b).y));
+                }
             }
         }
         for (var k = 0u; k < P.vortex_count; k++) {
@@ -390,6 +426,38 @@ fn hue_rgb(h: f32) -> vec3f {
 }
 
 
+// Is this particle hidden behind a well's solid ball (body `sphere: true`)?
+// There is no depth buffer, so each particle checks itself against the
+// balls: is it inside a ball's circle on screen, and further from the camera
+// than the ball's front surface there? The ball's screen circle is worked out
+// exactly as bodies.wgsl draws it, so the two always line up.
+fn behind_ball(pos: vec3f, clip: vec4f) -> bool {
+    let here = clip.xy / clip.w * vec2f(P.aspect, 1.0);
+    let depth = dot(pos - V.cam_pos.xyz, V.cam_forward.xyz);
+    for (var k = 0u; k < min(P.sink_count, MAX_SINKS); k++) {
+        let s = P.sinks[k];
+        let r = s.disc.w;
+        if (r <= 0.0) {
+            continue;
+        }
+        let sc = V.view_proj * vec4f(s.pos.xyz, 1.0);
+        if (sc.w <= 1e-4) {
+            continue; // the ball is behind the camera
+        }
+        let screen_r = r * V.proj_scale / sc.w;
+        let off = length(here - sc.xy / sc.w * vec2f(P.aspect, 1.0)) / screen_r;
+        if (off < 1.0) {
+            // Front surface of a sphere: nearer than its centre by r at the
+            // middle, by 0 at the edge.
+            let front = dot(s.pos.xyz - V.cam_pos.xyz, V.cam_forward.xyz) - r * sqrt(1.0 - off * off);
+            if (depth > front) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // One instance per particle; no vertex buffer, the shader reads the
 // particle straight out of the storage buffer.
 @vertex
@@ -407,8 +475,10 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
 
     // Project the particle centre: world -> clip -> NDC (divide by w).
     let clip = V.view_proj * vec4f(p.pos, 1.0);
-    if (clip.w <= 1e-4) {
-        // Behind a perspective camera: emit a degenerate, off-screen quad.
+    // Behind a perspective camera, or hidden behind a solid ball (so the far
+    // side of an accretion disc goes behind its black hole): emit a
+    // degenerate, off-screen quad.
+    if (clip.w <= 1e-4 || behind_ball(p.pos, clip)) {
         out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
         out.color = vec3f(0.0);
         return out;

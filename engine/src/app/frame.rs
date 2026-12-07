@@ -246,7 +246,7 @@ impl Engine {
                 .map(|w| w.to_string())
                 // Spawned things that did not fit in the GPU lists this frame.
                 .chain((self.runtime.dropped() > 0).then(|| {
-                    format!("spawners: {} instance(s) dropped (GPU limits: 8 sinks, 16 emitters, 8 vortices, 32 bodies)", self.runtime.dropped())
+                    format!("spawners: {} instance(s) dropped (GPU limits: 8 sinks, 32 emitters, 8 vortices, 48 bodies)", self.runtime.dropped())
                 }))
                 .collect(),
             reload_scene: false,

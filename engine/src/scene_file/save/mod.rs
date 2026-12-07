@@ -242,6 +242,8 @@ pub fn source_name(s: &Source) -> Option<String> {
         Source::BarPhase => "bar.phase".into(),
         Source::SectionProgress => "section.progress".into(),
         Source::SectionIndex => "section.index".into(),
+        Source::SectionLast => "section.last".into(),
+        Source::SongProgress => "song.progress".into(),
         Source::Section => "section".into(),
         Source::Velocity => "velocity".into(),
         Source::Orientation => "orientation".into(),
@@ -286,6 +288,12 @@ pub fn value_y(v: &Value) -> Y {
             }
             if st.glide != 0.0 {
                 m.push(("glide".into(), Y::Num(st.glide)));
+            }
+        }
+        Source::Accumulate(a) => {
+            m.push(("accumulate".into(), value_y(&a.input)));
+            if a.decay != 0.0 {
+                m.push(("decay".into(), Y::Num(a.decay)));
             }
         }
         other => m.push(("from".into(), Y::Str(source_name(other).unwrap_or_default()))),

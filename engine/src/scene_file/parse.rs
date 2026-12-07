@@ -50,7 +50,7 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
         camera: camera(p, get(root, "camera")),
         depth: depth(p, get(root, "depth")),
         signals,
-        emitters: list(p, root, "emitters", 16, emitter),
+        emitters: list(p, root, "emitters", crate::scene::MAX_EMITTERS, emitter),
         sinks: list(p, root, "sinks", 8, sink),
         vortices: list(p, root, "vortices", 8, vortex),
         fields: fields(p, get(root, "fields")),
@@ -319,7 +319,7 @@ fn body(p: &mut Parser, entity: &Node, entity_path: &str) -> Option<Body> {
     p.check_keys(
         node,
         &path,
-        &["shape", "sides", "size", "rotation", "color", "fill", "shade", "line_width", "wobble", "wobble_speed"],
+        &["shape", "sides", "size", "rotation", "color", "fill", "shade", "line_width", "wobble", "wobble_speed", "sphere"],
     );
     let shape = match get(node, "shape") {
         None => Shape::Circle,
@@ -328,16 +328,22 @@ fn body(p: &mut Parser, entity: &Node, entity_path: &str) -> Option<Body> {
             match Shape::ALL.into_iter().find(|s| s.name() == name) {
                 Some(s) => s,
                 None => {
-                    p.error(n, &join(&path, "shape"), "expected circle, polygon, star or blob");
+                    p.error(n, &join(&path, "shape"), "expected circle, polygon, star, blob, tree or cactus");
                     Shape::Circle
                 }
             }
         }
     };
-    let sides = val(p, node, "sides", &path, if shape == Shape::Star { 5.0 } else { 6.0 });
+    let default_sides = match shape {
+        Shape::Star => 5.0,
+        Shape::Cactus => 2.0, // arms
+        _ => 6.0,             // a tree with 6 or more: round crown
+    };
+    let sides = val(p, node, "sides", &path, default_sides);
     // Fewer than 3 corners is not a shape. (Bound values are clamped later.)
     if let (Source::Const(c), Some(n)) = (&sides.source, get(node, "sides"))
         && *c < 3.0
+        && !shape.is_plant()
     {
         p.error(n, &join(&path, "sides"), "must be at least 3");
     }
@@ -354,6 +360,7 @@ fn body(p: &mut Parser, entity: &Node, entity_path: &str) -> Option<Body> {
         line_width: val(p, node, "line_width", &path, 0.1),
         wobble: val(p, node, "wobble", &path, wobble),
         wobble_speed: val(p, node, "wobble_speed", &path, 0.3),
+        sphere: get(node, "sphere").map(|n| p.boolean(n, &join(&path, "sphere"))).unwrap_or(false),
     })
 }
 
@@ -378,9 +385,26 @@ fn sink(p: &mut Parser, node: &Node, path: &str) -> Sink {
         absorb: get(node, "absorb").map(|n| p.boolean(n, &join(path, "absorb"))).unwrap_or(false),
         release,
         body: body(p, node, path),
+        attract: Value::constant(0.0),
+        merge: get(node, "merge").map(|n| p.boolean(n, &join(path, "merge"))).unwrap_or(false),
+        disc: get(node, "disc").map(|n| disc(p, n, &join(path, "disc"))),
     };
     numbers(p, node, path, &mut s);
     s
+}
+
+/// `disc: { radius, spin, anti }`, plain numbers; missing ones use the defaults.
+fn disc(p: &mut Parser, node: &Node, path: &str) -> Disc {
+    p.check_keys(node, path, &["radius", "spin", "anti"]);
+    let mut d = Disc::default();
+    for (key, x) in [("radius", &mut d.radius), ("spin", &mut d.spin), ("anti", &mut d.anti)] {
+        if let Some(n) = get(node, key) {
+            *x = p.number(n, &join(path, key));
+        }
+    }
+    d.radius = d.radius.max(0.0);
+    d.anti = d.anti.clamp(0.0, 1.0);
+    d
 }
 
 fn vortex(p: &mut Parser, node: &Node, path: &str) -> Vortex {

@@ -296,15 +296,7 @@ mod tests {
 
     #[test]
     fn packs_at_most_eight_sinks() {
-        let sink = |i: usize| SinkState {
-            id: format!("s{i}"),
-            key: format!("s{i}"),
-            pos: Vec3::new(i as f32, 0.5, 0.0),
-            strength: 1.0,
-            radius: 0.3,
-            absorb: false,
-            hold: 8.0,
-        };
+        let sink = |i: usize| SinkState::plain(&format!("s{i}"), &format!("s{i}"), Vec3::new(i as f32, 0.5, 0.0), 1.0, 0.3);
         let sinks: Vec<SinkState> = (0..10).map(sink).collect();
         let p = pack(&state(), &sinks, &Camera::default(), 1.0, 0.0);
         assert_eq!(p.sink_count, 8);

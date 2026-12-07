@@ -49,9 +49,53 @@ pub struct SinkState {
     pub absorb: bool,
     /// Longest a particle stays held (seconds).
     pub hold: f32,
+    /// Drift speed towards the other wells (0 = none), see `wells.rs`.
+    pub attract: f32,
+    /// Merge with a well whose rim touches this one's.
+    pub merge: bool,
+    /// The event horizon: the body's size (radius), 0 without a body.
+    pub rim: f32,
+    /// Radius of the solid ball that hides particles behind it: the body's
+    /// size when the body is a `sphere`, else 0.
+    pub ball: f32,
+    /// Normalised mass it holds (as last read back from the GPU).
+    pub mass: f32,
+    pub disc: Option<super::model::Disc>,
 }
 
 impl SinkState {
+    /// A plain well at `pos` with no extras (handy for tests and pulls).
+    pub fn plain(id: &str, key: &str, pos: Vec3, strength: f32, radius: f32) -> SinkState {
+        SinkState {
+            id: id.into(),
+            key: key.into(),
+            pos,
+            strength,
+            radius,
+            absorb: false,
+            hold: 8.0,
+            attract: 0.0,
+            merge: false,
+            rim: 0.0,
+            ball: 0.0,
+            mass: 0.0,
+            disc: None,
+        }
+    }
+
+    /// The accretion disc as (radius in scene units, angular speed in
+    /// radians per second), or None without a disc. Both grow with mass
+    /// (like a real orbit: a heavier centre spins its matter faster).
+    pub fn disc_orbit(&self) -> Option<(f32, f32)> {
+        let d = self.disc?;
+        // No body: measure from the capture zone instead of the rim.
+        let base = if self.rim > 0.0 { self.rim } else { 0.15 * self.radius };
+        let m = self.mass.clamp(0.0, 2.0);
+        let radius = base * d.radius * (1.0 + 0.25 * m);
+        let spin = std::f32::consts::TAU * d.spin * (1.0 + m);
+        (radius > 0.0).then_some((radius, spin))
+    }
+
     /// Key prefix of the implicit sink an emitter's `pull` makes.
     pub const PULL_KEY: &'static str = "pull:";
 
@@ -172,6 +216,8 @@ pub struct BodyState {
     pub line_width: f32,
     pub wobble: f32,
     pub wobble_speed: f32,
+    /// Solid dark ball inside the rim (see `Body::sphere`).
+    pub sphere: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -181,6 +227,9 @@ pub struct SceneState {
     pub vortices: Vec<VortexState>,
     pub bursts: Vec<Burst>,
     pub releases: Vec<ReleaseTrigger>,
+    /// Wells merged away this frame as (gone key, key of the well that
+    /// took them in), so the GPU hands their particles over.
+    pub merges: Vec<(String, String)>,
     pub camera: CameraState,
     pub depth: DepthState,
     pub fields: FieldsState,

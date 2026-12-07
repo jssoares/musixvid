@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -167,13 +168,15 @@ impl Signal {
     }
 }
 
-/// A fully loaded bundle.
+/// A fully loaded bundle. WHY `Arc`: the scene runtime keeps a cheap copy
+/// (to precompute `accumulate` values), and the signal data is large.
+#[derive(Clone)]
 pub struct Analysis {
     pub dir: PathBuf,
     pub manifest: Manifest,
-    pub signals: HashMap<String, Signal>,
+    pub signals: Arc<HashMap<String, Signal>>,
     /// voice id -> events sorted by time.
-    pub events: HashMap<String, Vec<Event>>,
+    pub events: Arc<HashMap<String, Vec<Event>>>,
 }
 
 impl Analysis {
@@ -208,7 +211,7 @@ impl Analysis {
             events.insert(voice.clone(), list);
         }
 
-        Ok(Analysis { dir: dir.to_path_buf(), manifest, signals, events })
+        Ok(Analysis { dir: dir.to_path_buf(), manifest, signals: Arc::new(signals), events: Arc::new(events) })
     }
 
     /// The MIDI voices of the bundle, sorted by channel (empty without MIDI).
@@ -219,11 +222,7 @@ impl Analysis {
     }
 
     pub fn duration_s(&self) -> f64 {
-        if self.manifest.source.duration_s > 0.0 {
-            self.manifest.source.duration_s
-        } else {
-            self.manifest.frames as f64 / self.manifest.signal_rate_hz
-        }
+        self.manifest.duration_s()
     }
 
     /// Channel 0 of a signal at time `t`, or 0.0 if the bundle lacks it.
@@ -260,6 +259,17 @@ impl Analysis {
     pub fn beat_phase(&self, t: f64) -> f32 {
         let bpm = self.manifest.tempo_bpm.unwrap_or(120.0);
         crate::scene_file::grid::beat_pos(&self.manifest.beats_s, bpm, t).rem_euclid(1.0) as f32
+    }
+}
+
+impl Manifest {
+    /// Track length in seconds: the source's, else counted from the signal frames.
+    pub fn duration_s(&self) -> f64 {
+        if self.source.duration_s > 0.0 {
+            self.source.duration_s
+        } else {
+            self.frames as f64 / self.signal_rate_hz
+        }
     }
 }
 
@@ -331,7 +341,7 @@ mod tests {
             let list = rows.iter().map(|&row| Event::from(row)).collect();
             events.insert(voice.clone(), list);
         }
-        Analysis { dir: PathBuf::new(), manifest, signals: HashMap::new(), events }
+        Analysis { dir: PathBuf::new(), manifest, signals: Default::default(), events: Arc::new(events) }
     }
 
     #[test]

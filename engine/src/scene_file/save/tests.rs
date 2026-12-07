@@ -287,3 +287,12 @@ fn centred_follow_round_trips_in_a_list() {
     let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
     assert_eq!(crate::scene_file::with_value(&mut back, "lattice.pos.x", |v| read_follow(v, 1.0)).unwrap(), Some(f));
 }
+
+/// `accumulate` (with `decay`) saves back in the form the parser reads.
+#[test]
+fn accumulate_saves_back_as_written() {
+    let text = "render:\n  exposure: { accumulate: { hits: bass }, decay: 0.2, scale: 0.1 }\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let flow = crate::scene_file::with_value(&mut scene, "render.exposure", |v| value_y(v).to_flow()).unwrap();
+    assert_eq!(flow, "{ accumulate: { hits: bass }, decay: 0.2, scale: 0.1 }");
+}

@@ -12,7 +12,7 @@ pub struct Parser {
 }
 
 /// Keys that choose a value's source (everything else in the map is an operator).
-const SOURCE_KEYS: [&str; 11] = ["from", "hits", "pitch", "note", "mass", "lfo", "steps", "sum", "mul", "max", "min"];
+const SOURCE_KEYS: [&str; 12] = ["from", "hits", "pitch", "note", "mass", "lfo", "steps", "accumulate", "sum", "mul", "max", "min"];
 
 /// Settings read beside `steps:` (not operators).
 const STEPS_KEYS: [&str; 4] = ["on", "threshold", "every", "glide"];
@@ -124,7 +124,7 @@ impl Parser {
 
     fn value_map(&mut self, node: &Node, m: &[(String, Node)], path: &str) -> (Source, Vec<Op>) {
         let Some((key, src)) = m.iter().find(|(k, _)| SOURCE_KEYS.contains(&k.as_str())) else {
-            self.error(node, path, "missing a source (from, hits, pitch, note, lfo, steps, sum, mul, max or min)");
+            self.error(node, path, "missing a source (from, hits, pitch, note, lfo, steps, accumulate, sum, mul, max or min)");
             return (Source::Const(0.0), Vec::new());
         };
         let spath = join(path, key);
@@ -144,6 +144,17 @@ impl Parser {
             "mass" => Source::Mass(self.text(src, &spath)),
             "lfo" => self.lfo(node, src, m, path),
             "steps" => self.steps(node, src, m, path),
+            "accumulate" => {
+                let input = self.value(src, &spath);
+                let decay = match m.iter().find(|(k, _)| k == "decay") {
+                    Some((_, n)) => self.number(n, &join(path, "decay")),
+                    None => 0.0,
+                };
+                if decay < 0.0 {
+                    self.error(node, &join(path, "decay"), "decay must be 0 or more");
+                }
+                Source::Accumulate(Box::new(Accumulate { input, decay: decay.max(0.0), table: Vec::new(), built_from: None }))
+            }
             _ => {
                 let op = match key.as_str() {
                     "sum" => Combine::Sum,
@@ -163,10 +174,11 @@ impl Parser {
         };
         let is_lfo = matches!(source, Source::Lfo { .. });
         let is_steps = matches!(source, Source::Steps(_));
+        let is_acc = matches!(source, Source::Accumulate(_));
         let mut ops = Vec::new();
         for (k, v) in m {
             let opath = join(path, k);
-            if k == key || (is_lfo && (k == "period" || k == "phase")) || (is_steps && STEPS_KEYS.contains(&k.as_str())) {
+            if k == key || (is_lfo && (k == "period" || k == "phase")) || (is_steps && STEPS_KEYS.contains(&k.as_str())) || (is_acc && k == "decay") {
                 continue;
             }
             if SOURCE_KEYS.contains(&k.as_str()) {
@@ -299,6 +311,8 @@ fn named_source(s: &str) -> Source {
         "bar.phase" => Source::BarPhase,
         "section.progress" => Source::SectionProgress,
         "section.index" => Source::SectionIndex,
+        "section.last" => Source::SectionLast,
+        "song.progress" => Source::SongProgress,
         "section" => Source::Section,
         "velocity" => Source::Velocity,
         "orientation" => Source::Orientation,

@@ -107,6 +107,8 @@ impl Engine {
                     Key::Named(NamedKey::ArrowLeft) if !self.shift => self.seek(self.playback.time() - 5.0),
                     Key::Named(NamedKey::ArrowRight) if !self.shift => self.seek(self.playback.time() + 5.0),
                     Key::Named(NamedKey::Home) if !self.shift => self.seek(0.0),
+                    // End: the last 40 s, to see how a scene finishes.
+                    Key::Named(NamedKey::End) if !self.shift => self.seek(self.playback.duration() - 40.0),
                     Key::Named(NamedKey::ArrowLeft) => self.fly.pan(centre, glam::Vec2::new(step, 0.0)),
                     Key::Named(NamedKey::ArrowRight) => self.fly.pan(centre, glam::Vec2::new(-step, 0.0)),
                     Key::Named(NamedKey::ArrowUp) => self.fly.pan(centre, glam::Vec2::new(0.0, -step)),

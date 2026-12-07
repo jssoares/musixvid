@@ -98,8 +98,8 @@ pub const SINK: KindDesc = KindDesc {
     stem: "well",
     menu_label: "Well",
     inspector_word: "well (pulls in)",
-    keys: &["id", "pos", "strength", "radius", "absorb", "hold", "release", "body"],
-    numbers: &[num("strength", 0.0, true), num("radius", 0.5, true), num("hold", 8.0, false)],
+    keys: &["id", "pos", "strength", "radius", "absorb", "hold", "release", "body", "attract", "merge", "disc"],
+    numbers: &[num("strength", 0.0, true), num("radius", 0.5, true), num("hold", 8.0, false), num("attract", 0.0, false)],
     card: &[slider("radius", "size", 0.05, 1.5), slider("strength", "pull", -3.0, 5.0)],
     add_yaml: "strength: 1.0\n  radius: 0.4\n  body:\n    shape: blob\n    size: 0.1\n    color: { hue: 0.6, sat: 0.4, value: 1.0, intensity: 1.5 }\n    wobble: 0.1\n",
 };
@@ -179,6 +179,7 @@ impl Entity for Sink {
             "strength" => &self.strength,
             "radius" => &self.radius,
             "hold" => &self.hold,
+            "attract" => &self.attract,
             _ => return None,
         })
     }
@@ -187,6 +188,7 @@ impl Entity for Sink {
             "strength" => &mut self.strength,
             "radius" => &mut self.radius,
             "hold" => &mut self.hold,
+            "attract" => &mut self.attract,
             _ => return None,
         })
     }

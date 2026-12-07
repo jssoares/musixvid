@@ -20,6 +20,7 @@ mod save;
 mod state;
 mod validate;
 mod watcher;
+mod wells;
 mod yaml;
 
 use std::path::{Path, PathBuf};

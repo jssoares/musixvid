@@ -170,6 +170,8 @@ make shows as "custom" and is edited in the Advanced inspector.
 | `lfo: sine\|tri\|saw\|square\|noise` + `period:` + optional `phase:` | oscillator 0..1. `period` is seconds (`2`, `2s`) or musical (`1beat`, `2beats`, `1bar`, `4bars`), locked to the beat grid |
 | `time` / `beat.phase` / `bar.phase` | seconds; 0..1 within the current beat / bar |
 | `section.progress` / `section.index` | 0..1 through the current section; section number |
+| `section.last` | 1 from the start of the track's last section on (also after it ends), else 0; always 0 if the bundle has no sections. E.g. `{ mul: [section.last, section.progress] }` is 0 until the last section, then 0..1 through it |
+| `song.progress` | 0..1 through the whole track (its length from the bundle); 0 if the length is unknown. E.g. `{ from: song.progress, range: [-5.667, 1], clamp: [0, 1] }` is 0 until 85 % and then rises to 1 at the end. Both depend only on the playhead, so seeking and `--deterministic` give the same values |
 | `section` | the current section label, only useful with `map` |
 | `orientation` | `portrait` or `landscape` (square counts as landscape), only useful with `map` |
 | `aspect` | output width / height (1.78 for 16:9, 0.5625 for 9:16) |
@@ -178,6 +180,7 @@ make shows as "custom" and is edited in the Advanced inspector.
 | `from: focus.spread` | weighted radius (scene units) of the action around that centre |
 | `from: focus.activity` | 0..1, how much is happening overall: total weight over its recent peak (the peak relaxes over ~20 s), smoothed over 0.4 s |
 | `from: moves.lane` / `moves.side` | the camera moves (see [Camera moves](#camera-moves)): −1 left .. 1 right; 0 home .. 1 fully to a side |
+| `accumulate: <value>` + optional `decay:` | running total of another value over the song: adds the value **per second** (a bare `hits: <voice>` instead adds each hit's strength once), so things can grow and stay grown. `decay` (per second, default 0) lets the total leak away, so it settles where input and leak balance (input / decay). See below |
 | `sum: [v, …]` / `mul: [v, …]` / `max: [v, …]` / `min: [v, …]` | combine values (each element is itself a value) |
 | `steps: [v, …]` + `on:` + optional `threshold:` / `every:` / `glide:` | step through a list of values in time with the music (see below). `on` is a voice (its events, ignoring those weaker than `threshold`, default 0), `beat`, `bar` or `section` (section changes). Moves on every `every`-th event (default 1); `glide` eases between steps over that many seconds (default 0 = jump) |
 
@@ -194,6 +197,25 @@ than", "every N" and "glide").
 # A strip that moves left → middle → right → middle, one position per
 # second strong bass hit, easing over 0.3 s.
 lane: { steps: [-0.8, 0, 0.8, 0], on: bass, threshold: 0.6, every: 2, glide: 0.3 }
+```
+
+**Accumulate.** The total is worked out **once when the scene loads** (and again when its
+input is edited), by replaying the input from the start of the song on a fixed 1/60 s step.
+So the value depends only on the playhead: seeking backwards or forwards, `--deterministic`
+and replaying all give exactly the same value (a live running sum would be wrong after a
+seek). The price: the input may only use what the analysis knows ahead of time (analysis
+signals, `hits`, `lfo`, `time`/beat/bar/section sources, `steps`, and any operators); scene
+signals, `focus.*`, per-instance sources, `mass`, `pitch`/`note`, `velocity` and another
+`accumulate` inside it are errors. There is no `max` key: cap it with the usual operators after
+it (`clamp: [0, 1]`, `range`, `scale`); without `decay`, a capped total simply stays full.
+**Inside a spawner template** each instance counts from its own spawn (it starts at 0 when
+born), exact also with `decay`.
+
+```yaml
+# Grows a little with every loud stretch, never shrinks, full at 1.
+height: { accumulate: { from: mix.rms, curve: 2 }, scale: 0.02, clamp: [0, 1] }
+# Each drum hit adds its strength; the pile slowly melts (about 10 % per second).
+heap:   { accumulate: { hits: drums }, decay: 0.1, scale: 0.05 }
 ```
 
 The `focus.*` sources are measured after the entities each frame, so they **lag one frame**
@@ -243,7 +265,7 @@ An optional `axis: [x, y, z]` tilts the orbit plane (default `[0, 0, 1]`).
 
 ## Entities
 
-Up to 16 emitters, 8 sinks and 8 vortices in v1. Every field shown is optional except `id`.
+Up to 32 emitters, 8 sinks and 8 vortices in v1. Every field shown is optional except `id`.
 
 ```yaml
 emitters:
@@ -270,6 +292,9 @@ sinks:
     absorb: true                                      # particles reaching it are held inside
     hold: 8                                           # seconds a held particle stays at most (default 8), so mass can't grow forever
     release: { when: { from: energy, below: 0.01 }, force: { from: energy, smooth: 2.0, range: [1, 6] } }
+    attract: 0.01                                     # drift towards other wells (default 0 = off)
+    merge: true                                       # rims never overlap (default false)
+    disc: { radius: 1.6, spin: 0.5, anti: 0.05 }      # held particles orbit in a disc (default: no disc)
 
 vortices:
   - id: swirl
@@ -301,6 +326,36 @@ sinks:
     strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 1.5] }] }   # pulls harder as it fills
     body: { size: { mass: core, clamp: [0, 1], range: [0.05, 0.2] } }
 ```
+
+### Wells acting on each other (`attract`, `merge`, `disc`)
+
+All three are opt-in per sink and also work in `spawners[].template`.
+
+- **`attract`** (a value, default 0): how fast this well drifts towards the other wells. The
+  pull from each other well is its `strength` (negative pushes) over the squared distance,
+  softened within 0.1 units, times `attract`; drift speed is capped at 2 units/s. Typical
+  values are 0.005-0.05. The drift is an **offset added on top of `pos`**, kept by the engine,
+  so authored motion (e.g. spawned wells gliding down their lanes) still works. It starts
+  from zero when a spawned well appears and after a backwards seek.
+- **`merge: true`**: event horizons never overlap. The horizon is the visible rim, i.e. the
+  `body` size (a sink without a body has no horizon and never merges). When two rims touch
+  and either well has `merge`:
+  - a **spawned** well is swallowed: the bigger rim (then the larger mass) survives and takes
+    the smaller one's held particles and mass (summed); the swallowed instance ends early. An
+    authored well always survives against a spawned one.
+  - two **authored** wells are pushed apart until their rims just touch (authored things are
+    never deleted).
+  The surviving well's mass shows the sum at once; the GPU count confirms it a frame or two later.
+- **`disc: { radius, spin, anti }`** (plain numbers): with `absorb: true`, swallowed particles
+  orbit in a flat spinning disc just outside the rim, in the well's z = 0 plane, keeping their
+  colour and shape, instead of sitting in the centre. `radius` is a multiple of the rim
+  (default 1.6; without a body, of the capture zone 0.15 x `radius`), `spin` is turns per
+  second (default 0.5). Both grow with the well's mass (mass 1: disc 25 % wider, spinning
+  twice as fast); inner matter goes round faster. Particles are caught at the disc's outer
+  edge (1.2 x disc radius) rather than near the centre. `anti` (0..1, default 0) is the share
+  of caught particles that become antiparticles: inverted hue, spinning the other way. On
+  `release` disc particles spiral outward with their orbital speed; on a merge they glide
+  over to the survivor's disc. They still leave after `hold` seconds.
 
 Emitter `direction` accepts `{ towards: <entity|point> }`, an angle (in the z = 0 plane), or a vector `[x, y, z]`.
 
@@ -400,7 +455,7 @@ are an error anywhere else.
 
 Behaviour:
 - Instances are added after the fixed entities of their kind, within the GPU
-  limits (8 sinks, 16 emitters, 8 vortices, 32 bodies). Extras are dropped
+  limits (8 sinks, 32 emitters, 8 vortices, 48 bodies). Extras are dropped
   silently for that frame and counted in the overlay's scene warnings.
 - Spawned sinks bend the lattice like fixed ones. `release:` is not supported
   on spawned sinks yet (an error); `absorb` works.
@@ -496,8 +551,8 @@ sinks:
     pos: { around: [0, 0], radius: 0.8, angle: { lfo: saw, period: 16bars, range: [0, 360] } }
     strength: { from: bass.rms, range: [0.4, 2.5] }
     body:
-      shape: blob                 # circle (default), polygon, star, blob
-      sides: 6                    # polygon corners / star points (default 6, star 5; at least 3)
+      shape: blob                 # circle (default), polygon, star, blob, tree, cactus
+      sides: 6                    # polygon corners / star points (default 6, star 5; at least 3); tree crown / cactus arms, see below
       size: { from: bass.rms, envelope: [0.03, 0.4], range: [0.09, 0.14] }  # radius, scene units (default 0.05)
       rotation: 0                 # degrees, counter-clockwise (default 0)
       color: { hue: 0.6, sat: 0.35, value: 1.0, intensity: 2.5 }  # rim colour, like emitter colour (default white, 1)
@@ -506,15 +561,36 @@ sinks:
       shade: 0.9                  # how much the inside darkens what is behind, 0..1 (default 0)
       wobble: 0.15                # outline morph, fraction of size (default 0; blob 0.15)
       wobble_speed: 0.25          # morph cycles per second (default 0.3)
+      sphere: false               # true: a solid dark ball inside the rim (default false; not bindable)
 ```
 
 - **Shapes**: `circle`; `polygon` with `sides` corners (one corner points up: `sides: 3` is a
   triangle, `sides: 4` a diamond, `rotation: 45` makes it a square); `star` with `sides`
   points; `blob`, a circle whose outline morphs organically. `wobble` works on every shape
   (a wobbling star or triangle); `blob` just turns it on by default. `sides` is rounded.
+- **Plants** (`tree`, `cactus`): flat, minimal outlines in the same rim/fill style, made to
+  stand on a ground. Their **base sits on the entity's position** (not centred on it) and they
+  are `2 × size` tall, about `1.5 × size` wide; `rotation` turns them about the base (a lean).
+  `tree` is a narrow trunk under a round crown; `sides` below 5 (e.g. `sides: 3`) gives a
+  conical pine crown instead (default 6: round). `cactus` is a saguaro column with `sides`
+  arms: 0, 1 or 2 (default 2; for plants `sides` may be below 3). On plants `wobble` is a
+  **sway**: the outline bends sideways, the base stays put and the top moves by
+  `wobble × size` (try 0.1–0.2, `wobble_speed` 0.2–0.4). `sphere` is not meant for plants.
+
+  ```yaml
+  # A pine that grows over the song (see `accumulate`) and sways gently.
+  body: { shape: tree, sides: 3, size: { accumulate: { from: mix.rms }, scale: 0.004, clamp: [0.02, 0.12] }, wobble: 0.15 }
+  ```
 - **Look**: the rim adds light (an `intensity` above about 1 blooms). `fill` adds the same
   colour inside, so `fill: 1` is a solid glowing shape. `shade` darkens whatever was drawn
   behind it (background, lattice): a high `shade` with a bright rim reads as a dark hole.
+- **`sphere: true`** (sinks; a black hole): the inside becomes an opaque dark ball, near black
+  in the middle with a faint glow of the rim colour towards its edge; the rim and its wobble
+  stay on the edge. The ball covers the lattice behind it (`shade` is then ignored) and, on a
+  sink, hides every particle behind it: the far side of an accretion `disc` passes behind the
+  hole, the near side in front, whatever the camera angle. It is tested as a true ball of
+  radius `size`, so the hidden area matches the drawn circle. On an emitter or vortex the ball
+  is drawn but hides nothing. Use `circle` or `blob`: other shapes still occlude as a circle.
 - Bodies face the camera, shrink with distance in perspective, fade in depth fog, and are
   drawn after the lattice and before the particles, so particles stay visible on top. The
   wobble runs on track time, so it pauses with playback. Up to 32 bodies (one per entity).

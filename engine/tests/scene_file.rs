@@ -232,6 +232,25 @@ fn release_fires_on_rising_edge() {
     assert!(rt.evaluate(&frame(0.6, 0.0), 1.0).releases.is_empty()); // still on: no repeat
 }
 
+/// A `sphere` body gives its well a solid ball (its size); a plain body
+/// only a rim, so nothing is hidden behind it.
+#[test]
+fn sphere_body_gives_the_well_a_ball() {
+    let mut rt = runtime(
+        "sinks:
+  - id: hole
+    body: { shape: blob, size: 0.2, sphere: true }
+  - id: ring
+    body: { size: 0.3 }
+",
+    );
+    let s = rt.evaluate(&frame(1.0, 0.0), 1.0);
+    let (hole, ring) = (&s.sinks[0], &s.sinks[1]);
+    assert!(close(hole.rim, 0.2) && close(hole.ball, 0.2));
+    assert!(close(ring.rim, 0.3) && ring.ball == 0.0);
+    assert!(s.bodies[0].sphere && !s.bodies[1].sphere);
+}
+
 #[test]
 fn cycles_are_errors() {
     let e = errors("signals:\n  a: { from: b }\n  b: { from: a, scale: 2 }\n");
@@ -379,6 +398,18 @@ fn bodies_are_optional_and_have_defaults() {
 }
 
 #[test]
+fn plants_parse_with_their_own_sides() {
+    // Cactus `sides` counts arms (default 2, and 0 or 1 are fine); a tree
+    // defaults to a round crown (6).
+    let mut rt = runtime(
+        "emitters:\n  - { id: a, body: { shape: cactus } }\n  - { id: b, body: { shape: cactus, sides: 0 } }\n  - { id: c, body: { shape: tree } }\n",
+    );
+    let bodies = rt.evaluate(&frame(0.0, 0.0), 1.0).bodies;
+    assert_eq!((bodies[0].shape, bodies[2].shape), (Shape::Cactus, Shape::Tree));
+    assert!(close(bodies[0].sides, 2.0) && close(bodies[1].sides, 0.0) && close(bodies[2].sides, 6.0));
+}
+
+#[test]
 fn body_fields_parse_and_bind() {
     let mut rt = runtime(
         "emitters:
@@ -408,7 +439,7 @@ fn body_fields_parse_and_bind() {
 #[test]
 fn body_errors_name_file_line_and_field() {
     let e = errors("sinks:\n  - id: a\n    body:\n      shape: hexagon\n");
-    assert_eq!(e, "scene.yaml:4 sinks[0].body.shape: expected circle, polygon, star or blob");
+    assert_eq!(e, "scene.yaml:4 sinks[0].body.shape: expected circle, polygon, star, blob, tree or cactus");
     let e = errors("sinks:\n  - id: a\n    body: { shape: polygon, sides: 2 }\n");
     assert_eq!(e, "scene.yaml:3 sinks[0].body.sides: must be at least 3");
     let e = errors("emitters:\n  - id: a\n    body:\n      size: { from: nope.rms }\n");
@@ -451,4 +482,43 @@ fn particle_shape_ids_match_shader() {
         let line = format!("const SHAPE_{} = {}u;", s.name().to_uppercase(), s.gpu_id());
         assert!(wgsl.contains(&line), "particles.wgsl is missing `{line}`");
     }
+}
+
+/// `attract` pulls authored wells together on top of their `pos`; with
+/// `merge` their rims (body sizes) never overlap: authored wells are pushed
+/// apart, never deleted. `disc` parses into the sink state.
+#[test]
+fn wells_attract_and_never_overlap() {
+    let mut rt = runtime(
+        "sinks:
+  - id: a
+    pos: [-0.5, 0, 0]
+    strength: 2
+    attract: 0.05
+    merge: true
+    disc: { radius: 2, spin: 0.25, anti: 0.1 }
+    body: { size: 0.1 }
+  - id: b
+    pos: [0.5, 0, 0]
+    strength: 2
+    attract: 0.05
+    merge: true
+    body: { size: 0.1 }
+",
+    );
+    let s0 = rt.evaluate(&frame(0.0, 1.0 / 60.0), 1.0);
+    let gap0 = s0.sinks[1].pos.x - s0.sinks[0].pos.x;
+    let d = s0.sinks[0].disc.unwrap();
+    assert!(close(d.radius, 2.0) && close(d.spin, 0.25) && close(d.anti, 0.1));
+    let mut last = s0;
+    for i in 1..600 {
+        last = rt.evaluate(&frame(i as f64 / 60.0, 1.0 / 60.0), 1.0);
+        let gap = last.sinks[1].pos.x - last.sinks[0].pos.x;
+        assert!(gap >= 0.2 - 1e-4, "rims overlap at frame {i}: gap {gap}");
+    }
+    assert_eq!(last.sinks.len(), 2);
+    assert!(last.sinks[1].pos.x - last.sinks[0].pos.x < gap0);
+    // Bodies travel with their wells.
+    assert!(close(last.bodies[0].pos.x, last.sinks[0].pos.x));
+    assert!(last.merges.is_empty());
 }

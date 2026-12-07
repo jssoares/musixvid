@@ -168,6 +168,9 @@ fn value(v: &mut Value, path: &str, f: &mut dyn FnMut(&str, &mut Value)) {
             value(item, &format!("{path}.steps[{i}]"), f);
         }
     }
+    if let Source::Accumulate(a) = &mut v.source {
+        value(&mut a.input, &format!("{path}.accumulate"), f);
+    }
     for op in &mut v.ops {
         match op {
             Op::Scale(inner) => value(inner, &format!("{path}.scale"), f),

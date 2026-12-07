@@ -33,6 +33,11 @@ pub struct Instance {
     /// Its mass key (`instance_key`), made once on first evaluation rather
     /// than formatted again every frame.
     pub key: Option<String>,
+    /// Extra offset from wells pulling on each other (see `wells.rs`),
+    /// added on top of the template's `pos`.
+    pub drift: glam::Vec3,
+    /// Swallowed by another well: ends early (dropped on the next advance).
+    pub merged: bool,
 }
 
 /// The running state of one spawner.
@@ -75,7 +80,7 @@ impl SpawnerRun {
             self.admit(sp, grid, te, strength, self.next);
             self.next += 1;
         }
-        self.instances.retain(|i| age(sp, grid, i.spawn_t, t) < 1.0);
+        self.instances.retain(|i| !i.merged && age(sp, grid, i.spawn_t, t) < 1.0);
         self.last_t = t;
     }
 
@@ -92,7 +97,7 @@ impl SpawnerRun {
         {
             return;
         }
-        self.instances.retain(|i| age(sp, grid, i.spawn_t, ts) < 1.0);
+        self.instances.retain(|i| !i.merged && age(sp, grid, i.spawn_t, ts) < 1.0);
         if self.instances.len() >= sp.max {
             if !sp.replace_oldest {
                 return;
@@ -100,7 +105,7 @@ impl SpawnerRun {
             self.instances.remove(0);
         }
         self.last_spawn = Some(te);
-        self.instances.push(Instance { spawn_t: ts, event_t: te, index, strength, entity: None, key: None });
+        self.instances.push(Instance { spawn_t: ts, event_t: te, index, strength, entity: None, key: None, drift: glam::Vec3::ZERO, merged: false });
     }
 
     /// The per-instance source values for `inst` at time `t`.
@@ -115,6 +120,7 @@ impl SpawnerRun {
             mass: 0.0, // filled in by the runtime (it owns the GPU readback)
             arrival: arrival(sp, grid, inst, t) as f32,
             to_event: (inst.event_t - t) as f32,
+            born: Some(inst.spawn_t),
         }
     }
 }
