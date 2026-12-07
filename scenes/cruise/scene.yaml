@@ -16,7 +16,11 @@
 camera:
   projection: perspective
   # Home: top-down (elevation 0). `moves` turn it with the stereo.
-  pos: { around: [0, 0.3, 0], radius: 2.8, elevation: 0 }
+  # In the finale the ship falls into the supermassive black hole: the
+  # distance shrinks slowly, then faster and faster (curve 3). Its dark ball
+  # fills the whole screen (from finale ~0.8) before the camera crosses its
+  # rim (~0.85), and the picture is black by then (see render.exposure).
+  pos: { around: [0, 0.3, 0], radius: { from: finale, curve: 3, range: [2.8, 0.0] }, elevation: 0 }
   target: [0, 0.3, 0]
   fov: 55
   roll: { from: bass, smooth: 0.6, range: [0, 2] }
@@ -51,6 +55,17 @@ signals:
   bass:  { from: bass.rms, envelope: [0.03, 0.4] }
   # How much is playing.
   energy:   { sum: [{ from: bass.rms }, { from: drums.rms }, { from: vocals.rms }, { from: other.rms }], scale: 0.4, curve: 1.5, smooth: 0.8 }
+  # The finale: 0 for most of the song, rising to 1 exactly at the end.
+  # It follows the LAST section, but never starts before 85 % of the song
+  # (a long last section would start it too early) and always by 95 %
+  # (a very short one would leave too little time):
+  #   max( ramp 95%..100%, min( last-section progress, ramp 85%..100% ) )
+  finale:
+    max:
+      - { from: song.progress, range: [-19, 1], clamp: [0, 1] }          # 0 at 95 %, 1 at the end
+      - min:
+          - { mul: [section.last, section.progress] }                   # 0..1 through the last section
+          - { from: song.progress, range: [-5.667, 1], clamp: [0, 1] }  # 0 at 85 %, 1 at the end
 
 emitters:
   # The ship is only implied: a faint engine trail streaming back towards
@@ -130,12 +145,35 @@ emitters:
     weight: 0.3
     color: { hue: 0.75, sat: 0.4, value: 1.0, intensity: 1.8 }
 
+# The finale: a supermassive black hole ahead of the ship. It does not
+# exist (no pull, no size, catches nothing) until `finale` starts, then
+# grows over the last section: the grid falls into its funnel, the other
+# wells are drawn in and swallowed (an authored well always wins a merge)
+# and it eats every particle. The picture fades to black at the very end.
+sinks:
+  - id: supermassive
+    pos: [0, 0.4, 0]                       # ahead of the ship, centre of the view
+    strength: { from: finale, curve: 1.5, scale: 14 }   # exactly 0 before the finale
+    radius: { from: finale, range: [0.3, 2.4] }         # how far it reaches (and how wide the grid funnel is)
+    absorb: true
+    hold: 30                               # keeps what it eats
+    disc: { radius: 1.5, spin: 0.25, anti: 0.06 }
+    merge: true
+    body:
+      shape: blob
+      size: { from: finale, curve: 1.5, scale: 1.3 }    # 0 = no rim: nothing can merge with it yet
+      color: { hue: 0.08, sat: 0.4, value: 1.0, intensity: { from: finale, range: [0, 3.0] } }
+      sphere: true
+      line_width: 0.05
+      wobble: 0.06
+      wobble_speed: 0.15
+
 spawners:
   - id: wells
     on: bass                      # bass events
     threshold: 0.3                # ignore soft ones
     cooldown: 1beat               # at most one new well per beat
-    max: 8                        # the engine's limit
+    max: 7                        # the engine's limit is 8 sinks; one is kept for `supermassive`
     lead: 7bars                   # appear 7 bars early...
     life: 9bars                   # long enough to glide off the bottom of the frame
     when_full: skip               # never cut short a well that's already on its way
@@ -147,20 +185,36 @@ spawners:
       # so it starts far ahead, lands on the ship at 1 and keeps drifting past.
       pos: [{ from: seed, range: [-0.7, 0.7] }, { from: arrival, scale: -3.36, offset: 3.01 }, 0]
       # Each well swallows the particles that reach it and grows heavier:
-      # pull, size and rim glow = the hit's strength plus what it holds
-      # (mass clamped to 0..1, so a full well is at most ~1.5x the strongest hit).
+      # pull, size and rim glow = the hit's strength plus what it holds.
+      # `curve: 3` on the strength keeps most wells small; only strong bass
+      # hits make big ones. Mass (clamped to 0..2) is what it holds plus any
+      # wells it swallowed, so a well that eats others keeps growing, up to a
+      # rim of ~0.6 (about 3x a strong fresh well).
       absorb: true
-      hold: 4                     # swallowed matter fades out after 4 s
-      strength: { mul: [{ sum: [{ from: strength, range: [0, 2.5] }, { from: mass, clamp: [0, 1], range: [0, 1.2] }] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] }   # the dent eases out too
-      radius: 0.45
-      # A dark hole with an odd-shaped, wobbling glowing rim. It grows in from
+      hold: 5                     # swallowed matter fades out after 5 s
+      # Swallowed matter circles the well in a flat spinning disc just outside
+      # the rim (heavier wells: wider, faster); a few antiparticles (inverted
+      # colour) circle the other way.
+      disc: { radius: 1.4, spin: 0.4, anti: 0.06 }   # a bit tighter: big wells have big rims
+      # Wells drift slowly towards each other, and when two rims touch the
+      # bigger well swallows the smaller one (with its disc and mass).
+      # In the finale they are drawn much harder, so they fall into `supermassive`.
+      attract: { sum: [0.006, { from: finale, scale: 0.08 }] }
+      merge: true
+      # Pull grows with size, so big wells dominate (and eat the small ones).
+      strength: { mul: [{ sum: [{ from: strength, curve: 2, range: [0.3, 3.5] }, { from: mass, clamp: [0, 2], scale: 1.2 }] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] }   # the dent eases out too
+      # Reach (and the grid dent's width and depth) also grows with size.
+      radius: { sum: [{ from: strength, curve: 3, range: [0.3, 0.7] }, { from: mass, clamp: [0, 2], scale: 0.2 }] }
+      # A dark ball with an odd-shaped, wobbling glowing rim. It grows in from
       # nothing over the first tenth of its life (no popping up), then with its
       # strike strength and the mass it swallows.
       body:
         shape: blob
-        size: { mul: [{ sum: [{ from: strength, curve: 0.7, range: [0.04, 0.14] }, { from: mass, clamp: [0, 1], curve: 0.7, range: [0, 0.07] }] }, { from: age, range: [0, 10], clamp: [0, 1] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] }   # grows in, fades out at the end
-        color: { hue: 0.6, sat: 0.35, value: 1.0, intensity: { mul: [{ sum: [{ from: strength, range: [0.5, 3.0] }, { from: mass, clamp: [0, 1], range: [0, 1.5] }] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] } }
-        shade: 0.9
+        size: { mul: [{ sum: [{ from: strength, curve: 3, range: [0.03, 0.3] }, { from: mass, clamp: [0, 2], scale: 0.15 }] }, { from: age, range: [0, 10], clamp: [0, 1] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] }   # grows in, fades out at the end
+        color: { hue: 0.6, sat: 0.35, value: 1.0, intensity: { mul: [{ sum: [{ from: strength, range: [0.5, 3.0] }, { from: mass, clamp: [0, 2], scale: 0.75 }] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] } }
+        # A solid dark ball inside the rim, like a black hole: the far side of
+        # the disc passes behind it, the near side in front.
+        sphere: true
         line_width: 0.08
         wobble: { from: bass, range: [0.05, 0.25] }
         wobble_speed: 0.25
@@ -232,7 +286,9 @@ palette:
   default: ["#02040a", "#1a3a6a", "#d0e4ff"]
 
 render:
-  exposure: { from: mix.rms, smooth: 0.3, range: [0.8, 1.3] }
+  # Fades to black as the ship falls in (finale 0.7 -> 0.85): black by the
+  # time the camera crosses the rim, so nothing shows from inside the hole.
+  exposure: { mul: [{ from: mix.rms, smooth: 0.3, range: [0.8, 1.3] }, { from: finale, range: [5.67, -1.0], clamp: [0, 1] }] }
   bloom: { intensity: 0.8, threshold: 1.0 }
 
 post:
