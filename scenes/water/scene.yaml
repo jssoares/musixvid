@@ -20,28 +20,32 @@
 #   x = left / right, y = AHEAD (into the distance), z = UP (altitude).
 #   The sea is the flat grid at z = 0. The camera sits a little above the
 #   sea, behind the action, looking ahead and slightly down. Everything
-#   glides towards the camera, which itself never moves: that is what sells
-#   "flying forwards". The sea channel is |x| < 0.5; land is outside it.
+#   glides towards the camera, which only slides sideways (with the valley): that is what sells
+#   "flying forwards". The mountains are the grid itself (lattice.terrain),
+#   either side of a winding valley; the sea fills the valley floor
+#   (|x| < 0.5 from its centre line). The camera follows the valley, and
+#   things written with `valley:` (x from the valley's centre) and
+#   `ground:` (z above the ground) stay in it / on the slopes.
 #
 # Speed bookkeeping: everything travels 0.25 units per beat.
 #   sea grid: lines 0.125 apart, scrolling 2 lines per beat = 0.25 / beat
-#   clouds and mountains: 10 units in 10 bars (40 beats)
-#   high peaks: 8 units in 8 bars; plants, lakes, moss: 6 units in 6 bars
+#   clouds: 10 units in 10 bars (40 beats); the land (mountains) moves
+#   with the grid; plants, lakes, moss: 6 units in 6 bars
 #   loose particles (moss, rivers, coast...): carried by the headwind
 #   (fields.gravity / drag = 0.5 units a second). That equals 0.25 / beat
 #   only at 120 bpm (this track): at other tempos the ground particles
 #   slide a little against the plants.
 #
-# Engine limits used: 31 of 32 emitters, 8 of 8 sinks, 7 of 8 vortices,
-# 27 of 48 bodies.
+# Engine limits used: 27 of 32 emitters, 8 of 8 sinks, 1 of 8 vortices,
+# 17 of 48 bodies.
 
 camera:
   projection: perspective
-  # Behind and a little above the sea, 4.4 units from where it looks. Every
-  # 16 bars the journey takes a gentle bend: straight, left, straight, right,
-  # gliding round over ~10 s. Level the whole time: no wobble, no banking.
+  # Behind and a little above the sea, 4.4 units from where it looks. The
+  # bends come from the land: the camera follows the winding valley
+  # (lattice.terrain). Level the whole time: no wobble, no banking.
   # (angle -90 = straight ahead; elevation 4.5 = slightly above, looking down.)
-  pos: { around: [0, 2.0, 0.25], radius: 4.41, elevation: 4.5, angle: { steps: [-90, -68, -90, -112], on: bar, every: 16, glide: 10 } }
+  pos: { around: [0, 2.0, 0.25], radius: 4.41, elevation: 4.5, angle: -90 }
   target: [0, 2.0, 0.25]    # looking ahead, tilted gently down
   fov: 60
   roll: 0
@@ -87,7 +91,7 @@ emitters:
   # particles, more when the music is louder ("the sun is hotter"). They rise
   # and drift towards us with the flight until a cloud catches them.
   - id: vapour-left
-    pos: [-0.9, 0.8, 0.02]
+    pos: { valley: -0.9, y: 0.8, ground: 0.02 }
     rate: { from: level, curve: 0.8, range: [30, 450] }
     direction: [0, 0, 1]          # straight up
     spread: 35
@@ -98,7 +102,7 @@ emitters:
     weight: 1
     color: { hue: 0.55, sat: 0.15, value: 1.0, intensity: 0.6 }
   - id: vapour-mid
-    pos: [0.0, 1.6, 0.02]
+    pos: { valley: 0.0, y: 1.6, ground: 0.02 }
     rate: { from: level, curve: 0.8, range: [30, 450] }
     direction: [0, 0, 1]
     spread: 35
@@ -109,7 +113,7 @@ emitters:
     weight: 1
     color: { hue: 0.55, sat: 0.15, value: 1.0, intensity: 0.6 }
   - id: vapour-right
-    pos: [0.9, 0.8, 0.02]
+    pos: { valley: 0.9, y: 0.8, ground: 0.02 }
     rate: { from: level, curve: 0.8, range: [30, 450] }
     direction: [0, 0, 1]
     spread: 35
@@ -215,7 +219,7 @@ emitters:
   # VALLEY MIST: on quiet passages soft white haze gathers low over the land
   # on both sides and drifts past us. Nothing when the music is loud.
   - id: mist-left
-    pos: [-1.1, 3.0, 0.06]
+    pos: { valley: -1.1, y: 3.0, ground: 0.06 }
     rate: { from: quiet, range: [0, 90] }
     direction: [0, -1, 0]
     spread: 25
@@ -226,7 +230,7 @@ emitters:
     weight: 0
     color: { hue: 0.58, sat: 0.05, value: 1.0, intensity: 0.22 }
   - id: mist-right
-    pos: [1.1, 3.0, 0.06]
+    pos: { valley: 1.1, y: 3.0, ground: 0.06 }
     rate: { from: quiet, range: [0, 90] }
     direction: [0, -1, 0]
     spread: 25
@@ -241,7 +245,7 @@ emitters:
   # the sea, streaming towards us from the distance with the flight. The
   # breeze bends it gently, like a shore that isn't quite straight.
   - id: coast-left
-    pos: [-0.5, 6.5, 0.005]
+    pos: { valley: -0.5, y: 6.5, ground: 0.005 }
     rate: 14
     direction: [0, -1, 0]
     spread: 0
@@ -252,7 +256,7 @@ emitters:
     weight: 0
     color: { hue: 0.11, sat: 0.35, value: 1.0, intensity: { sum: [0.3, { from: low_sun, range: [0, 0.15] }] } }
   - id: coast-right
-    pos: [0.5, 6.5, 0.005]
+    pos: { valley: 0.5, y: 6.5, ground: 0.005 }
     rate: 14
     direction: [0, -1, 0]
     spread: 0
@@ -320,7 +324,7 @@ sinks:
 # WIND: a slow whirlwind ahead that the vocals spin up.
 vortices:
   - id: whirlwind
-    pos: [0, 2.2, 0.6]
+    pos: { valley: 0, y: 2.2, ground: 0.6 }
     strength: { from: vocals.rms, smooth: 0.8, range: [0, 0.8] }
     radius: 0.9
     axis: [0, 0, 1]               # spins flat, like a storm seen from above
@@ -358,138 +362,6 @@ spawners:
         wobble: 0.3
         wobble_speed: 0.08
 
-  # MOUNTAINS, left and right of our path, gliding past.
-  # A mountain is a dark triangle (a picture that always faces the camera)
-  # with an invisible air current around it: a vortex turning about the
-  # left-right axis, so air reaching its far side is lifted UP and rolled
-  # OVER the top towards us. That's an approximation of "air forced over a
-  # mountain": nothing actually stops at the slope; there are no solid
-  # surfaces in the engine.
-  - id: mountains-left
-    on: bar
-    cooldown: 4bars
-    max: 3
-    when_full: replace
-    life: 10bars
-    make: vortex
-    template:
-      # size (0.35..0.7) comes from seed2; z = half the size so the base sits on the sea
-      pos: [{ from: seed, range: [-1.8, -0.7] }, { from: age, range: [7, -3] }, { from: seed2, range: [0.175, 0.35] }]
-      strength: 0.7
-      radius: { from: seed2, range: [0.5, 0.9] }
-      axis: [1, 0, 0]
-      body: &mountain
-        shape: polygon
-        sides: 3                  # one corner up: a peak
-        size: { from: seed2, range: [0.35, 0.7] }
-        color: { hue: 0.6, sat: 0.3, value: 0.35, intensity: 0.5 }
-        fill: 0.6
-        line_width: 0.06
-        shade: 0.85               # mostly blocks out the sky behind it
-  - id: mountains-right
-    on: bar
-    cooldown: 4bars
-    max: 3
-    when_full: replace
-    life: 10bars
-    make: vortex
-    template:
-      # offset 2 units (two bars) from the left range, so peaks alternate sides
-      pos: [{ from: seed, range: [0.7, 1.8] }, { from: age, range: [5, -5] }, { from: seed2, range: [0.175, 0.35] }]
-      strength: 0.7
-      radius: { from: seed2, range: [0.5, 0.9] }
-      axis: [1, 0, 0]
-      body: *mountain
-
-  # HIGH PEAKS with snow caps, a river and a waterfall. Every 8 bars a big
-  # mountain passes on each side (always at the same distance out, so that
-  # its snow cap - a separate small white triangle spawned at the same
-  # moment - lines up exactly with its top).
-  #   left peak:  a RIVER runs from the middle of its face down to its
-  #               seaward foot, flowing faster with the music and swelling
-  #               after rain.
-  #   right peak: a WATERFALL drops straight down its face.
-  # The water is thin streaks of particles; there's no river bed, so it reads
-  # as a bright line down the mountain rather than water in a valley.
-  - id: peak-left
-    on: bar
-    cooldown: 8bars
-    max: 1
-    when_full: replace
-    life: 8bars
-    make: emitter
-    template:
-      pos: [-1.3, { from: age, range: [7, -1] }, 0.3]    # size 0.6: base on the sea, top at z = 0.9
-      rate: { sum: [{ from: level, range: [40, 110] }, { from: wet, range: [0, 140] }] }
-      # Down the slope to the bottom-right corner (towards the sea). The -y
-      # part matches our flying speed, so the river keeps pace with the peak.
-      direction: [0.35, -0.5, -0.2]
-      spread: 1.5
-      speed: { from: level, range: [0.6, 0.68] }
-      life: [2.0, 2.2]            # dies about where the slope meets the sea
-      size: 0.8
-      shape: streak
-      weight: 0
-      color: { hue: 0.52, sat: 0.35, value: 1.0, intensity: { from: wet, range: [1.1, 1.6] } }   # pale and bright: plain blue vanishes on the sky
-      body: &peak
-        shape: polygon
-        sides: 3
-        size: 0.6
-        color: { hue: 0.62, sat: 0.3, value: 0.3, intensity: { from: age, invert: true, scale: 7, clamp: [0, 0.5] } }
-        fill: 0.6
-        line_width: 0.06
-        shade: { from: age, invert: true, scale: 7, clamp: [0, 0.85] }   # fades out as it passes us
-  - id: peak-right
-    on: bar
-    cooldown: 8bars
-    lead: 4bars                   # half-way between the left peaks
-    max: 1
-    when_full: replace
-    life: 8bars
-    make: emitter
-    template:
-      pos: [1.3, { from: age, range: [7, -1] }, 0.3]
-      rate: { sum: [{ from: level, range: [20, 60] }, { from: wet, range: [0, 80] }] }
-      direction: [-0.05, -0.5, -0.5]   # straight down the face (keeping pace with the peak)
-      spread: 2
-      speed: 0.7
-      life: [0.6, 0.7]            # from the middle of the face to its foot
-      size: 0.6
-      shape: streak
-      weight: 0
-      color: { hue: 0.56, sat: 0.25, value: 1.0, intensity: { from: wet, range: [0.6, 1.0] } }
-      body: *peak
-  - id: snow-left
-    on: bar
-    cooldown: 8bars
-    max: 1
-    when_full: replace
-    life: 8bars
-    make: emitter
-    template:
-      pos: [-1.3, { from: age, range: [7, -1] }, 0.75]   # top of a 0.15 triangle = top of the peak
-      rate: 0
-      body: &snow
-        shape: polygon
-        sides: 3
-        size: 0.15
-        color: { hue: 0.6, sat: 0.05, value: 1.0, intensity: { mul: [{ from: wet, range: [0.6, 0.9] }, { from: age, invert: true, scale: 7, clamp: [0, 1] }] } }
-        fill: 0.9
-        line_width: 0.1
-        shade: 0.5
-  - id: snow-right
-    on: bar
-    cooldown: 8bars
-    lead: 4bars
-    max: 1
-    when_full: replace
-    life: 8bars
-    make: emitter
-    template:
-      pos: [1.3, { from: age, range: [7, -1] }, 0.75]
-      rate: 0
-      body: *snow
-
   # TREES along the shores, between the sea and the mountains. Some are
   # pines (the ones further out, towards the mountains), the rest round
   # leafy trees. They GROW:
@@ -508,7 +380,7 @@ spawners:
     life: 6bars
     make: emitter
     template:
-      pos: [{ from: seed, range: [-1.25, -0.6] }, { from: age, range: [3.6, -2.4] }, 0]   # base on the ground
+      pos: { valley: { from: seed, range: [-1.25, -0.6] }, y: { from: age, range: [3.6, -2.4] }, ground: 0 }   # base on the ground
       rate: { sum: [{ from: growth, range: [2, 12] }, { from: wet, range: [0, 30] }] }
       direction: [0, -1, 0]       # keep pace with the ground...
       spread: 8                   # ...spreading out a little around the roots
@@ -520,7 +392,9 @@ spawners:
       color: { hue: 0.3, sat: 0.7, value: 0.7, intensity: 0.4 }
       body:
         shape: tree
-        sides: { from: seed, below: 0.4, range: [6, 3] }    # outer ones are pines
+        # Every kind of tree, picked at random per tree: 0 round, 1 pine,
+        # 2 palm, 3 bush, 4 willow, 5 poplar (see Bodies > variant in the docs).
+        variant: { from: seed, scale: 60 }   # x60 then wrap: the kind does not follow the position
         size: { mul: [
           { from: seed2, range: [0.05, 0.09] },
           { sum: [0.45, { from: growth, scale: 0.4 }, { accumulate: { hits: bass }, scale: 0.025, clamp: [0, 0.15] }] },
@@ -545,7 +419,7 @@ spawners:
     make: emitter
     template:
       # mirror of trees-left
-      pos: [{ from: seed, range: [0.6, 1.25] }, { from: age, range: [3.6, -2.4] }, 0]
+      pos: { valley: { from: seed, range: [0.6, 1.25] }, y: { from: age, range: [3.6, -2.4] }, ground: 0 }
       rate: { sum: [{ from: growth, range: [2, 12] }, { from: wet, range: [0, 30] }] }
       direction: [0, -1, 0]
       spread: 8
@@ -557,7 +431,7 @@ spawners:
       color: { hue: 0.3, sat: 0.7, value: 0.7, intensity: 0.4 }
       body:
         shape: tree
-        sides: { from: seed, above: 0.6, range: [6, 3] }
+        variant: { from: seed, scale: 60 }  # every kind of tree, at random (x60 then wrap: not tied to position)
         size: { mul: [
           { from: seed2, range: [0.05, 0.09] },
           { sum: [0.45, { from: growth, scale: 0.4 }, { accumulate: { hits: bass }, scale: 0.025, clamp: [0, 0.15] }] },
@@ -581,10 +455,13 @@ spawners:
     life: 6bars
     make: emitter
     template:
-      pos: [{ from: seed, range: [-1.9, -1.45] }, { from: age, range: [3.6, -2.4] }, 0]
+      pos: { valley: { from: seed, range: [-1.9, -1.45] }, y: { from: age, range: [3.6, -2.4] }, ground: 0 }
       rate: 0
       body: &cactus
         shape: cactus
+        # Every kind of cactus, at random: 0 saguaro, 1 barrel, 2 prickly
+        # pear, 3 organ pipe. Saguaros get 0-2 arms.
+        variant: { from: seed, scale: 40 }  # x40 then wrap: the kind does not follow the position
         sides: { from: seed2, range: [0, 2] }
         size: { mul: [
           { from: seed2, range: [0.04, 0.06] },
@@ -605,7 +482,7 @@ spawners:
     life: 6bars
     make: emitter
     template:
-      pos: [{ from: seed, range: [1.45, 1.9] }, { from: age, range: [3.6, -2.4] }, 0]
+      pos: { valley: { from: seed, range: [1.45, 1.9] }, y: { from: age, range: [3.6, -2.4] }, ground: 0 }
       rate: 0
       body: *cactus
 
@@ -620,7 +497,7 @@ spawners:
     life: 6bars
     make: emitter
     template:
-      pos: [{ from: seed, range: [-0.9, -0.55] }, { from: age, range: [3.6, -2.4] }, 0.005]
+      pos: { valley: { from: seed, range: [-0.9, -0.55] }, y: { from: age, range: [3.6, -2.4] }, ground: 0.005 }
       rate: { sum: [{ from: growth, range: [4, 30] }, { from: wet, range: [0, 50] }] }
       direction: [0, -1, 0]
       spread: { from: wet, range: [6, 14] }      # spreads wider after rain
@@ -639,7 +516,7 @@ spawners:
     life: 6bars
     make: emitter
     template:
-      pos: [{ from: seed, range: [0.55, 0.9] }, { from: age, range: [3.6, -2.4] }, 0.005]
+      pos: { valley: { from: seed, range: [0.55, 0.9] }, y: { from: age, range: [3.6, -2.4] }, ground: 0.005 }
       rate: { sum: [{ from: growth, range: [4, 30] }, { from: wet, range: [0, 50] }] }
       direction: [0, -1, 0]
       spread: { from: wet, range: [6, 14] }
@@ -662,7 +539,7 @@ spawners:
     life: 6bars
     make: emitter
     template:
-      pos: [{ from: seed, range: [-1.3, -0.8] }, { from: age, range: [3.6, -2.4] }, 0.005]
+      pos: { valley: { from: seed, range: [-1.3, -0.8] }, y: { from: age, range: [3.6, -2.4] }, ground: 0.005 }
       rate: 180
       bursts: { on: drums, count: { from: velocity, range: [0, 20] } }
       direction: [0, -1, 0]
@@ -682,7 +559,7 @@ spawners:
     life: 6bars
     make: emitter
     template:
-      pos: [{ from: seed, range: [0.8, 1.3] }, { from: age, range: [3.6, -2.4] }, 0.005]
+      pos: { valley: { from: seed, range: [0.8, 1.3] }, y: { from: age, range: [3.6, -2.4] }, ground: 0.005 }
       rate: 180
       bursts: { on: drums, count: { from: velocity, range: [0, 20] } }
       direction: [0, -1, 0]
@@ -745,6 +622,22 @@ lattice:
     speed: { from: level, range: [0.4, 1.0] }
     wavelength: 6
   wells: 0                        # clouds don't dent the sea
+  # THE LAND: the grid rises into mountains either side of a winding valley
+  # (the sea runs along its floor). The camera follows the valley round the
+  # peaks; things placed with `valley:` / `ground:` stay in it / on it.
+  terrain:
+    height: 1.1                   # mountain height
+    roughness: 0.5
+    valley_width: 1.0             # the sea channel
+    wind: 1.0                     # how far the valley swings left / right
+    bend_every: 7                 # distance between bends (~14 s at 120 bpm)
+    seed: 3
+    snow_line: 0.85
+    low_color: "#2f7a33"
+    high_color: "#7a6a58"
+    snow_color: "#ffffff"
+    steer: 0.8                    # how strongly the camera turns into bends
+    look_ahead: 3
 
 palette:
   default: ["#4f86b8", "#2aa6b8", "#ffffff"]
