@@ -28,7 +28,7 @@ camera:
     every: 1bar          # changes start on a bar line
     turn_time: 8          # a slow, unhurried swing round
     tilt: 15
-    swing: 6
+    swing: 0             # off: the code applies it the same way on every visit (bug)
     shift: 0             # no sideways look offset: it pushed the view the same way on every visit
     roll: 45             # swings between 45° left and 45° right banks
     flat: 0.6            # 60 % of the time at home
