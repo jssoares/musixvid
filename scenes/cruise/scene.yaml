@@ -239,7 +239,7 @@ lattice:
   # The grid is the grid: it stays put; scrolls one line per beat
   # towards the ship, so the cruising speed follows the tempo.
   pos: [0, 0, 0]
-  scroll: [0, -1]
+  scroll: [0, 1]
   size: [30, 40]                 # reaches the top edge in landscape AND portrait (portrait sees ~17 units ahead)
   wave:
     amplitude: { from: level, range: [0, 0.03] }
