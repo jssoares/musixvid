@@ -19,7 +19,7 @@ camera:
   pos: { around: [0, 0.3, 0], radius: 2.8, elevation: 0 }
   target: [0, 0.3, 0]
   fov: 55
-  roll: { from: bass, smooth: 0.6, range: [0, 2] }
+  roll: 0                         # no constant lean: it always tilted one way on heavy bass
   # Stereo leaning (relative to the last 4 s): visit that side, then come
   # home. Banked or straight across; home is top-down or a flat edge-on line.
   moves:
