@@ -16,20 +16,19 @@
 camera:
   projection: perspective
   # Home: top-down (elevation 0). `moves` turn it with the stereo.
-  pos: { around: [0, 0.3, 0], radius: 2.8, elevation: -35 }   # 3D: looking ahead over the grid
+  pos: { around: [0, 0.3, 0], radius: 2.8, elevation: 0 }
   target: [0, 0.3, 0]
   fov: 55
-  roll: 0
+  roll: { from: bass, smooth: 0.6, range: [0, 2] }
   # Stereo leaning (relative to the last 4 s): visit that side, then come
   # home. Banked or straight across; home is top-down or a flat edge-on line.
   moves:
     steer_by: stereo
-    views: [top_down, edge_on]   # side views off until the one-sided bug is fixed
+    views: [top_down, edge_on, banked, straight]
     every: 1bar          # changes start on a bar line
     turn_time: 8          # a slow, unhurried swing round
     tilt: 15
-    swing: 0             # off: the code applies it the same way on every visit (bug)
-    shift: 0             # no sideways look offset: it pushed the view the same way on every visit
+    swing: 6
     roll: 45             # swings between 45° left and 45° right banks
     flat: 0.6            # 60 % of the time at home
     calmness: 0.8        # calm passages only tilt gently
