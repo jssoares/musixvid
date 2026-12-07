@@ -204,6 +204,16 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
         check_anchor(around, pos_line(&scene.camera.pos), "camera.pos.around", &mut errs);
     }
     check_anchor(&scene.camera.target, scene.camera.fov.line, "camera.target", &mut errs);
+    // `camera.moves` names voices: `bass stereo`, `spin: { on: [drums] }`.
+    if let Some(m) = &scene.camera.moves {
+        let line = m.tilt.line;
+        if let Some(v) = m.steer_by.as_ref().filter(|v| *v != "mix" && !names.voices.contains(*v)) {
+            err(&mut errs, line, "camera.moves.steer_by", format!("unknown voice \"{v}\""));
+        }
+        if let Some(v) = m.spin.as_ref().and_then(|s| s.voice.as_ref()).filter(|v| !names.voices.contains(*v)) {
+            err(&mut errs, line, "camera.moves.spin.on", format!("unknown voice \"{v}\""));
+        }
+    }
     if !errs.is_empty() {
         return Err(SceneErrors(errs));
     }
@@ -368,6 +378,9 @@ fn for_each_value(s: &Scene, f: &mut dyn FnMut(&Value, bool)) {
     }
     if let Some(fo) = &c.follow {
         [&fo.amount, &fo.zoom[0], &fo.zoom[1], &fo.smooth].into_iter().for_each(|v| f(v, false));
+    }
+    if let Some(m) = &c.moves {
+        [&m.tilt, &m.swing, &m.roll, &m.shift].into_iter().for_each(|v| f(v, false));
     }
     let (fl, r, p) = (&s.fields, &s.render, &s.post);
     [&c.fov, &c.roll, &s.depth.fog_density, &fl.flow_scale, &fl.flow_speed, &fl.flow_strength, &fl.drag]

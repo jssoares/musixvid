@@ -31,6 +31,12 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
         value(&mut fo.zoom[1], "camera.follow.zoom[1]", f);
         value(&mut fo.smooth, "camera.follow.smooth", f);
     }
+    if let Some(m) = &mut c.moves {
+        value(&mut m.tilt, "camera.moves.tilt", f);
+        value(&mut m.swing, "camera.moves.swing", f);
+        value(&mut m.roll, "camera.moves.roll", f);
+        value(&mut m.shift, "camera.moves.shift", f);
+    }
     value(&mut scene.depth.fog_density, "depth.fog_density", f);
     for (name, v) in &mut scene.signals {
         value(v, &format!("signals.{name}"), f);

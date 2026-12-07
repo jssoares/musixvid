@@ -61,6 +61,59 @@ and `zoom[1]`: close in when `focus.activity` is high and `focus.spread` is smal
 kept in frame, but the zoom never goes further out than `zoom[1]`. All three fields are values
 (bindable); defaults 0.7, [0.6, 1.0], 1.5. Without `follow`, the camera is exactly as authored.
 
+### Camera moves
+
+`camera.moves` turns the authored camera with the music: it **visits the side the stereo leans,
+then comes home** to the middle. Applied on top of the authored shot, before `follow` and the
+manual fly camera. Every key is optional (defaults shown):
+
+```yaml
+camera:
+  moves:
+    steer_by: stereo        # stereo (mix pan) | <voice> stereo | none
+    views: [top_down, banked]   # any of top_down, edge_on (home); banked, straight (sides)
+    sensitivity: 0.008      # how small a lean counts
+    compare_over: 4         # seconds of recent average to compare against
+    every: 1bar             # changes start at most this often, on the grid
+    turn_time: 2.5          # seconds to swing round (~2/3 of the way; settled by ~3x)
+    tilt: 35                # banked: degrees away from the home view
+    swing: 25               # banked: degrees sideways
+    roll: 70                # banked: degrees of bank, so the stream enters from that side
+    shift: 0.9              # banked: sideways look offset
+    flat: 0.6               # share of the time at home (0..0.95)
+    calm_with: energy       # energy | none: calm passages bank less
+    calmness: 0.8           # 0 = ignore the feel, 1 = calm passages hardly move
+    spin:                   # optional: full 360° turns on big moments
+      on: [sections, drums] # section changes and/or a voice's strong hits
+      threshold: 0.8        # how strong a hit
+      cooldown: 4bars       # at most one spin per this long
+      time: 2bars           # one turn takes this long
+      orbit: false          # also circle round, not just roll
+```
+
+- **Lean**: the pan smoothed over 0.5 s minus the pan smoothed over `compare_over` s, so an
+  off-centre or near-mono mix still leans both ways. Past ±`sensitivity` it is left/right.
+- **Views**: home views are `top_down` (the authored shot) and `edge_on` (level with the grid,
+  so it collapses to one flat line); they alternate when both are on. Side views are `banked`
+  (tilt, swing, roll, scaled by the feel) and `straight` (a full 90° roll, level: the stream runs
+  straight along the screen). With both side views on, each visit picks one by a fixed coin flip
+  per bar; intense passages favour `straight`.
+- **Timing**: decisions only on `every` lines. Every visit returns home (always via the middle)
+  when the lean fades, flips, or after a couple of slots, then stays home long enough to make
+  `flat` of the time. Glides are computed from the time of the last change.
+- **Both edges**: a side that already had well over half of the away time is visited mirrored,
+  so the stream enters from the left and right about equally on any mix.
+- **Feel**: overall stem energy (or `mix.rms` without stems) smoothed over 3 s; banking is
+  scaled by `1 - calmness + calmness * feel`.
+- **Spin**: start times are fixed by the analysis (section starts, hits ≥ `threshold`, thinned
+  by `cooldown`). The roll only accumulates (0 → 360 → 720), towards the leaning side, or the
+  other way from last time when there is no clear side.
+- `tilt`, `swing`, `roll` and `shift` are values (bindable); the rest are plain settings.
+- Sources: `moves.lane` (−1 left .. 1 right) and `moves.side` (0 home .. 1 fully to a side) let
+  other things follow the camera's mood, e.g. `follow: { amount: { from: moves.side, scale: 0.35 } }`.
+
+The 🎥 Camera button in the card toolbar edits all of this with plain controls.
+
 ### Camera controls (live, while the visualiser runs)
 
 The scene's camera is only the starting point: you can fly it yourself, like a VJ.
@@ -123,6 +176,7 @@ make shows as "custom" and is edited in the Advanced inspector.
 | `from: focus.x` / `focus.y` / `focus.z` | where the action is: the weighted average of all entity positions, fixed and spawned. Weights: sinks and vortices by \|strength\|, emitters by rate / 500 plus recent bursts (count / 100, fading with a 0.6 s half-life), bodies by intensity; the origin always counts a little (0.05), so an empty scene focuses on 0,0,0 |
 | `from: focus.spread` | weighted radius (scene units) of the action around that centre |
 | `from: focus.activity` | 0..1, how much is happening overall: total weight over its recent peak (the peak relaxes over ~20 s), smoothed over 0.4 s |
+| `from: moves.lane` / `moves.side` | the camera moves (see [Camera moves](#camera-moves)): −1 left .. 1 right; 0 home .. 1 fully to a side |
 | `sum: [v, …]` / `mul: [v, …]` / `max: [v, …]` / `min: [v, …]` | combine values (each element is itself a value) |
 | `steps: [v, …]` + `on:` + optional `threshold:` / `every:` / `glide:` | step through a list of values in time with the music (see below). `on` is a voice (its events, ignoring those weaker than `threshold`, default 0), `beat`, `bar` or `section` (section changes). Moves on every `every`-th event (default 1); `glide` eases between steps over that many seconds (default 0 = jump) |
 

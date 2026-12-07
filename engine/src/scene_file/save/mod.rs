@@ -378,6 +378,59 @@ fn value_map(scene: &Scene) -> HashMap<String, Y> {
     map
 }
 
+/// `camera.moves` fields that aren't `Value`s (the whole block for "camera.moves").
+fn moves_y(m: &Moves, path: &str) -> Option<Y> {
+    let words = |v: Vec<&str>| Y::Seq(v.into_iter().map(|w| Y::Str(w.into())).collect());
+    let spin = |s: &Spin| {
+        let mut on: Vec<&str> = s.voice.iter().map(String::as_str).collect();
+        if s.on_sections {
+            on.insert(0, "sections");
+        }
+        let keys = [("on", words(on)), ("threshold", Y::Num(s.threshold)), ("cooldown", period_y(&s.cooldown)), ("time", period_y(&s.time)), ("orbit", Y::Bool(s.orbit))];
+        Y::Map(keys.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    };
+    let steer = Y::Str(match m.steer_by.as_deref() {
+        None => "none".into(),
+        Some("mix") => "stereo".into(),
+        Some(v) => format!("{v} stereo"),
+    });
+    let field = |key: &str| -> Option<Y> {
+        Some(match key {
+            "steer_by" => steer.clone(),
+            "sensitivity" => Y::Num(m.sensitivity),
+            "compare_over" => Y::Num(m.compare_over),
+            "every" => period_y(&m.every),
+            "turn_time" => Y::Num(m.turn_time),
+            "views" => words(super::moves::view_names(&m.views)),
+            "calm_with" => Y::Str(if m.calm_with_energy { "energy" } else { "none" }.into()),
+            "calmness" => Y::Num(m.calmness),
+            "flat" => Y::Num(m.flat),
+            "spin" => spin(m.spin.as_ref()?),
+            "tilt" | "swing" | "roll" | "shift" => {
+                let v = match key { "tilt" => &m.tilt, "swing" => &m.swing, "roll" => &m.roll, _ => &m.shift };
+                value_y(v)
+            }
+            _ => return None,
+        })
+    };
+    match path.strip_prefix("camera.moves") {
+        Some("") => {
+            let keys = ["steer_by", "views", "every", "turn_time", "tilt", "swing", "roll", "flat", "calmness", "spin"];
+            Some(Y::Map(keys.iter().filter_map(|k| Some((k.to_string(), field(k)?))).collect()))
+        }
+        Some(rest) => {
+            let rest = rest.strip_prefix('.')?;
+            let (key, sub) = rest.split_once('.').unwrap_or((rest, ""));
+            match (key, sub, field(key)?) {
+                (_, "", y) => Some(y),
+                ("spin", sub, Y::Map(m)) => m.into_iter().find(|(k, _)| k == sub).map(|(_, v)| v),
+                _ => None,
+            }
+        }
+        None => None,
+    }
+}
+
 /// The new YAML for an edited field, looked up by its index path.
 fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y> {
     if let Some(y) = values.get(path) {
@@ -390,6 +443,7 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
         "depth.fog_color" => hex(&scene.depth.fog_color),
         "render.background" => hex(&scene.render.background),
         "lattice.color" => hex(&scene.lattice.as_ref()?.color),
+        _ if path.starts_with("camera.moves") => moves_y(scene.camera.moves.as_ref()?, path)?,
         _ if path.starts_with("palette.") => {
             let (name, i, _) = split_entity(path.strip_prefix("palette.")?)?;
             hex(scene.palette.iter().find(|(n, _)| n == name)?.1.get(i)?)

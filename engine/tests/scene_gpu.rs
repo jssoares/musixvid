@@ -50,6 +50,32 @@ fn run(scene_name: &str, analysis: &Analysis) -> i64 {
     spawned
 }
 
+/// Over a whole track, the stream must enter from the left and from the
+/// right about equally (within 40/60), whatever the mix's stereo bias.
+#[test]
+fn cruise_camera_visits_both_sides() {
+    for name in ["Odin.analysis", "KO2REC12.analysis"] {
+        let Some(analysis) = bundle(name) else { continue };
+        let (scene, _) = load_scene(&repo().join("scenes/cruise")).unwrap();
+        let mut runtime = SceneRuntime::new(scene, &analysis).unwrap();
+        let mut frames = FrameBuilder::default();
+        let (mut left, mut right, mut home, dt) = (0.0, 0.0, 0.0, 1.0 / 30.0);
+        for i in 0..(analysis.duration_s() / dt) as usize {
+            let ctx = frames.build(&analysis, i as f64 * dt, dt as f32, true);
+            runtime.evaluate(&ctx, 16.0 / 9.0);
+            match runtime.signal("moves.lane").unwrap() {
+                x if x < -0.3 => left += dt,
+                x if x > 0.3 => right += dt,
+                _ => home += dt,
+            }
+        }
+        let share = left / (left + right);
+        eprintln!("{name}: left {left:.0} s, right {right:.0} s, home {home:.0} s");
+        assert!((0.4..=0.6).contains(&share), "{name}: left share {share:.2}");
+        assert!(home > left + right, "{name}: the middle should get most of the time");
+    }
+}
+
 fn bundle(name: &str) -> Option<Analysis> {
     let dir = repo().join("analysis/output").join(name);
     // The real bundles are not in the repo for everyone; skip without them.

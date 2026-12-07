@@ -17,6 +17,12 @@ pub struct Grid {
 }
 
 impl Grid {
+    /// A steady grid with no beat list (tests).
+    #[cfg(test)]
+    pub fn fixed(bpm: f64, beats_per_bar: u32) -> Grid {
+        Grid { beats: Vec::new(), sections: Vec::new(), bpm, beats_per_bar, bar_offset: 0.0 }
+    }
+
     pub fn from_manifest(m: &Manifest) -> Grid {
         let bpm = m.tempo_bpm.unwrap_or(120.0).max(1.0);
         let beats_per_bar = beats_per_bar(m);

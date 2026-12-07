@@ -16,6 +16,7 @@ use crate::scene_file::kinds::{self, CardSlider};
 // The card code is split by job; the glob imports below let the files use
 // each other's helpers by plain name.
 mod add;
+mod camera;
 mod pick;
 mod widgets;
 use add::*;
@@ -38,6 +39,8 @@ pub enum Thing {
     Spawner(usize),
     /// The whole scene's look (opened from the toolbar).
     Scene,
+    /// The camera (opened from the toolbar).
+    Camera,
 }
 
 /// A thing and where it is drawn on screen (in egui points).
@@ -89,8 +92,11 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
                 if (ui.add_enabled(unsaved, egui::Button::new(save)).on_hover_text("write your changes into the scene file (Ctrl+S)").clicked() || shortcut) && unsaved {
                     d.save = true;
                 }
-                if ui.selectable_label(cards.open == Some(Thing::Scene), "🎨 Scene").on_hover_text("background, glow, grain, camera").clicked() {
+                if ui.selectable_label(cards.open == Some(Thing::Scene), "🎨 Scene").on_hover_text("background, glow, grain").clicked() {
                     cards.open = if cards.open == Some(Thing::Scene) { None } else { Some(Thing::Scene) };
+                }
+                if ui.selectable_label(cards.open == Some(Thing::Camera), "🎥 Camera").on_hover_text("home view, moves with the stereo, full turns").clicked() {
+                    cards.open = if cards.open == Some(Thing::Camera) { None } else { Some(Thing::Camera) };
                 }
                 ui.toggle_value(&mut cards.advanced, "⚙ Advanced");
             });
@@ -101,8 +107,8 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
     });
 }
 
-/// The Scene card: background, glow, exposure, grain, vignette, grid and
-/// camera follow.
+/// The Scene card: background, glow, exposure, grain, vignette and grid
+/// (the camera has its own card).
 fn scene_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
     ui.horizontal(|ui| {
         if ui.color_edit_button_rgb(&mut scene.render.background).changed() {
@@ -124,9 +130,6 @@ fn scene_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
     number(ui, ed, "exposure", &mut scene.render.exposure, 0.1..=4.0);
     number(ui, ed, "grain", &mut scene.post.grain, 0.0..=0.5);
     number(ui, ed, "vignette", &mut scene.post.vignette, 0.0..=1.5);
-    if let Some(fo) = &mut scene.camera.follow {
-        number(ui, ed, "camera follows the action", &mut fo.amount, 0.0..=1.0);
-    }
     if let Some(l) = &mut scene.lattice {
         number(ui, ed, "grid brightness", &mut l.intensity, 0.0..=2.0);
     }
@@ -160,7 +163,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             painter.circle_stroke(Pos2::from(m.pos), 22.0, Stroke::new(2.5, crate::overlay::ACCENT));
             m.pos
         }
-        None if matches!(open, Thing::Spawner(_) | Thing::Scene | Thing::Grid) => [screen.max.x - 360.0, screen.min.y + 80.0],
+        None if matches!(open, Thing::Spawner(_) | Thing::Scene | Thing::Camera | Thing::Grid) => [screen.max.x - 360.0, screen.min.y + 80.0],
         None => return,
     };
 
@@ -168,6 +171,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
     let mut action = None;
     let title = match (open, list_and_id(scene, open)) {
         (Thing::Scene, _) => "Scene".into(),
+        (Thing::Camera, _) => "Camera".into(),
         (Thing::Spawner(_), Some((_, id))) => format!("{id} (appears on a sound)"),
         (_, Some((_, id))) if !id.is_empty() => id,
         _ => "Grid".into(),
@@ -179,6 +183,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         match open {
             Thing::Spawner(i) => spawner_card(ui, &mut ed, &d.sounds, i, &mut scene.spawners[i]),
             Thing::Scene => scene_card(ui, &mut ed, scene),
+            Thing::Camera => camera::camera_card(ui, &mut ed, scene, &d.voices),
             Thing::Well(i) => {
                 let s = &mut scene.sinks[i];
                 sliders(ui, &mut ed, s, Sink::DESC.card);
@@ -238,10 +243,10 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         }
         ui.separator();
         ui.horizontal(|ui| {
-            if !matches!(open, Thing::Grid | Thing::Scene) && ui.button("Duplicate").clicked() {
+            if !matches!(open, Thing::Grid | Thing::Scene | Thing::Camera) && ui.button("Duplicate").clicked() {
                 action = Some("dup");
             }
-            if open != Thing::Scene && ui.button("Remove").clicked() {
+            if !matches!(open, Thing::Scene | Thing::Camera) && ui.button("Remove").clicked() {
                 action = Some("remove");
             }
             if ui.button("Close").clicked() {

@@ -407,7 +407,7 @@ fn camera(p: &mut Parser, node: Option<&Node>) -> Camera {
     let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
     let node = node.unwrap_or(&empty);
     p.entries(node, "camera");
-    p.check_keys(node, "camera", &["projection", "pos", "target", "fov", "roll", "follow"]);
+    p.check_keys(node, "camera", &["projection", "pos", "target", "fov", "roll", "follow", "moves"]);
     let projection = match get(node, "projection").map(|n| (n, n.as_str())) {
         None | Some((_, Some("orthographic"))) => Projection::Orthographic,
         Some((_, Some("perspective"))) => Projection::Perspective,
@@ -426,7 +426,120 @@ fn camera(p: &mut Parser, node: Option<&Node>) -> Camera {
         None => Anchor::Point([Value::constant(0.0), Value::constant(0.0), Value::constant(0.0)]),
     };
     let follow = get(node, "follow").map(|n| follow(p, n));
-    Camera { projection, pos, target, fov: val(p, node, "fov", "camera", 45.0), roll: val(p, node, "roll", "camera", 0.0), follow }
+    let moves = get(node, "moves").map(|n| moves(p, n));
+    Camera { projection, pos, target, fov: val(p, node, "fov", "camera", 45.0), roll: val(p, node, "roll", "camera", 0.0), follow, moves }
+}
+
+/// `camera.moves.spin`; every key is optional (see `Spin::default`).
+fn spin(p: &mut Parser, node: &Node) -> Spin {
+    let path = "camera.moves.spin";
+    p.entries(node, path);
+    p.check_keys(node, path, &["on", "threshold", "cooldown", "time", "orbit"]);
+    let mut s = Spin::default();
+    if let Some(n) = get(node, "on") {
+        // `on: [sections, drums]`: section changes and/or one voice's hits.
+        let items = match &n.kind {
+            Kind::Seq(items) => items.iter().collect(),
+            _ => vec![n],
+        };
+        s.on_sections = false;
+        s.voice = None;
+        for item in items {
+            match p.text(item, "camera.moves.spin.on").as_str() {
+                "sections" => s.on_sections = true,
+                voice => s.voice = Some(voice.to_string()),
+            }
+        }
+    }
+    if let Some(n) = get(node, "threshold") {
+        s.threshold = p.number(n, "camera.moves.spin.threshold");
+    }
+    if let Some(n) = get(node, "cooldown") {
+        s.cooldown = p.period(n, "camera.moves.spin.cooldown");
+    }
+    if let Some(n) = get(node, "time") {
+        s.time = p.period(n, "camera.moves.spin.time");
+    }
+    if let Some(n) = get(node, "orbit") {
+        s.orbit = match n.kind {
+            Kind::Bool(b) => b,
+            _ => {
+                p.error(n, "camera.moves.spin.orbit", "expected true or false");
+                false
+            }
+        };
+    }
+    s
+}
+
+/// `camera.moves`; every key is optional (see `Moves::default`).
+fn moves(p: &mut Parser, node: &Node) -> Moves {
+    let path = "camera.moves";
+    p.entries(node, path);
+    let keys = ["steer_by", "sensitivity", "compare_over", "every", "turn_time", "views", "tilt", "swing", "roll", "shift", "calm_with", "calmness", "flat", "spin"];
+    p.check_keys(node, path, &keys);
+    let mut m = Moves::default();
+    let num = |p: &mut Parser, key: &str, x: &mut f32| {
+        if let Some(n) = get(node, key) {
+            *x = p.number(n, &join(path, key));
+        }
+    };
+    num(p, "sensitivity", &mut m.sensitivity);
+    num(p, "compare_over", &mut m.compare_over);
+    num(p, "turn_time", &mut m.turn_time);
+    num(p, "calmness", &mut m.calmness);
+    num(p, "flat", &mut m.flat);
+    m.spin = get(node, "spin").map(|n| spin(p, n));
+    if let Some(n) = get(node, "steer_by") {
+        // `stereo` = the mix, `bass stereo` = that voice, `none` = off.
+        let text = p.text(n, "camera.moves.steer_by");
+        m.steer_by = match text.trim() {
+            "none" | "off" => None,
+            "stereo" => Some("mix".into()),
+            t => match t.strip_suffix(" stereo") {
+                Some(voice) => Some(voice.trim().to_string()),
+                None => {
+                    p.error(n, "camera.moves.steer_by", "expected stereo, <voice> stereo or none");
+                    None
+                }
+            },
+        };
+    }
+    if let Some(n) = get(node, "every") {
+        m.every = p.period(n, "camera.moves.every");
+    }
+    if let Some(n) = get(node, "calm_with") {
+        m.calm_with_energy = match p.text(n, "camera.moves.calm_with").as_str() {
+            "energy" => true,
+            "none" => false,
+            _ => {
+                p.error(n, "camera.moves.calm_with", "expected energy or none");
+                true
+            }
+        };
+    }
+    if let Some(n) = get(node, "views") {
+        let Kind::Seq(items) = &n.kind else {
+            p.error(n, "camera.moves.views", "expected a list, e.g. [top_down, banked, straight]");
+            return m;
+        };
+        m.views = Views { top_down: false, banked: false, straight: false, edge_on: false };
+        for item in items {
+            match item.as_str() {
+                Some("top_down") => m.views.top_down = true,
+                Some("banked") => m.views.banked = true,
+                Some("straight") => m.views.straight = true,
+                Some("edge_on") => m.views.edge_on = true,
+                _ => p.error(item, "camera.moves.views", "expected top_down, edge_on, banked or straight"),
+            }
+        }
+    }
+    for (key, v) in [("tilt", &mut m.tilt), ("swing", &mut m.swing), ("roll", &mut m.roll), ("shift", &mut m.shift)] {
+        if let Some(n) = get(node, key) {
+            *v = p.value(n, &join(path, key));
+        }
+    }
+    m
 }
 
 fn follow(p: &mut Parser, node: &Node) -> Follow {

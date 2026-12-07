@@ -11,6 +11,7 @@ use super::focus::{Focus, follow_zoom, smooth_k};
 use super::grid::Grid;
 use super::edit::fit_state;
 use super::model::*;
+use super::moves::{MovesNow, MovesState, turn_offset};
 use super::spawn::{SpawnerRun, instance_key};
 use super::state::*;
 use super::validate::{EntityRef, Names, Plan, validate};
@@ -49,6 +50,8 @@ pub struct SceneRuntime {
     focus: Focus,
     /// `camera.follow`'s smoothed (target, zoom); None until the first frame.
     follow_state: Option<(Vec3, f32)>,
+    /// `camera.moves`' smoothers and its last change.
+    moves_state: MovesState,
     /// Normalised mass (held particles / absorb_scale) per sink key (see
     /// `SinkState::key`), as last read back from the GPU.
     masses: HashMap<String, f32>,
@@ -87,6 +90,7 @@ impl SceneRuntime {
             last_dropped: 0,
             focus: Focus::default(),
             follow_state: None,
+            moves_state: MovesState::default(),
             masses: HashMap::new(),
             scroll: ([0.0; 2], None),
         };
@@ -194,10 +198,15 @@ impl SceneRuntime {
         Ok(())
     }
 
+    /// A scene signal or built-in source (`moves.lane`...) as of the last frame.
+    pub fn signal(&self, name: &str) -> Option<f32> {
+        self.signal_values.get(name).copied()
+    }
+
     /// Evaluate every binding for this frame. `aspect` is output width / height.
     pub fn evaluate(&mut self, frame: &FrameContext, aspect: f32) -> SceneState {
         let SceneRuntime {
-            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, masses, scroll, ..
+            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, masses, scroll, voice_events, ..
         } = self;
         let masses = &*masses;
 
@@ -205,6 +214,14 @@ impl SceneRuntime {
         for (name, x) in focus.signals() {
             signal_values.insert(name.to_string(), x);
         }
+
+        // `camera.moves` first, so `moves.lane` / `moves.side` are this frame's.
+        let moves = match &scene.camera.moves {
+            Some(m) => moves_state.step(m, frame, grid, voice_events),
+            None => MovesNow::default(),
+        };
+        signal_values.insert("moves.lane".into(), moves.lane());
+        signal_values.insert("moves.side".into(), moves.side());
 
         // Notes hold between events, so remember the latest per voice.
         for e in &frame.events {
@@ -339,14 +356,27 @@ impl SceneRuntime {
         *last_dropped = dropped;
 
         let c = &mut scene.camera;
+        // `moves` turn the authored camera: (angle, elevation, sideways look, roll).
+        let turn = match &mut c.moves {
+            Some(m) => {
+                // Straight across: level, with a full quarter-turn roll.
+                let (swing, tilt, shift, roll) = (eval(&mut m.swing, &cx), eval(&mut m.tilt, &cx), eval(&mut m.shift, &cx), eval(&mut m.roll, &cx));
+                moves.turn(swing, tilt, shift, roll)
+            }
+            None => [0.0; 4],
+        };
         let mut camera = CameraState {
             projection: c.projection,
-            pos: position(&mut c.pos, &cx, positions),
-            target: anchor(&mut c.target, &cx, positions),
+            pos: position_turned(&mut c.pos, &cx, positions, turn[0], turn[1]),
+            target: anchor(&mut c.target, &cx, positions) + Vec3::X * turn[2],
             fov: eval(&mut c.fov, &cx),
-            roll: eval(&mut c.roll, &cx),
+            roll: eval(&mut c.roll, &cx) + turn[3],
             view_scale: 1.0,
         };
+        // A plain-point camera has no orbit to add to: turn its offset instead.
+        if matches!(c.pos, Position::Cartesian(_)) && (turn[0] != 0.0 || turn[1] != 0.0) {
+            camera.pos = camera.target + turn_offset(camera.pos - camera.target, turn[0], turn[1]);
+        }
         // `follow` adjusts the authored ("home") shot; without it, nothing changes.
         match &mut c.follow {
             Some(fo) => {
@@ -655,13 +685,19 @@ fn anchor(a: &mut Anchor, cx: &Ctx, positions: &HashMap<String, Vec3>) -> Vec3 {
 /// Resolve a position. Orbits: angle in the plane perpendicular to `axis`
 /// (0 deg = +x when the axis is +z), elevation lifts towards the axis.
 fn position(p: &mut Position, cx: &Ctx, positions: &HashMap<String, Vec3>) -> Vec3 {
+    position_turned(p, cx, positions, 0.0, 0.0)
+}
+
+/// `position`, with extra orbit angle and elevation (degrees) for
+/// `camera.moves`. Plain points ignore them.
+fn position_turned(p: &mut Position, cx: &Ctx, positions: &HashMap<String, Vec3>, d_angle: f32, d_elevation: f32) -> Vec3 {
     match p {
         Position::Cartesian(xyz) => vec3(xyz, cx),
         Position::Orbit { around, radius, angle, elevation, axis } => {
             let centre = anchor(around, cx, positions);
             let r = eval(radius, cx);
-            let a = eval(angle, cx).to_radians();
-            let e = eval(elevation, cx).to_radians();
+            let a = (eval(angle, cx) + d_angle).to_radians();
+            let e = (eval(elevation, cx) + d_elevation).to_radians();
             let local = Vec3::new(e.cos() * a.cos(), e.cos() * a.sin(), e.sin()) * r;
             let n = vec3(axis, cx).try_normalize().unwrap_or(Vec3::Z);
             centre + Quat::from_rotation_arc(Vec3::Z, n) * local

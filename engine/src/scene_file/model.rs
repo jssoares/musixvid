@@ -298,6 +298,100 @@ pub struct Camera {
     pub roll: Value,
     /// `camera.follow`: drift towards and zoom in on the action. None = off.
     pub follow: Option<Follow>,
+    /// `camera.moves`: turn towards the side the stereo leans. None = off.
+    pub moves: Option<Moves>,
+}
+
+/// `camera.moves`: see `moves.rs` and docs/scene-format.md.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Moves {
+    /// Whose stereo steers: "mix" (`stereo`), a voice (`bass stereo`), or None.
+    pub steer_by: Option<String>,
+    /// How small a lean (pan now minus recent average) still counts.
+    pub sensitivity: f32,
+    /// Seconds of recent average to compare the pan against.
+    pub compare_over: f32,
+    /// Changes start at most this often, on the grid.
+    pub every: Period,
+    /// Seconds to swing round.
+    pub turn_time: f32,
+    /// Which views the moves may use.
+    pub views: Views,
+    /// Banked view: degrees of tilt away from home, sideways swing, roll.
+    pub tilt: Value,
+    pub swing: Value,
+    pub roll: Value,
+    /// Banked view: sideways look offset.
+    pub shift: Value,
+    /// Share of the time to spend in a flat home view (0..1).
+    pub flat: f32,
+    /// `spin`: full turns on big moments. None = off.
+    pub spin: Option<Spin>,
+    /// Calm passages move less (`calm_with: energy`).
+    pub calm_with_energy: bool,
+    /// 0 = ignore the feel, 1 = calm passages hardly move.
+    pub calmness: f32,
+}
+
+/// `camera.moves.views`: the flat home views (top-down, edge-on) and the
+/// side views (banked, straight across).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Views {
+    pub top_down: bool,
+    pub banked: bool,
+    pub straight: bool,
+    pub edge_on: bool,
+}
+
+impl Default for Views {
+    fn default() -> Self {
+        Views { top_down: true, banked: true, straight: false, edge_on: false }
+    }
+}
+
+/// `camera.moves.spin`: a full 360° turn on big moments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spin {
+    /// Spin on section changes.
+    pub on_sections: bool,
+    /// Spin on this voice's hits at least `threshold` strong.
+    pub voice: Option<String>,
+    pub threshold: f32,
+    /// At most one spin per this long.
+    pub cooldown: Period,
+    /// How long one turn takes.
+    pub time: Period,
+    /// Also circle round the scene, not just roll.
+    pub orbit: bool,
+}
+
+impl Default for Spin {
+    fn default() -> Self {
+        Spin { on_sections: true, voice: Some("drums".into()), threshold: 0.8, cooldown: Period::Bars(4.0), time: Period::Bars(2.0), orbit: false }
+    }
+}
+
+impl Default for Moves {
+    fn default() -> Self {
+        // WHY a path on each default: a card edit can then be saved into the file.
+        let v = |x: f32, key: &str| Value { path: format!("camera.moves.{key}"), ..Value::constant(x) };
+        Moves {
+            steer_by: Some("mix".into()),
+            sensitivity: 0.008,
+            compare_over: 4.0,
+            every: Period::Bars(1.0),
+            turn_time: 2.5,
+            views: Views::default(),
+            tilt: v(35.0, "tilt"),
+            swing: v(25.0, "swing"),
+            roll: v(70.0, "roll"),
+            shift: v(0.9, "shift"),
+            flat: 0.6,
+            spin: None,
+            calm_with_energy: true,
+            calmness: 0.8,
+        }
+    }
 }
 
 /// `camera.follow`: blends the authored camera towards the `focus.*` sources.
@@ -455,9 +549,9 @@ pub struct Scene {
 /// `arrival` 0 at creation → 1 at the event (then keeps rising) and
 /// `to_event` seconds until the event (negative after it).
 /// `mass` (particles held / `absorb_scale`) is also allowed on fixed sinks.
-/// Built-in sources computed from the live scene each frame (one frame late,
-/// see `focus.rs`).
-pub const FOCUS_SOURCES: [&str; 5] = ["focus.x", "focus.y", "focus.z", "focus.spread", "focus.activity"];
+/// Built-in sources computed each frame: `focus.*` from the live scene (one
+/// frame late, see `focus.rs`), `moves.*` from `camera.moves` (see `moves.rs`).
+pub const FOCUS_SOURCES: [&str; 7] = ["focus.x", "focus.y", "focus.z", "focus.spread", "focus.activity", "moves.lane", "moves.side"];
 
 pub const INSTANCE_SOURCES: [&str; 8] = ["age", "age_s", "strength", "seed", "seed2", "mass", "arrival", "to_event"];
 

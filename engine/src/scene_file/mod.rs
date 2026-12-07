@@ -11,6 +11,7 @@ mod focus;
 pub mod grid;
 pub mod kinds;
 mod model;
+mod moves;
 mod parse;
 mod parse_value;
 mod runtime;
