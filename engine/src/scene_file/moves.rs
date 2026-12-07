@@ -46,6 +46,8 @@ pub struct MovesState {
     home_until: i64,
     /// How many times it has come home (alternates top-down / edge-on).
     homecomings: u32,
+    /// Edge-on visits so far (alternates which way it tips).
+    edge_visits: u32,
     /// Where the glide heads, where it started, and when.
     aim: Pose,
     from: Pose,
@@ -68,7 +70,8 @@ pub struct MovesNow {
     pub bank_side: f32,
     /// Straight-across view: -1 left .. 1 right (always a full roll).
     pub straight: f32,
-    /// Edge-on view: 0 top-down .. 1 level with the grid.
+    /// Edge-on view: 0 top-down .. -1 / 1 level with the grid, tipped to
+    /// one side or the other (alternating per visit).
     pub edge: f32,
     /// Spin roll, degrees. Only ever grows away from 0 (0, 360, 720...).
     pub spin: f32,
@@ -249,7 +252,15 @@ impl MovesState {
             self.homecomings += 1;
             // Alternate the two flat views (when both are on).
             let edge = v.edge_on && (!v.top_down || self.homecomings.is_multiple_of(2));
-            [0.0, 0.0, 0.0, if edge { 1.0 } else { 0.0 }]
+            // WHY alternate: tipping the same way every time made the stream
+            // always flow from the centre to the left.
+            let tip = if !edge {
+                0.0
+            } else {
+                self.edge_visits += 1;
+                if self.edge_visits % 2 == 1 { 1.0 } else { -1.0 }
+            };
+            [0.0, 0.0, 0.0, tip]
         };
         self.held = 0;
         self.from = self.pose_at(m.turn_time, t);
@@ -387,7 +398,7 @@ mod tests {
         assert!(r.iter().any(|x| x.straight < -0.9), "full roll even when calm");
         // The lean fades as the average catches up: back home, edge-on.
         let end = r.last().unwrap();
-        assert!(end.straight.abs() < 0.05 && end.edge > 0.95, "{end:?}");
+        assert!(end.straight.abs() < 0.05 && end.edge.abs() > 0.95, "{end:?}");
     }
 
     #[test]
@@ -450,9 +461,19 @@ mod tests {
         }
     }
 
+    /// The two edge-on tips are mirror images on screen, so alternating
+    /// them balances left and right.
+    #[test]
+    fn edge_on_tips_mirror_on_screen() {
+        let tip = |e: f32| entry_edge(MovesNow { edge: e, ..MovesNow::default() });
+        let (a, b) = (tip(1.0), tip(-1.0));
+        assert!((a.x + b.x).abs() < 0.02 && (a.y - b.y).abs() < 0.02, "{a} {b}");
+    }
+
     #[test]
     fn turning_a_point_matches_an_orbit() {
         let o = turn_offset(Vec3::new(2.0, 0.0, 0.0), 90.0, 0.0);
         assert!((o - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5);
     }
 }
+
