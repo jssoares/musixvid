@@ -199,7 +199,7 @@ impl MovesState {
         let scale = 1.0 - m.calmness + m.calmness * feel;
         let (spin, spin_orbit) = match &m.spin {
             Some(s) => {
-                let a = self.spin_at(s, grid, voice_events, want, t);
+                let a = self.spin_at(s, grid, voice_events, t);
                 (a, if s.orbit { a } else { 0.0 })
             }
             None => (0.0, 0.0),
@@ -267,23 +267,19 @@ impl MovesState {
     /// Total spin roll at `t`, degrees. WHY it only accumulates: a finished
     /// turn is already back where it started (360° later), so it never has
     /// to unwind, and each new turn starts from there.
-    fn spin_at(&mut self, s: &Spin, grid: &Grid, voice_events: &HashMap<String, Vec<(f64, f32)>>, want: i32, t: f64) -> f32 {
+    fn spin_at(&mut self, s: &Spin, grid: &Grid, voice_events: &HashMap<String, Vec<(f64, f32)>>, t: f64) -> f32 {
         if self.spins.as_ref().is_none_or(|(old, _)| old != s) {
             self.spins = Some((s.clone(), spin_times(s, grid, voice_events)));
             self.spin_dirs.clear();
         }
         let times = &self.spins.as_ref().expect("just built").1;
         let started = times.partition_point(|&x| x <= t);
-        // Direction: towards the stereo side; no clear side -> the other way
-        // from last time.
+        // Direction: always the other way from last time. WHY not the stereo
+        // side: most mixes lean one way, so spins kept turning the same way
+        // and the picture always seemed to swing off to the left.
         while self.spin_dirs.len() < started {
             let last = self.spin_dirs.last().copied().unwrap_or(-1.0);
-            let dir = match (self.side, want) {
-                (0, 0) => -last,
-                (0, w) => w as f32,
-                (s, _) => s as f32,
-            };
-            self.spin_dirs.push(dir);
+            self.spin_dirs.push(-last);
         }
         let mut total = 0.0;
         for (i, dir) in self.spin_dirs.iter().take(started).enumerate() {
