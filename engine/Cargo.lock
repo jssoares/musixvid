@@ -1544,6 +1544,7 @@ dependencies = [
  "glam",
  "kira",
  "notify",
+ "png",
  "pollster",
  "saphyr",
  "serde",

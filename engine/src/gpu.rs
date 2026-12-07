@@ -22,10 +22,21 @@ impl Gpu {
     /// `compatible` is any surface we want to present to, so wgpu picks a GPU
     /// that can actually drive our window.
     pub fn new(instance: wgpu::Instance, compatible: &wgpu::Surface<'_>) -> Result<Gpu> {
+        Gpu::with_surface(instance, Some(compatible))
+    }
+
+    /// No window at all (snapshots): any GPU that can render offscreen.
+    pub fn headless() -> Result<Gpu> {
+        // Vulkan/Metal/DX12 only: probing GL as well just prints EGL noise.
+        let descriptor = wgpu::InstanceDescriptor { backends: wgpu::Backends::PRIMARY, ..wgpu::InstanceDescriptor::new_without_display_handle() };
+        Gpu::with_surface(wgpu::Instance::new(descriptor), None)
+    }
+
+    fn with_surface(instance: wgpu::Instance, compatible: Option<&wgpu::Surface<'_>>) -> Result<Gpu> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             // Prefer a discrete GPU once one is installed.
             power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(compatible),
+            compatible_surface: compatible,
             ..Default::default()
         }))
         .context("no suitable GPU adapter found")?;
