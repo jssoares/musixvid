@@ -53,7 +53,7 @@ camera:
   # bends come from the land: the camera follows the winding valley
   # (lattice.terrain). Level the whole time: no wobble, no banking.
   # (angle -90 = straight ahead; elevation 4.5 = slightly above, looking down.)
-  pos: { around: [0, 2.0, 0.25], radius: 4.41, elevation: 4.5, angle: -90 }
+  pos: { around: [0, 2.0, 0.25], radius: 4.41, elevation: 9, angle: -90 }   # higher above the valley floor
   target: [0, 2.0, 0.25]    # looking ahead, tilted gently down
   fov: 60
   roll: 0
@@ -507,7 +507,7 @@ spawners:
         shape: tree
         # Every kind of tree, picked at random per tree: 0 round, 1 pine,
         # 2 palm, 3 bush, 4 willow, 5 poplar (see Bodies > variant in the docs).
-        variant: { from: seed, scale: 60 }   # x60 then wrap: the kind does not follow the position
+        variant: { from: seed, scale: 5, offset: 3 }   # 3..7 wraps to bush, willow, poplar, round, pine: every kind except palm
         size: { mul: [
           { from: seed2, range: [0.11, 0.28] },                  # small bushes .. big trees (up to ~0.55 tall)
           { sum: [0.5, { from: growth, scale: 0.35 }, { accumulate: { hits: bass }, scale: 0.025, clamp: [0, 0.15] }] },
@@ -685,11 +685,11 @@ lattice:
   # (the sea runs along its floor). The camera follows the valley round the
   # peaks; things placed with `valley:` / `ground:` stay in it / on it.
   terrain:
-    height: 1.1                   # mountain height
-    roughness: 0.5
-    valley_width: 1.0             # the sea channel
-    wind: 1.0                     # how far the valley swings left / right
-    bend_every: 7                 # distance between bends (~14 s at 120 bpm)
+    height: 0.6                   # mountain height (lower: not so deep in a canyon)
+    roughness: 0.75               # more varied, dynamic peaks
+    valley_width: 0.6             # the sea channel (narrower)
+    wind: 1.5                     # how far the valley swings left / right
+    bend_every: 5                 # distance between bends (~10 s at 120 bpm)
     seed: 3
     snow_line: 0.85
     low_color: "#2f7a33"
