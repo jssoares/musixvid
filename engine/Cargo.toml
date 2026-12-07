@@ -1,0 +1,20 @@
+[package]
+name = "musixvid-engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+wgpu = "30"
+winit = "0.30"
+egui = { version = "0.38", features = ["default_fonts"] }  # 0.38 ships no fonts by default
+egui-wgpu = { version = "0.38", features = ["winit"] }
+egui-winit = "0.38"
+kira = { version = "0.12", default-features = false, features = ["cpal", "wav", "pcm", "flac"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bytemuck = { version = "1", features = ["derive"] }
+notify = "9"
+pollster = "1"
+anyhow = "1"
+saphyr = "0.4"
+glam = "0.34"

@@ -1,0 +1,556 @@
+//! YAML tree -> typed `Scene` (structure and types; references are checked later
+//! by `validate`, because that needs the analysis bundle's signal names).
+
+use super::error::{SceneError, SceneErrors};
+use super::kinds::*;
+use super::model::*;
+use super::parse_value::{Parser, join};
+use super::yaml::{self, Kind, Node};
+
+/// Parse `text` (named `file` in messages). Ok also returns warnings.
+pub fn parse_scene(text: &str, file: &str) -> Result<(Scene, Vec<SceneError>), SceneErrors> {
+    let root = yaml::parse(text, file).map_err(|e| SceneErrors(vec![e]))?;
+    let mut p = Parser { file: file.to_string(), errors: Vec::new(), warnings: Vec::new() };
+    let scene = scene(&mut p, &root);
+    // Report in file order.
+    p.warnings.sort_by_key(|w| w.line);
+    p.errors.sort_by_key(|e| e.line);
+    if p.errors.is_empty() { Ok((scene, p.warnings)) } else { Err(SceneErrors(p.errors)) }
+}
+
+/// Look up an optional key of a map node.
+fn get<'a>(node: &'a Node, key: &str) -> Option<&'a Node> {
+    match &node.kind {
+        Kind::Map(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+        _ => None,
+    }
+}
+
+/// Optional value with a default.
+fn val(p: &mut Parser, node: &Node, key: &str, path: &str, default: f32) -> Value {
+    match get(node, key) {
+        Some(n) => p.value(n, &join(path, key)),
+        None => Value::constant(default),
+    }
+}
+
+fn scene(p: &mut Parser, root: &Node) -> Scene {
+    p.entries(root, "");
+    p.check_keys(
+        root,
+        "",
+        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale"],
+    );
+    let signals = match get(root, "signals") {
+        Some(n) => p.entries(n, "signals").iter().map(|(k, v)| (k.clone(), p.value(v, &join("signals", k)))).collect(),
+        None => Vec::new(),
+    };
+    Scene {
+        file: p.file.clone(),
+        camera: camera(p, get(root, "camera")),
+        depth: depth(p, get(root, "depth")),
+        signals,
+        emitters: list(p, root, "emitters", 16, emitter),
+        sinks: list(p, root, "sinks", 8, sink),
+        vortices: list(p, root, "vortices", 8, vortex),
+        fields: fields(p, get(root, "fields")),
+        palette: palette(p, get(root, "palette")),
+        render: render(p, get(root, "render")),
+        post: post(p, get(root, "post")),
+        lattice: get(root, "lattice").map(|n| lattice(p, n)),
+        spawners: list(p, root, "spawners", 16, spawner),
+        // At least 1, so dividing by it is always safe.
+        absorb_scale: get(root, "absorb_scale").map_or(2000.0, |n| p.number(n, "absorb_scale")).max(1.0),
+    }
+}
+
+/// One `spawners:` entry. The template is a normal sink/emitter/vortex
+/// without an `id` (instances are named after the spawner).
+fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
+    p.entries(node, path);
+    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "make", "template"]);
+    let id = id(p, node, path);
+    let on = match get(node, "on").map(|n| p.text(n, &join(path, "on"))) {
+        Some(s) if s == "beat" => SpawnOn::Beat,
+        Some(s) if s == "bar" => SpawnOn::Bar,
+        Some(s) if s == "section" => SpawnOn::Section,
+        Some(s) => SpawnOn::Voice(s),
+        None => {
+            p.error(node, path, "missing `on` (a voice, beat, bar or section)");
+            SpawnOn::Beat
+        }
+    };
+    let threshold = get(node, "threshold").map_or(0.0, |n| p.number(n, &join(path, "threshold")));
+    let cooldown = get(node, "cooldown").map(|n| p.period(n, &join(path, "cooldown")));
+    let max = get(node, "max").map_or(4.0, |n| p.number(n, &join(path, "max")));
+    if !(1.0..=32.0).contains(&max) {
+        p.error(node, &join(path, "max"), "expected 1..32");
+    }
+    let replace_oldest = match get(node, "when_full").map(|n| p.text(n, &join(path, "when_full"))) {
+        None => false,
+        Some(s) if s == "skip" => false,
+        Some(s) if s == "replace" => true,
+        Some(_) => {
+            p.error(node, &join(path, "when_full"), "expected skip or replace");
+            false
+        }
+    };
+    let life = match get(node, "life") {
+        Some(n) => p.period(n, &join(path, "life")),
+        None => {
+            p.error(node, path, "missing `life` (e.g. 2s or 4bars)");
+            Period::Seconds(1.0)
+        }
+    };
+    let tp = join(path, "template");
+    let make = get(node, "make").map(|n| p.text(n, &join(path, "make"))).unwrap_or_default();
+    let empty = Node { line: node.line, kind: Kind::Map(Vec::new()) };
+    let tnode = match get(node, "template") {
+        Some(n) => n,
+        None => {
+            p.error(node, path, "missing `template`");
+            &empty
+        }
+    };
+    let template = match make.as_str() {
+        "sink" => {
+            if get(tnode, "release").is_some() {
+                p.error(tnode, &tp, "`release` is not supported on spawned sinks yet");
+            }
+            let mut s = sink(p, tnode, &tp);
+            s.release = None;
+            s.id = id.clone();
+            Template::Sink(s)
+        }
+        "emitter" => Template::Emitter(Emitter { id: id.clone(), ..emitter(p, tnode, &tp) }),
+        "vortex" => Template::Vortex(Vortex { id: id.clone(), ..vortex(p, tnode, &tp) }),
+        _ => {
+            p.error(node, &join(path, "make"), "expected sink, emitter or vortex");
+            Template::Vortex(Vortex { id: id.clone(), ..vortex(p, tnode, &tp) })
+        }
+    };
+    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, template, line: node.line }
+}
+
+/// Parse a list of entities (`emitters:` etc.) with a size limit.
+fn list<T>(p: &mut Parser, root: &Node, key: &str, max: usize, f: fn(&mut Parser, &Node, &str) -> T) -> Vec<T> {
+    let Some(node) = get(root, key) else { return Vec::new() };
+    let Kind::Seq(items) = &node.kind else {
+        p.error(node, key, "expected a list");
+        return Vec::new();
+    };
+    if items.len() > max {
+        p.error(node, key, format!("at most {max} allowed in v1, found {}", items.len()));
+    }
+    items.iter().enumerate().map(|(i, n)| f(p, n, &format!("{key}[{i}]"))).collect()
+}
+
+fn id(p: &mut Parser, node: &Node, path: &str) -> String {
+    match get(node, "id") {
+        Some(n) => p.text(n, &join(path, "id")),
+        // Templates take their spawner's id instead.
+        None if path.ends_with(".template") => String::new(),
+        None => {
+            p.error(node, path, "missing `id`");
+            String::new()
+        }
+    }
+}
+
+/// Three values from `[x, y]` / `[x, y, z]` (z defaults to 0).
+fn vec3(p: &mut Parser, node: &Node, path: &str) -> [Value; 3] {
+    match &node.kind {
+        Kind::Seq(s) if s.len() == 2 || s.len() == 3 => {
+            let z = s.get(2).map(|n| p.value(n, &format!("{path}[2]"))).unwrap_or(Value::constant(0.0));
+            [p.value(&s[0], &format!("{path}[0]")), p.value(&s[1], &format!("{path}[1]")), z]
+        }
+        _ => {
+            p.error(node, path, "expected [x, y] or [x, y, z]");
+            [Value::constant(0.0), Value::constant(0.0), Value::constant(0.0)]
+        }
+    }
+}
+
+/// A point or an entity id.
+fn anchor(p: &mut Parser, node: &Node, path: &str) -> Anchor {
+    match node.as_str() {
+        Some(id) => Anchor::Entity(id.to_string()),
+        None => Anchor::Point(vec3(p, node, path)),
+    }
+}
+
+fn position(p: &mut Parser, node: Option<&Node>, path: &str) -> Position {
+    let Some(node) = node else { return Position::origin() };
+    let path = &join(path, "pos");
+    if let Kind::Seq(_) = node.kind {
+        return Position::Cartesian(vec3(p, node, path));
+    }
+    p.entries(node, path);
+    if let Some(around) = get(node, "around") {
+        p.check_keys(node, path, &["around", "radius", "angle", "elevation", "axis"]);
+        let axis = match get(node, "axis") {
+            Some(a) => vec3(p, a, &join(path, "axis")),
+            None => [Value::constant(0.0), Value::constant(0.0), Value::constant(1.0)],
+        };
+        return Position::Orbit {
+            around: anchor(p, around, &join(path, "around")),
+            radius: val(p, node, "radius", path, 0.0),
+            angle: val(p, node, "angle", path, 0.0),
+            elevation: val(p, node, "elevation", path, 0.0),
+            axis,
+        };
+    }
+    p.check_keys(node, path, &["x", "y", "z"]);
+    Position::Cartesian([val(p, node, "x", path, 0.0), val(p, node, "y", path, 0.0), val(p, node, "z", path, 0.0)])
+}
+
+/// `[min, max]` of values, or one value used for both.
+fn min_max(p: &mut Parser, node: &Node, key: &str, path: &str, default: [f32; 2]) -> [Value; 2] {
+    let path = &join(path, key);
+    match get(node, key) {
+        None => [Value::constant(default[0]), Value::constant(default[1])],
+        Some(n) => match &n.kind {
+            Kind::Seq(s) if s.len() == 2 => [p.value(&s[0], &format!("{path}[0]")), p.value(&s[1], &format!("{path}[1]"))],
+            _ => {
+                let v = p.value(n, path);
+                [v.clone(), v]
+            }
+        },
+    }
+}
+
+fn emitter(p: &mut Parser, node: &Node, path: &str) -> Emitter {
+    p.entries(node, path);
+    p.check_keys(
+        node,
+        path,
+        EMITTER.keys,
+    );
+    let bursts = get(node, "bursts").map(|b| {
+        let bp = join(path, "bursts");
+        p.check_keys(b, &bp, &["on", "count"]);
+        let on = match get(b, "on") {
+            Some(n) => p.text(n, &join(&bp, "on")),
+            None => {
+                p.error(b, &bp, "missing `on: <voice>`");
+                String::new()
+            }
+        };
+        Bursts { on, count: val(p, b, "count", &bp, 100.0) }
+    });
+    let direction = match get(node, "direction") {
+        None => Direction::Any,
+        Some(d) => {
+            let dp = join(path, "direction");
+            if let Some(t) = get(d, "towards") {
+                Direction::Towards(anchor(p, t, &join(&dp, "towards")))
+            } else if let Kind::Seq(_) = d.kind {
+                Direction::Vector(vec3(p, d, &dp))
+            } else {
+                Direction::Angle(p.value(d, &dp))
+            }
+        }
+    };
+    let color = hsvi(p, get(node, "color"), &join(path, "color"), 0.0);
+    let mut e = Emitter {
+        id: id(p, node, path),
+        pos: position(p, get(node, "pos"), path),
+        // Number fields are filled in by `numbers` below.
+        rate: Value::constant(0.0),
+        bursts,
+        direction,
+        spread: Value::constant(0.0),
+        speed: min_max(p, node, "speed", path, [0.2, 0.6]),
+        life: min_max(p, node, "life", path, [1.5, 4.0]),
+        size: Value::constant(0.0),
+        weight: Value::constant(0.0),
+        color,
+        shape: particle_shape(p, node, path),
+        body: body(p, node, path),
+    };
+    numbers(p, node, path, &mut e);
+    e
+}
+
+/// Read every number field of a thing from its YAML (or use its default).
+/// The list of fields and defaults is the kind's descriptor (kinds.rs).
+fn numbers<E: Entity>(p: &mut Parser, node: &Node, path: &str, e: &mut E) {
+    for f in E::DESC.numbers {
+        *e.number_mut(f.key).expect("DESC.numbers and number_mut() disagree") = val(p, node, f.key, path, f.default);
+    }
+}
+
+/// An emitter's optional `shape:` (what its particles look like).
+fn particle_shape(p: &mut Parser, node: &Node, path: &str) -> ParticleShape {
+    let Some(n) = get(node, "shape") else { return ParticleShape::Dot };
+    let name = n.as_str().unwrap_or("");
+    match ParticleShape::ALL.into_iter().find(|s| s.name() == name) {
+        Some(s) => s,
+        None => {
+            p.error(n, &join(path, "shape"), "expected dot, chevron, square, triangle, ring, streak or drop");
+            ParticleShape::Dot
+        }
+    }
+}
+
+/// `{ hue, sat, value, intensity }`; a missing map is white at intensity 1.
+/// `sat` defaults to `default_sat`.
+fn hsvi(p: &mut Parser, node: Option<&Node>, path: &str, default_sat: f32) -> Color {
+    let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
+    let c = node.unwrap_or(&empty);
+    p.check_keys(c, path, &["hue", "sat", "value", "intensity"]);
+    Color {
+        hue: val(p, c, "hue", path, 0.0),
+        sat: val(p, c, "sat", path, default_sat),
+        value: val(p, c, "value", path, 1.0),
+        intensity: val(p, c, "intensity", path, 1.0),
+    }
+}
+
+/// The optional `body:` of any entity.
+fn body(p: &mut Parser, entity: &Node, entity_path: &str) -> Option<Body> {
+    let node = get(entity, "body")?;
+    let path = join(entity_path, "body");
+    p.entries(node, &path);
+    p.check_keys(
+        node,
+        &path,
+        &["shape", "sides", "size", "rotation", "color", "fill", "shade", "line_width", "wobble", "wobble_speed"],
+    );
+    let shape = match get(node, "shape") {
+        None => Shape::Circle,
+        Some(n) => {
+            let name = n.as_str().unwrap_or("");
+            match Shape::ALL.into_iter().find(|s| s.name() == name) {
+                Some(s) => s,
+                None => {
+                    p.error(n, &join(&path, "shape"), "expected circle, polygon, star or blob");
+                    Shape::Circle
+                }
+            }
+        }
+    };
+    let sides = val(p, node, "sides", &path, if shape == Shape::Star { 5.0 } else { 6.0 });
+    // Fewer than 3 corners is not a shape. (Bound values are clamped later.)
+    if let (Source::Const(c), Some(n)) = (&sides.source, get(node, "sides"))
+        && *c < 3.0
+    {
+        p.error(n, &join(&path, "sides"), "must be at least 3");
+    }
+    // Only the blob morphs unless asked: it is what makes it a blob.
+    let wobble = if shape == Shape::Blob { 0.15 } else { 0.0 };
+    Some(Body {
+        shape,
+        sides,
+        size: val(p, node, "size", &path, 0.05),
+        rotation: val(p, node, "rotation", &path, 0.0),
+        color: hsvi(p, get(node, "color"), &join(&path, "color"), 0.0),
+        fill: val(p, node, "fill", &path, 0.0),
+        shade: val(p, node, "shade", &path, 0.0),
+        line_width: val(p, node, "line_width", &path, 0.1),
+        wobble: val(p, node, "wobble", &path, wobble),
+        wobble_speed: val(p, node, "wobble_speed", &path, 0.3),
+    })
+}
+
+fn sink(p: &mut Parser, node: &Node, path: &str) -> Sink {
+    p.entries(node, path);
+    p.check_keys(node, path, SINK.keys);
+    let release = get(node, "release").map(|r| {
+        let rp = join(path, "release");
+        p.check_keys(r, &rp, &["when", "force"]);
+        if get(r, "when").is_none() {
+            p.error(r, &rp, "missing `when`");
+        }
+        Release { when: val(p, r, "when", &rp, 0.0), force: val(p, r, "force", &rp, 1.0) }
+    });
+    let mut s = Sink {
+        id: id(p, node, path),
+        pos: position(p, get(node, "pos"), path),
+        // Filled in by `numbers` below.
+        strength: Value::constant(0.0),
+        radius: Value::constant(0.0),
+        hold: Value::constant(0.0),
+        absorb: get(node, "absorb").map(|n| p.boolean(n, &join(path, "absorb"))).unwrap_or(false),
+        release,
+        body: body(p, node, path),
+    };
+    numbers(p, node, path, &mut s);
+    s
+}
+
+fn vortex(p: &mut Parser, node: &Node, path: &str) -> Vortex {
+    p.entries(node, path);
+    p.check_keys(node, path, VORTEX.keys);
+    let axis = match get(node, "axis") {
+        Some(a) => vec3(p, a, &join(path, "axis")),
+        None => [Value::constant(0.0), Value::constant(0.0), Value::constant(1.0)],
+    };
+    let mut v = Vortex {
+        id: id(p, node, path),
+        pos: position(p, get(node, "pos"), path),
+        // Filled in by `numbers` below.
+        strength: Value::constant(0.0),
+        radius: Value::constant(0.0),
+        axis,
+        body: body(p, node, path),
+    };
+    numbers(p, node, path, &mut v);
+    v
+}
+
+fn camera(p: &mut Parser, node: Option<&Node>) -> Camera {
+    let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
+    let node = node.unwrap_or(&empty);
+    p.entries(node, "camera");
+    p.check_keys(node, "camera", &["projection", "pos", "target", "fov", "roll", "follow"]);
+    let projection = match get(node, "projection").map(|n| (n, n.as_str())) {
+        None | Some((_, Some("orthographic"))) => Projection::Orthographic,
+        Some((_, Some("perspective"))) => Projection::Perspective,
+        Some((n, _)) => {
+            p.error(n, "camera.projection", "expected perspective or orthographic");
+            Projection::Orthographic
+        }
+    };
+    // Default eye: on the +z axis, far enough that y spans -1..1 at fov 45.
+    let pos = match get(node, "pos") {
+        Some(_) => position(p, get(node, "pos"), "camera"),
+        None => Position::Cartesian([Value::constant(0.0), Value::constant(0.0), Value::constant(2.414)]),
+    };
+    let target = match get(node, "target") {
+        Some(t) => anchor(p, t, "camera.target"),
+        None => Anchor::Point([Value::constant(0.0), Value::constant(0.0), Value::constant(0.0)]),
+    };
+    let follow = get(node, "follow").map(|n| follow(p, n));
+    Camera { projection, pos, target, fov: val(p, node, "fov", "camera", 45.0), roll: val(p, node, "roll", "camera", 0.0), follow }
+}
+
+fn follow(p: &mut Parser, node: &Node) -> Follow {
+    let path = "camera.follow";
+    p.entries(node, path);
+    p.check_keys(node, path, &["amount", "zoom", "smooth"]);
+    // zoom is a [closest, home] pair; anything else is an error.
+    let zoom = match get(node, "zoom").map(|n| (n, &n.kind)) {
+        None => [Value::constant(0.6), Value::constant(1.0)],
+        Some((_, Kind::Seq(items))) if items.len() == 2 => {
+            [p.value(&items[0], "camera.follow.zoom[0]"), p.value(&items[1], "camera.follow.zoom[1]")]
+        }
+        Some((n, _)) => {
+            p.error(n, "camera.follow.zoom", "expected [closest, home], e.g. [0.55, 1.0]");
+            [Value::constant(0.6), Value::constant(1.0)]
+        }
+    };
+    Follow { amount: val(p, node, "amount", path, 0.7), zoom, smooth: val(p, node, "smooth", path, 1.5) }
+}
+
+fn depth(p: &mut Parser, node: Option<&Node>) -> Depth {
+    let mut d = Depth { fog_density: Value::constant(0.0), fog_color: [0.0; 3], size_attenuation: false };
+    let Some(node) = node else { return d };
+    p.check_keys(node, "depth", &["fog", "size_attenuation"]);
+    if let Some(fog) = get(node, "fog") {
+        p.check_keys(fog, "depth.fog", &["density", "color"]);
+        d.fog_density = val(p, fog, "density", "depth.fog", 0.0);
+        if let Some(c) = get(fog, "color") {
+            d.fog_color = p.color(c, "depth.fog.color");
+        }
+    }
+    if let Some(n) = get(node, "size_attenuation") {
+        d.size_attenuation = p.boolean(n, "depth.size_attenuation");
+    }
+    d
+}
+
+fn fields(p: &mut Parser, node: Option<&Node>) -> Fields {
+    let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
+    let node = node.unwrap_or(&empty);
+    p.check_keys(node, "fields", &["flow", "drag", "gravity"]);
+    let flow = get(node, "flow").unwrap_or(&empty);
+    p.check_keys(flow, "fields.flow", &["scale", "speed", "strength"]);
+    let gravity = match get(node, "gravity") {
+        Some(g) => vec3(p, g, "fields.gravity"),
+        None => [Value::constant(0.0), Value::constant(0.0), Value::constant(0.0)],
+    };
+    Fields {
+        flow_scale: val(p, flow, "scale", "fields.flow", 2.0),
+        flow_speed: val(p, flow, "speed", "fields.flow", 0.1),
+        flow_strength: val(p, flow, "strength", "fields.flow", 0.0),
+        drag: val(p, node, "drag", "fields", 0.6),
+        gravity,
+    }
+}
+
+fn palette(p: &mut Parser, node: Option<&Node>) -> Vec<(String, Palette)> {
+    let Some(node) = node else { return Vec::new() };
+    let mut out = Vec::new();
+    for (label, cols) in p.entries(node, "palette").to_vec() {
+        let path = join("palette", &label);
+        match &cols.kind {
+            Kind::Seq(s) if s.len() == 3 => {
+                let pal = [p.color(&s[0], &path), p.color(&s[1], &path), p.color(&s[2], &path)];
+                out.push((label, pal));
+            }
+            _ => p.error(&cols, &path, "expected three colours [dark, mid, highlight]"),
+        }
+    }
+    out
+}
+
+fn render(p: &mut Parser, node: Option<&Node>) -> Render {
+    let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
+    let node = node.unwrap_or(&empty);
+    p.check_keys(node, "render", &["particle", "exposure", "bloom", "background"]);
+    let bloom = get(node, "bloom").unwrap_or(&empty);
+    p.check_keys(bloom, "render.bloom", &["intensity", "threshold"]);
+    Render {
+        particle: get(node, "particle").map(|n| p.text(n, "render.particle")).unwrap_or_else(|| "points".into()),
+        exposure: val(p, node, "exposure", "render", 1.0),
+        bloom_intensity: val(p, bloom, "intensity", "render.bloom", 0.8),
+        bloom_threshold: val(p, bloom, "threshold", "render.bloom", 1.0),
+        background: get(node, "background").map(|n| p.color(n, "render.background")).unwrap_or([0.0; 3]),
+    }
+}
+
+fn post(p: &mut Parser, node: Option<&Node>) -> Post {
+    let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
+    let node = node.unwrap_or(&empty);
+    p.check_keys(node, "post", &["vignette", "chromatic", "grain", "shake"]);
+    Post {
+        vignette: val(p, node, "vignette", "post", 0.0),
+        chromatic: val(p, node, "chromatic", "post", 0.0),
+        grain: val(p, node, "grain", "post", 0.0),
+        shake: val(p, node, "shake", "post", 0.0),
+    }
+}
+
+fn lattice(p: &mut Parser, node: &Node) -> Lattice {
+    let path = "lattice";
+    p.entries(node, path);
+    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells"]);
+    let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
+    let wave = get(node, "wave").unwrap_or(&empty);
+    p.check_keys(wave, "lattice.wave", &["amplitude", "speed", "wavelength"]);
+    let pos = match get(node, "pos") {
+        Some(n) => vec3(p, n, "lattice.pos"),
+        None => [Value::constant(0.0), Value::constant(0.0), Value::constant(0.0)],
+    };
+    let spacing = val(p, node, "spacing", path, 0.2);
+    // A fixed spacing of 0 would mean infinitely many lines; catch it here.
+    // (Bound spacings are clamped at runtime instead.)
+    if let (Source::Const(c), Some(n)) = (&spacing.source, get(node, "spacing"))
+        && *c <= 0.0
+    {
+        p.error(n, "lattice.spacing", "must be greater than 0");
+    }
+    Lattice {
+        spacing,
+        // A cool, dim blue: faint by default, it is a background.
+        color: get(node, "color").map(|n| p.color(n, "lattice.color")).unwrap_or([0.25, 0.4, 0.8]),
+        intensity: val(p, node, "intensity", path, 0.3),
+        pos,
+        size: min_max(p, node, "size", path, [0.0, 0.0]),
+        wave_amplitude: val(p, wave, "amplitude", "lattice.wave", 0.0),
+        wave_speed: val(p, wave, "speed", "lattice.wave", 1.5),
+        wavelength: val(p, wave, "wavelength", "lattice.wave", 8.0),
+        wells: val(p, node, "wells", path, 0.0),
+    }
+}

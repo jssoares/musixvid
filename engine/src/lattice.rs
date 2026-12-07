@@ -1,0 +1,313 @@
+//! Background lattice: a faint grid of lines drawn into the HDR scene before
+//! the particles (so it blooms and tonemaps like everything else).
+//!
+//! The grid has no mesh: `lattice.wgsl` builds every vertex from its index.
+//! The CPU only fills one small uniform per frame (`pack`) and says how many
+//! vertices to draw.
+
+use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
+
+use crate::camera::{Camera, DepthParams, Projection, ViewUniform};
+use crate::gpu::HDR_FORMAT;
+use crate::particles::uniform_entry;
+use crate::scene_file::{LatticeState, SinkState};
+use crate::shaders::{self, Shaders};
+
+/// Straight pieces per line; enough for smooth bends around the wells.
+pub const SEGMENTS: u32 = 96;
+/// Lines on each side of the centre line, at most (keeps a tiny spacing
+/// from asking for millions of vertices).
+pub const MAX_LINES_PER_SIDE: u32 = 150;
+/// The shader has room for this many sinks.
+pub const MAX_SINKS: usize = 8;
+
+/// One sink as the shader sees it. Must match `LatticeSink` in lattice.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct LatticeSink {
+    /// xyz = position, w = strength.
+    pub pos_strength: [f32; 4],
+    /// x = radius, rest unused (uniform arrays step in 16 bytes).
+    pub radius: [f32; 4],
+}
+
+/// The lattice uniform. Must match `LatticeParams` in lattice.wgsl byte for
+/// byte (checked by a test in shaders.rs).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct LatticeParams {
+    /// xyz = centre, w = spacing.
+    pub center: [f32; 4],
+    /// x, y = half width / height, z = time in seconds, w = wells.
+    pub half: [f32; 4],
+    /// rgb = colour * intensity.
+    pub color: [f32; 4],
+    /// x = amplitude, y = speed (rad/s), z = 2*pi / wavelength.
+    pub wave: [f32; 4],
+    pub lines_x: u32,
+    pub lines_y: u32,
+    pub segments: u32,
+    pub sink_count: u32,
+    pub sinks: [LatticeSink; MAX_SINKS],
+}
+
+impl LatticeParams {
+    /// Vertices to draw: two per segment, `SEGMENTS` per line.
+    pub fn vertex_count(&self) -> u32 {
+        let lines = (2 * self.lines_x + 1) + (2 * self.lines_y + 1);
+        lines * self.segments * 2
+    }
+}
+
+/// Turn the scene's lattice into the shader uniform. `time` drives the
+/// sway; `aspect` is output width / height.
+pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32, time: f32) -> LatticeParams {
+    // Too small a spacing would mean a solid sheet of lines.
+    let spacing = l.spacing.max(0.005);
+    let [half_w, half_h] = half_extent(l, camera, aspect);
+    let lines = |half: f32| ((half / spacing) as u32).min(MAX_LINES_PER_SIDE);
+    // A wavelength near 0 would be a huge phase step: treat it as "all
+    // lines sway together" instead.
+    let k = if l.wavelength.abs() > 1e-3 { std::f32::consts::TAU / l.wavelength } else { 0.0 };
+
+    let mut params = LatticeParams {
+        center: [l.pos.x, l.pos.y, l.pos.z, spacing],
+        half: [half_w, half_h, time, l.wells],
+        color: [l.color[0], l.color[1], l.color[2], 0.0],
+        wave: [l.wave_amplitude, l.wave_speed, k, 0.0],
+        lines_x: lines(half_w),
+        lines_y: lines(half_h),
+        segments: SEGMENTS,
+        sink_count: sinks.len().min(MAX_SINKS) as u32,
+        ..LatticeParams::default()
+    };
+    for (slot, s) in params.sinks.iter_mut().zip(sinks) {
+        slot.pos_strength = [s.pos.x, s.pos.y, s.pos.z, s.strength];
+        slot.radius = [s.radius, 0.0, 0.0, 0.0];
+    }
+    params
+}
+
+/// Half width and height of the grid. A `size` of 0 means "fill the frame":
+/// cover what the camera sees at the grid's depth, with a margin so camera
+/// roll and the edge fade never show a border.
+fn half_extent(l: &LatticeState, camera: &Camera, aspect: f32) -> [f32; 2] {
+    // Visible half height of the SHORT side of the output at the grid.
+    let (short, margin) = match camera.projection {
+        // Orthographic: the short side always spans -1..1.
+        Projection::Orthographic => (1.0, 1.3),
+        // Perspective: `fov` is across the short side; a tilted camera
+        // sees further along the plane, hence the bigger margin.
+        Projection::Perspective => {
+            let distance = (camera.pos - l.pos).length();
+            (distance * (camera.fov.to_radians() * 0.5).tan(), 1.6)
+        }
+    };
+    let long = short * aspect.max(1.0 / aspect.max(1e-3));
+    // Square, so a rolling camera never sees a corner.
+    let auto = long * margin;
+    let pick = |size: f32| if size > 0.0 { size * 0.5 } else { auto };
+    [pick(l.size[0]), pick(l.size[1])]
+}
+
+/// The sizes the Rust side binds, per binding slot of lattice.wgsl.
+pub(crate) fn expected_bindings() -> [shaders::ExpectedBinding; 2] {
+    use shaders::ExpectedBinding as B;
+    [
+        B { group: 0, binding: 0, size: std::mem::size_of::<LatticeParams>() as u64, name: "LatticeParams", fields: lattice_params_fields() },
+        B { group: 0, binding: 1, size: std::mem::size_of::<ViewUniform>() as u64, name: "ViewUniform", fields: vec![] },
+    ]
+}
+
+pub struct Lattice {
+    params: wgpu::Buffer,
+    view: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    group: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+    /// 0 when the scene has no lattice (nothing is drawn).
+    vertices: u32,
+}
+
+impl Lattice {
+    pub fn new(device: &wgpu::Device, shaders: &Shaders) -> Lattice {
+        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("lattice params"),
+            contents: bytemuck::bytes_of(&LatticeParams::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let default_view = ViewUniform::new(&Camera::default(), &DepthParams::default(), 16.0 / 9.0);
+        let view = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("lattice view"),
+            contents: bytemuck::bytes_of(&default_view),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("lattice layout"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::VERTEX, std::mem::size_of::<LatticeParams>() as u64),
+                uniform_entry(1, wgpu::ShaderStages::VERTEX, std::mem::size_of::<ViewUniform>() as u64),
+            ],
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("lattice group"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: view.as_entire_binding() },
+            ],
+        });
+        let pipeline = shaders::build_at_startup("lattice.wgsl", shaders, |s| build_pipeline(device, s, &layout));
+        Lattice { params, view, layout, group, pipeline, vertices: 0 }
+    }
+
+    /// Rebuild the pipeline from the (edited) shader on disk. On any error
+    /// the old pipeline stays in use and the error is returned for logging.
+    pub fn reload(&mut self, device: &wgpu::Device, shaders: &Shaders) -> Result<(), String> {
+        self.pipeline = build_pipeline(device, shaders, &self.layout)?;
+        Ok(())
+    }
+
+    /// Upload this frame's lattice; `None` (no `lattice:` in the scene)
+    /// turns drawing off.
+    pub fn write(&mut self, queue: &wgpu::Queue, params: Option<&LatticeParams>, view: &ViewUniform) {
+        self.vertices = params.map_or(0, |p| p.vertex_count());
+        if let Some(p) = params {
+            queue.write_buffer(&self.params, 0, bytemuck::bytes_of(p));
+            queue.write_buffer(&self.view, 0, bytemuck::bytes_of(view));
+        }
+    }
+
+    /// Draw into an already open pass on the HDR scene texture.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass) {
+        if self.vertices == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.group, &[]);
+        pass.draw(0..self.vertices, 0..1);
+    }
+}
+
+fn build_pipeline(
+    device: &wgpu::Device,
+    shaders: &Shaders,
+    layout: &wgpu::BindGroupLayout,
+) -> Result<wgpu::RenderPipeline, String> {
+    let source = shaders.load("lattice.wgsl");
+    // Same two-step safety net as the particles: CPU check, then error scope.
+    shaders::check_bindings("lattice.wgsl", &source, &expected_bindings())?;
+    shaders::checked(device, || {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("lattice.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("lattice"),
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+        // Additive, like the particles: overlapping lines glow brighter.
+        let additive = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("lattice"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_lattice"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_lattice"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: Some(wgpu::BlendState { color: additive, alpha: additive }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::LineList, ..Default::default() },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        })
+    })
+}
+
+/// Byte offset of each `LatticeParams` field, by its WGSL name.
+/// Checked against the shader at load time (see `shaders::check_bindings`).
+pub(crate) fn lattice_params_fields() -> Vec<(&'static str, usize)> {
+    use std::mem::offset_of;
+    vec![
+        ("center", offset_of!(LatticeParams, center)),
+        ("half", offset_of!(LatticeParams, half)),
+        ("color", offset_of!(LatticeParams, color)),
+        ("wave", offset_of!(LatticeParams, wave)),
+        ("lines_x", offset_of!(LatticeParams, lines_x)),
+        ("lines_y", offset_of!(LatticeParams, lines_y)),
+        ("segments", offset_of!(LatticeParams, segments)),
+        ("sink_count", offset_of!(LatticeParams, sink_count)),
+        ("sinks", offset_of!(LatticeParams, sinks)),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    fn state() -> LatticeState {
+        LatticeState { spacing: 0.2, color: [1.0; 3], wavelength: 8.0, wave_speed: 1.5, ..LatticeState::default() }
+    }
+
+    #[test]
+    fn fills_the_frame_in_landscape_and_portrait() {
+        let cam = Camera::default(); // orthographic
+        for aspect in [16.0 / 9.0, 9.0 / 16.0] {
+            let p = pack(&state(), &[], &cam, aspect, 0.0);
+            // The long side of the frame is 1.78 at both orientations.
+            assert!(p.half[0] >= 1.78 && p.half[1] >= 1.78, "{aspect}: {:?}", p.half);
+            assert_eq!(p.lines_x, (p.half[0] / 0.2) as u32);
+        }
+    }
+
+    #[test]
+    fn explicit_size_and_line_cap() {
+        let mut l = state();
+        l.size = [2.0, 1.0];
+        let p = pack(&l, &[], &Camera::default(), 1.78, 0.0);
+        assert_eq!([p.half[0], p.half[1]], [1.0, 0.5]);
+        assert_eq!((p.lines_x, p.lines_y), (5, 2));
+        assert_eq!(p.vertex_count(), (11 + 5) * SEGMENTS * 2);
+
+        l.spacing = 0.0; // a bound spacing can reach 0: clamped, then capped
+        let p = pack(&l, &[], &Camera::default(), 1.78, 0.0);
+        assert!(p.center[3] > 0.0 && p.lines_x == MAX_LINES_PER_SIDE);
+    }
+
+    #[test]
+    fn packs_at_most_eight_sinks() {
+        let sink = |i: usize| SinkState {
+            id: format!("s{i}"),
+            key: format!("s{i}"),
+            pos: Vec3::new(i as f32, 0.5, 0.0),
+            strength: 1.0,
+            radius: 0.3,
+            absorb: false,
+            hold: 8.0,
+        };
+        let sinks: Vec<SinkState> = (0..10).map(sink).collect();
+        let p = pack(&state(), &sinks, &Camera::default(), 1.0, 0.0);
+        assert_eq!(p.sink_count, 8);
+        assert_eq!(p.sinks[7].pos_strength, [7.0, 0.5, 0.0, 1.0]);
+        assert_eq!(p.sinks[7].radius[0], 0.3);
+    }
+}

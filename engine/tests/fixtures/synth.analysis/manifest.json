@@ -1,0 +1,890 @@
+{
+  "audio": {
+    "channels": 1,
+    "duration_s": 12.0,
+    "file": "audio.wav",
+    "sample_rate": 22050
+  },
+  "beats_s": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    3.5,
+    4.0,
+    4.5,
+    5.0,
+    5.5,
+    6.0,
+    6.5,
+    7.0,
+    7.5,
+    8.0,
+    8.5,
+    9.0,
+    9.5,
+    10.0,
+    10.5,
+    11.0,
+    11.5
+  ],
+  "downbeats_s": [
+    0.0,
+    2.0,
+    4.0,
+    6.0,
+    8.0,
+    10.0
+  ],
+  "events": {
+    "bass": [
+      [
+        0.0,
+        0.6,
+        55.0
+      ],
+      [
+        0.5,
+        0.6,
+        55.0
+      ],
+      [
+        1.0,
+        0.6,
+        55.0
+      ],
+      [
+        1.5,
+        0.6,
+        55.0
+      ],
+      [
+        2.0,
+        0.6,
+        55.0
+      ],
+      [
+        2.5,
+        0.6,
+        55.0
+      ],
+      [
+        3.0,
+        0.6,
+        55.0
+      ],
+      [
+        3.5,
+        0.6,
+        55.0
+      ],
+      [
+        4.0,
+        0.9,
+        55.0
+      ],
+      [
+        4.5,
+        0.9,
+        55.0
+      ],
+      [
+        5.0,
+        0.9,
+        55.0
+      ],
+      [
+        5.5,
+        0.9,
+        55.0
+      ],
+      [
+        6.0,
+        0.9,
+        55.0
+      ],
+      [
+        6.5,
+        0.9,
+        55.0
+      ],
+      [
+        7.0,
+        0.9,
+        55.0
+      ],
+      [
+        7.5,
+        0.9,
+        55.0
+      ],
+      [
+        8.0,
+        0.6,
+        55.0
+      ],
+      [
+        8.5,
+        0.6,
+        55.0
+      ],
+      [
+        9.0,
+        0.6,
+        55.0
+      ],
+      [
+        9.5,
+        0.6,
+        55.0
+      ],
+      [
+        10.0,
+        0.6,
+        55.0
+      ],
+      [
+        10.5,
+        0.6,
+        55.0
+      ],
+      [
+        11.0,
+        0.6,
+        55.0
+      ],
+      [
+        11.5,
+        0.6,
+        55.0
+      ]
+    ],
+    "drums": [
+      [
+        0.0,
+        1.0,
+        null
+      ],
+      [
+        0.25,
+        0.3,
+        null
+      ],
+      [
+        0.5,
+        0.85,
+        null
+      ],
+      [
+        0.75,
+        0.3,
+        null
+      ],
+      [
+        1.0,
+        0.85,
+        null
+      ],
+      [
+        1.25,
+        0.3,
+        null
+      ],
+      [
+        1.5,
+        0.85,
+        null
+      ],
+      [
+        1.75,
+        0.3,
+        null
+      ],
+      [
+        2.0,
+        1.0,
+        null
+      ],
+      [
+        2.25,
+        0.3,
+        null
+      ],
+      [
+        2.5,
+        0.85,
+        null
+      ],
+      [
+        2.75,
+        0.3,
+        null
+      ],
+      [
+        3.0,
+        0.85,
+        null
+      ],
+      [
+        3.25,
+        0.3,
+        null
+      ],
+      [
+        3.5,
+        0.85,
+        null
+      ],
+      [
+        3.75,
+        0.3,
+        null
+      ],
+      [
+        4.0,
+        1.0,
+        null
+      ],
+      [
+        4.25,
+        0.3,
+        null
+      ],
+      [
+        4.5,
+        0.85,
+        null
+      ],
+      [
+        4.75,
+        0.3,
+        null
+      ],
+      [
+        5.0,
+        0.85,
+        null
+      ],
+      [
+        5.25,
+        0.3,
+        null
+      ],
+      [
+        5.5,
+        0.85,
+        null
+      ],
+      [
+        5.75,
+        0.3,
+        null
+      ],
+      [
+        6.0,
+        1.0,
+        null
+      ],
+      [
+        6.25,
+        0.3,
+        null
+      ],
+      [
+        6.5,
+        0.85,
+        null
+      ],
+      [
+        6.75,
+        0.3,
+        null
+      ],
+      [
+        7.0,
+        0.85,
+        null
+      ],
+      [
+        7.25,
+        0.3,
+        null
+      ],
+      [
+        7.5,
+        0.85,
+        null
+      ],
+      [
+        7.75,
+        0.3,
+        null
+      ],
+      [
+        8.0,
+        1.0,
+        null
+      ],
+      [
+        8.25,
+        0.3,
+        null
+      ],
+      [
+        8.5,
+        0.85,
+        null
+      ],
+      [
+        8.75,
+        0.3,
+        null
+      ],
+      [
+        9.0,
+        0.85,
+        null
+      ],
+      [
+        9.25,
+        0.3,
+        null
+      ],
+      [
+        9.5,
+        0.85,
+        null
+      ],
+      [
+        9.75,
+        0.3,
+        null
+      ],
+      [
+        10.0,
+        1.0,
+        null
+      ],
+      [
+        10.25,
+        0.3,
+        null
+      ],
+      [
+        10.5,
+        0.85,
+        null
+      ],
+      [
+        10.75,
+        0.3,
+        null
+      ],
+      [
+        11.0,
+        0.85,
+        null
+      ],
+      [
+        11.25,
+        0.3,
+        null
+      ],
+      [
+        11.5,
+        0.85,
+        null
+      ],
+      [
+        11.75,
+        0.3,
+        null
+      ]
+    ],
+    "midi.ch0": [
+      [
+        0.0,
+        0.5,
+        261.6300048828125,
+        0.25
+      ],
+      [
+        0.5,
+        0.6000000238418579,
+        329.6300048828125,
+        0.25
+      ],
+      [
+        1.0,
+        0.699999988079071,
+        392.0,
+        0.25
+      ],
+      [
+        1.5,
+        0.800000011920929,
+        440.0,
+        0.25
+      ],
+      [
+        2.0,
+        0.5,
+        261.6300048828125,
+        0.25
+      ],
+      [
+        2.5,
+        0.6000000238418579,
+        329.6300048828125,
+        0.25
+      ],
+      [
+        3.0,
+        0.699999988079071,
+        392.0,
+        0.25
+      ],
+      [
+        3.5,
+        0.800000011920929,
+        440.0,
+        0.25
+      ],
+      [
+        4.0,
+        0.5,
+        261.6300048828125,
+        0.25
+      ],
+      [
+        4.5,
+        0.6000000238418579,
+        329.6300048828125,
+        0.25
+      ],
+      [
+        5.0,
+        0.699999988079071,
+        392.0,
+        0.25
+      ],
+      [
+        5.5,
+        0.800000011920929,
+        440.0,
+        0.25
+      ],
+      [
+        6.0,
+        0.5,
+        261.6300048828125,
+        0.25
+      ],
+      [
+        6.5,
+        0.6000000238418579,
+        329.6300048828125,
+        0.25
+      ],
+      [
+        7.0,
+        0.699999988079071,
+        392.0,
+        0.25
+      ],
+      [
+        7.5,
+        0.800000011920929,
+        440.0,
+        0.25
+      ],
+      [
+        8.0,
+        0.5,
+        261.6300048828125,
+        0.25
+      ],
+      [
+        8.5,
+        0.6000000238418579,
+        329.6300048828125,
+        0.25
+      ],
+      [
+        9.0,
+        0.699999988079071,
+        392.0,
+        0.25
+      ],
+      [
+        9.5,
+        0.800000011920929,
+        440.0,
+        0.25
+      ],
+      [
+        10.0,
+        0.5,
+        261.6300048828125,
+        0.25
+      ],
+      [
+        10.5,
+        0.6000000238418579,
+        329.6300048828125,
+        0.25
+      ],
+      [
+        11.0,
+        0.699999988079071,
+        392.0,
+        0.25
+      ],
+      [
+        11.5,
+        0.800000011920929,
+        440.0,
+        0.25
+      ]
+    ],
+    "midi.ch1": [
+      [
+        4.0,
+        0.8999999761581421,
+        110.0,
+        1.5
+      ],
+      [
+        6.0,
+        0.699999988079071,
+        98.0,
+        1.5
+      ]
+    ]
+  },
+  "format": "musixvid-analysis",
+  "frames": 1200,
+  "generator": "musixvid-engine fixture",
+  "midi": {
+    "file": "synth.mid",
+    "offset_s": 0.0,
+    "sha256": ""
+  },
+  "sections": [
+    {
+      "end_s": 4.0,
+      "label": "A",
+      "start_s": 0.0
+    },
+    {
+      "end_s": 8.0,
+      "label": "B",
+      "start_s": 4.0
+    },
+    {
+      "end_s": 12.0,
+      "label": "A",
+      "start_s": 8.0
+    }
+  ],
+  "signal_rate_hz": 100,
+  "signals": [
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/mix.rms.f32",
+      "name": "mix.rms",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/mix.onset.f32",
+      "name": "mix.onset",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/mix.pan.f32",
+      "name": "mix.pan",
+      "range": [
+        -1.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/drums.rms.f32",
+      "name": "drums.rms",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/drums.onset.f32",
+      "name": "drums.onset",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/drums.pan.f32",
+      "name": "drums.pan",
+      "range": [
+        -1.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/bass.rms.f32",
+      "name": "bass.rms",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/bass.onset.f32",
+      "name": "bass.onset",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/bass.pan.f32",
+      "name": "bass.pan",
+      "range": [
+        -1.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/vocals.rms.f32",
+      "name": "vocals.rms",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/vocals.onset.f32",
+      "name": "vocals.onset",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/vocals.pan.f32",
+      "name": "vocals.pan",
+      "range": [
+        -1.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/other.rms.f32",
+      "name": "other.rms",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/other.onset.f32",
+      "name": "other.onset",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/other.pan.f32",
+      "name": "other.pan",
+      "range": [
+        -1.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/mix.band.low.f32",
+      "name": "mix.band.low",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/mix.band.mid.f32",
+      "name": "mix.band.mid",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/mix.band.high.f32",
+      "name": "mix.band.high",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/mix.centroid.f32",
+      "name": "mix.centroid",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 12,
+      "description": "synthetic fixture signal",
+      "file": "signals/mix.chroma.f32",
+      "name": "mix.chroma",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/mix.novelty.f32",
+      "name": "mix.novelty",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/midi.ch0.gate.f32",
+      "name": "midi.ch0.gate",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/midi.ch0.velocity.f32",
+      "name": "midi.ch0.velocity",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/midi.ch1.gate.f32",
+      "name": "midi.ch1.gate",
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "channels": 1,
+      "description": "synthetic fixture signal",
+      "file": "signals/midi.ch1.velocity.f32",
+      "name": "midi.ch1.velocity",
+      "range": [
+        0.0,
+        1.0
+      ]
+    }
+  ],
+  "source": {
+    "channels": 1,
+    "duration_s": 12.0,
+    "file": "synth.wav",
+    "sample_rate": 22050,
+    "sha256": ""
+  },
+  "tempo_bpm": 120.0,
+  "tempo_constant": true,
+  "version": 1,
+  "voices": [
+    {
+      "id": "mix",
+      "source": "mix"
+    },
+    {
+      "id": "drums",
+      "source": "mix"
+    },
+    {
+      "id": "bass",
+      "source": "mix"
+    },
+    {
+      "id": "vocals",
+      "source": "mix"
+    },
+    {
+      "id": "other",
+      "source": "mix"
+    },
+    {
+      "channel": 0,
+      "id": "midi.ch0",
+      "name": "Lead",
+      "source": "midi"
+    },
+    {
+      "channel": 1,
+      "id": "midi.ch1",
+      "name": "Pad",
+      "source": "midi"
+    }
+  ]
+}

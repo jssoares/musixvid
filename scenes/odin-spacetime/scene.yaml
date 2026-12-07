@@ -1,0 +1,156 @@
+# Odin (the song) as a spacetime diagram.
+#
+# Physics convention: TIME runs UP, SPACE runs ACROSS.
+# The bottom edge of the frame is "now". Everything the music does is drawn on
+# that line, then the past rises steadily upward and fades out just before the
+# top edge. So the frame shows the last 8 bars of the song as history, and
+# nothing ever leaves the picture: no gravity, no drift, time only.
+#
+# Each instrument is an object in space with a worldline:
+#   x = its place in space: a lane per instrument (low -> high, left -> right),
+#       moved by its own stereo position (magnified; the mix is fairly centred)
+#       The `space` dial (signals, below) swaps this for pitch: 0 = lanes + pan
+#       (the original), 1 = the note being played on one shared keyboard,
+#       anything between = a blend. Turn it live in the TAB inspector.
+#   a held note draws its worldline; silence leaves a gap; note length = height.
+#   bass       Hausbass NUC  - worldline + a bright event at each attack
+#   bells      Fruity DX10   - events that ring outward: each note sends two
+#                              pulses sideways along "now", so their history draws
+#                              a cone opening upward (curving as the ring decays)
+#   strings    String GOL    - long worldlines, the tallest strokes
+#   voice      Formant 3 GOL - worldline, highest lane
+#
+# Rise speed is tuned so a particle crosses the frame (y -0.95 -> 0.95) in
+# exactly 8 bars at 130 BPM: 1.9 / 14.77 s = 0.1286 per second.
+
+camera:
+  projection: orthographic      # a diagram: flat and exact
+  pos: [0, 0, 5]
+  target: [0, 0, 0]
+
+depth:
+  fog: { density: 0.0, color: "#000000" }
+  size_attenuation: false
+
+signals:
+  # ---- the space dial: 0 = lane + stereo pan (original), 1 = pitch -------
+  space: 0
+  pan-mix:   { from: space, invert: true }
+
+  # Lane + stereo pan. Pan is -1..1 but stays within about ±0.2 in this mix,
+  # so it is magnified and added to the instrument's lane.
+  pan-bass:    { from: bass.pan,   smooth: 0.4, scale: 3.0, offset: -1.15, clamp: [-1.65, -0.65] }
+  pan-bells:   { from: other.pan,  smooth: 0.4, scale: 3.0, offset: -0.35, clamp: [-0.75,  0.05] }
+  pan-strings: { from: other.pan,  smooth: 0.6, scale: 3.0, offset:  0.45, clamp: [ 0.05,  0.85] }
+  pan-voice:   { from: vocals.pan, smooth: 0.4, scale: 6.0, offset:  1.2,  clamp: [ 0.8,   1.65] }
+
+  # Pitch: the note being played on one shared keyboard, MIDI 46..85 -> x ±1.6
+  # (Odin spans 48..83).
+  note-bass:    { note: midi.ch1, notes: [46, 85], range: [-1.6, 1.6] }
+  note-bells:   { note: midi.ch3, notes: [46, 85], range: [-1.6, 1.6] }
+  note-strings: { note: midi.ch4, notes: [46, 85], range: [-1.6, 1.6] }
+  note-voice:   { note: midi.ch2, notes: [46, 85], range: [-1.6, 1.6] }
+
+  # Where each object is in space: the two layouts blended by the dial.
+  x-bass:    { sum: [{ mul: [pan-bass,    pan-mix] }, { mul: [note-bass,    space] }] }
+  x-bells:   { sum: [{ mul: [pan-bells,   pan-mix] }, { mul: [note-bells,   space] }] }
+  x-strings: { sum: [{ mul: [pan-strings, pan-mix] }, { mul: [note-strings, space] }] }
+  x-voice:   { sum: [{ mul: [pan-voice,   pan-mix] }, { mul: [note-voice,   space] }] }
+
+  # A bell's ring spreading outward: 0 at the strike, growing towards 0.9 as it
+  # decays (the envelope's release is exponential, so the spread slows down).
+  # (Odin's velocities are all 0.79; scale 1.27 brings the strike to 1.)
+  ring:   { hits: midi.ch3, envelope: [0.0, 2.5], scale: 1.27, invert: true, range: [0, 0.9] }
+  # How loud the ring still is: drives the pulses' brightness.
+  ringing: { hits: midi.ch3, envelope: [0.0, 2.5], scale: 1.27, clamp: [0, 1] }
+
+emitters:
+  # ---- worldlines: born on the "now" line, rising at the speed of time --------
+  - id: bass
+    pos: [x-bass, -0.95, 0]
+    rate: { from: midi.ch1.gate, range: [0, 2600] }
+    bursts: { on: midi.ch1, count: 350 }          # the attack: a bright event
+    direction: [0, 1, 0]
+    spread: 0
+    speed: [0.1286, 0.1286]
+    life: [14.6, 14.77]
+    size: 1.2
+    color: { hue: { pitch: midi.ch1, range: [0.02, 0.07] }, sat: 0.85, value: 1.0, intensity: 1.6 }
+
+  - id: bells
+    pos: [x-bells, -0.95, 0]
+    bursts: { on: midi.ch3, count: 600 }
+    direction: [0, 1, 0]
+    spread: 0
+    speed: [0.1286, 0.1286]
+    life: [14.6, 14.77]
+    size: 1.3
+    color: { hue: { pitch: midi.ch3, range: [0.1, 0.14] }, sat: 0.15, value: 1.0, intensity: 3.0 }
+
+  - id: strings
+    pos: [x-strings, -0.95, 0]
+    rate: { from: midi.ch4.gate, range: [0, 2200] }
+    direction: [0, 1, 0]
+    spread: 0
+    speed: [0.1286, 0.1286]
+    life: [14.6, 14.77]
+    color: { hue: { pitch: midi.ch4, range: [0.45, 0.52] }, sat: 0.5, value: 1.0, intensity: 1.4 }
+
+  - id: voice
+    pos: [x-voice, -0.95, 0]
+    rate: { from: midi.ch2.gate, range: [0, 2400] }
+    direction: [0, 1, 0]
+    spread: 0
+    speed: [0.1286, 0.1286]
+    life: [14.6, 14.77]
+    color: { hue: { pitch: midi.ch2, range: [0.86, 0.94] }, sat: 0.55, value: 1.0, intensity: 1.9 }
+
+  # ---- the bells' rings: two pulses running sideways along "now" -------------
+  - id: ring-left
+    pos: [{ from: ring, scale: -1, offset: { from: x-bells } }, -0.95, 0]
+    rate: { from: ringing, range: [0, 2500] }
+    direction: [0, 1, 0]
+    spread: 0
+    speed: [0.1286, 0.1286]
+    life: [14.6, 14.77]
+    size: 0.8
+    color: { hue: 0.12, sat: 0.1, value: 1.0, intensity: 1.2 }
+
+  - id: ring-right
+    pos: [{ from: ring, offset: { from: x-bells } }, -0.95, 0]
+    rate: { from: ringing, range: [0, 2500] }
+    direction: [0, 1, 0]
+    spread: 0
+    speed: [0.1286, 0.1286]
+    life: [14.6, 14.77]
+    size: 0.8
+    color: { hue: 0.12, sat: 0.1, value: 1.0, intensity: 1.2 }
+
+  # ---- the "now" line itself: a faint baseline across the whole of space ------
+  - id: now
+    pos: [{ lfo: saw, period: 0.25, range: [-1.7, 1.7] }, -0.96, 0]
+    rate: 4000
+    speed: [0, 0]
+    life: [0.25, 0.3]
+    size: 0.5
+    color: { hue: 0.6, sat: 0.1, value: 1.0, intensity: 0.15 }
+
+fields:
+  flow: { scale: 1.0, speed: 0.0, strength: 0.0 }   # no wind: only time moves things
+  drag: 0.0                                          # nothing slows: time flows evenly
+  gravity: [0, 0, 0]
+
+palette:                                    # dark / mid / highlight per section
+  A: ["#030308", "#1a1d33", "#eef0ff"]
+  B: ["#06030a", "#2d1d3d", "#fbeeff"]
+  C: ["#020707", "#113634", "#e6fff9"]
+  D: ["#070404", "#3a2418", "#fff3e6"]
+  E: ["#030308", "#1a1d33", "#eef0ff"]
+
+render:
+  exposure: { from: mix.rms, smooth: 0.5, range: [0.9, 1.2] }
+  bloom: { intensity: 0.9, threshold: 0.9 }
+
+post:
+  vignette: 0.1
+  grain: 0.05

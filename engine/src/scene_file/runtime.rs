@@ -1,0 +1,637 @@
+//! `SceneRuntime`: owns a validated scene plus all per-binding state, and turns
+//! each `FrameContext` into a `SceneState`.
+
+use std::collections::HashMap;
+
+use glam::{Quat, Vec3};
+
+use super::error::SceneErrors;
+use super::eval::{Ctx, Inst, eval};
+use super::focus::{Focus, follow_zoom, smooth_k};
+use super::grid::Grid;
+use super::edit::fit_state;
+use super::model::*;
+use super::spawn::{SpawnerRun, instance_key};
+use super::state::*;
+use super::validate::{EntityRef, Names, Plan, validate};
+use crate::analysis::Analysis;
+use crate::frame::FrameContext;
+use crate::bodies::MAX_BODIES;
+use crate::scene::{MAX_EMITTERS, MAX_SINKS, MAX_VORTICES, hsv_to_rgb};
+
+pub struct SceneRuntime {
+    scene: Scene,
+    /// Names the scene was validated against (kept to re-check live edits).
+    names: Names,
+    plan: Plan,
+    grid: Grid,
+    /// Entity positions this frame, by id. Kept between frames so the id
+    /// Strings are only allocated once (cleared when the scene changes).
+    positions: HashMap<String, Vec3>,
+    /// Bumped on every scene swap; lets the overlay skip re-copying an
+    /// unchanged scene each frame.
+    generation: u64,
+    /// Scene signal values from this frame.
+    signal_values: HashMap<String, f32>,
+    /// Latest MIDI note number per voice (`pitch` and `note` read it).
+    notes: HashMap<String, f32>,
+    /// Was each sink's `release.when` on last frame (for edge detection)?
+    release_was_on: Vec<bool>,
+    /// Every voice's events as (time, strength), for spawners.
+    voice_events: HashMap<String, Vec<(f64, f32)>>,
+    /// Track length (seconds), for beat/bar spawners without a beat grid.
+    duration: f64,
+    /// One running state per `scene.spawners` entry.
+    spawn_runs: Vec<SpawnerRun>,
+    /// Spawned things dropped last frame because a GPU list was full.
+    last_dropped: usize,
+    /// Where the action was last frame (`focus.*` sources lag one frame).
+    focus: Focus,
+    /// `camera.follow`'s smoothed (target, zoom); None until the first frame.
+    follow_state: Option<(Vec3, f32)>,
+    /// Normalised mass (held particles / absorb_scale) per sink key (see
+    /// `SinkState::key`), as last read back from the GPU.
+    masses: HashMap<String, f32>,
+}
+
+impl SceneRuntime {
+    /// Validate `scene` against the analysis bundle and get ready to evaluate.
+    pub fn new(scene: Scene, analysis: &Analysis) -> Result<SceneRuntime, SceneErrors> {
+        Self::with_names(scene, analysis, &Names::from_manifest(&analysis.manifest))
+    }
+
+    /// Like `new`, but validating against `names` (e.g. the manifest plus extras).
+    pub fn with_names(scene: Scene, analysis: &Analysis, names: &Names) -> Result<SceneRuntime, SceneErrors> {
+        let plan = validate(&scene, names)?;
+        let voice_events = analysis
+            .events
+            .iter()
+            .map(|(v, evs)| (v.clone(), evs.iter().map(|e| (e.time_s, e.strength)).collect()))
+            .collect();
+        let mut rt = SceneRuntime {
+            release_was_on: vec![false; scene.sinks.len()],
+            scene,
+            names: names.clone(),
+            plan,
+            grid: Grid::from_manifest(&analysis.manifest),
+            positions: HashMap::new(),
+            generation: 0,
+            signal_values: HashMap::new(),
+            notes: HashMap::new(),
+            voice_events,
+            duration: analysis.duration_s(),
+            spawn_runs: Vec::new(),
+            last_dropped: 0,
+            focus: Focus::default(),
+            follow_state: None,
+            masses: HashMap::new(),
+        };
+        rt.spawn_runs = rt.build_spawn_runs();
+        Ok(rt)
+    }
+
+    /// Fresh spawner states for the current scene (they replay from the
+    /// start on the next frame, so nothing visible is lost).
+    fn build_spawn_runs(&self) -> Vec<SpawnerRun> {
+        let g = &self.grid;
+        let ones = |times: Vec<f64>| times.into_iter().map(|t| (t, 1.0)).collect();
+        self.scene
+            .spawners
+            .iter()
+            .map(|sp| {
+                let triggers = match &sp.on {
+                    SpawnOn::Voice(v) => self.voice_events.get(v).cloned().unwrap_or_default(),
+                    SpawnOn::Beat => ones(g.beat_times(false, self.duration)),
+                    SpawnOn::Bar => ones(g.beat_times(true, self.duration)),
+                    SpawnOn::Section => ones(g.section_starts()),
+                };
+                SpawnerRun::new(sp, triggers)
+            })
+            .collect()
+    }
+
+    /// How many spawned things were dropped last frame because the GPU
+    /// lists (8 sinks, 16 emitters, 8 vortices, 32 bodies) were full.
+    /// Hand over the total particle weight each sink holds (by
+    /// `SinkState::key`), read back from the GPU a frame or two late.
+    pub fn set_sink_weights(&mut self, weights: &HashMap<String, f32>) {
+        let scale = self.scene.absorb_scale;
+        self.masses = weights.iter().map(|(k, &w)| (k.clone(), w / scale)).collect();
+    }
+
+    pub fn dropped(&self) -> usize {
+        self.last_dropped
+    }
+
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    /// The signal and voice names this scene may use.
+    /// Copy the running scene's live readouts (`Value::last`) into `into`,
+    /// an unchanged copy of it, so the inspector's numbers stay live without
+    /// cloning the whole scene every frame.
+    pub fn copy_live_values(&mut self, into: &mut Scene) {
+        let mut lasts = Vec::new();
+        super::edit::for_each_value(&mut self.scene, &mut |_, v| lasts.push(v.last));
+        let mut it = lasts.into_iter();
+        super::edit::for_each_value(into, &mut |_, v| {
+            if let Some(x) = it.next() {
+                v.last = x;
+            }
+        });
+    }
+
+    /// Counts scene swaps (see `replace_scene`).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn names(&self) -> &Names {
+        &self.names
+    }
+
+    /// Change the scene in place (live editing). `f` edits a copy; the copy
+    /// is validated and only swapped in if it is fine, so a bad edit (e.g. an
+    /// unknown signal) is rejected and the running scene is untouched.
+    /// Operator state (smoothers, envelopes) travels with each `Value`, so
+    /// it survives the edit; particles live on the GPU and are not touched.
+    pub fn edit(&mut self, f: impl FnOnce(&mut Scene)) -> Result<(), SceneErrors> {
+        let mut scene = self.scene.clone();
+        f(&mut scene);
+        self.replace_scene(scene)
+    }
+
+    /// Swap in an edited copy of the scene (see `edit`).
+    pub fn replace_scene(&mut self, mut scene: Scene) -> Result<(), SceneErrors> {
+        fit_state(&mut scene);
+        let plan = validate(&scene, &self.names)?;
+        // Keep release edge memory per sink (entities are not added/removed
+        // by the inspector, but stay safe if the count changes).
+        self.release_was_on.resize(scene.sinks.len(), false);
+        self.scene = scene;
+        self.plan = plan;
+        self.positions.clear();
+        self.generation += 1;
+        self.spawn_runs = self.build_spawn_runs();
+        Ok(())
+    }
+
+    /// Evaluate every binding for this frame. `aspect` is output width / height.
+    pub fn evaluate(&mut self, frame: &FrameContext, aspect: f32) -> SceneState {
+        let SceneRuntime {
+            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, masses, ..
+        } = self;
+        let masses = &*masses;
+
+        // Last frame's focus, readable as `focus.x` etc. by any value below.
+        for (name, x) in focus.signals() {
+            signal_values.insert(name.to_string(), x);
+        }
+
+        // Notes hold between events, so remember the latest per voice.
+        for e in &frame.events {
+            if let Some(hz) = e.pitch_hz.filter(|hz| *hz > 0.0) {
+                notes.insert(e.voice.clone(), super::eval::hz_to_note(hz as f32));
+            }
+        }
+        let notes = &*notes;
+
+        // Scene signals, dependencies first; each sees the ones before it.
+        for &i in &plan.signal_order {
+            let cx = Ctx { frame, grid, scene_signals: signal_values, notes, velocity: 0.0, aspect, inst: None, masses };
+            let (name, value) = &mut scene.signals[i];
+            let x = eval(value, &cx);
+            signal_values.insert(name.clone(), x);
+        }
+        let cx = Ctx { frame, grid, scene_signals: signal_values, notes, velocity: 0.0, aspect, inst: None, masses };
+
+        // Entity positions, `around` targets first.
+        for r in &plan.entity_order {
+            let (id, pos) = match *r {
+                EntityRef::Emitter(i) => {
+                    let e = &mut scene.emitters[i];
+                    (&e.id, &mut e.pos)
+                }
+                EntityRef::Sink(i) => {
+                    let e = &mut scene.sinks[i];
+                    (&e.id, &mut e.pos)
+                }
+                EntityRef::Vortex(i) => {
+                    let e = &mut scene.vortices[i];
+                    (&e.id, &mut e.pos)
+                }
+            };
+            let p = position(pos, &cx, positions);
+            match positions.get_mut(id.as_str()) {
+                Some(slot) => *slot = p,
+                None => _ = positions.insert(id.clone(), p),
+            }
+        }
+
+        // Bodies: emitters', then sinks', then vortices' (drawn in that order).
+        let mut bodies = Vec::new();
+        for e in &mut scene.emitters {
+            bodies.extend(e.body.as_mut().map(|b| body(b, positions[&e.id], &cx)));
+        }
+        for s in &mut scene.sinks {
+            let scx = sink_ctx(&cx, &s.id);
+            bodies.extend(s.body.as_mut().map(|b| body(b, positions[&s.id], &scx)));
+        }
+        for v in &mut scene.vortices {
+            bodies.extend(v.body.as_mut().map(|b| body(b, positions[&v.id], &cx)));
+        }
+
+        let mut emitters = Vec::new();
+        let mut bursts = Vec::new();
+        for (index, e) in scene.emitters.iter_mut().enumerate() {
+            let pos = positions[&e.id];
+            emitters.push(emitter_state(e, pos, index, &cx, positions, &mut bursts));
+        }
+
+        let mut sinks = Vec::new();
+        let mut releases = Vec::new();
+        for (index, s) in scene.sinks.iter_mut().enumerate() {
+            if let Some(r) = &mut s.release {
+                // Fire once when `when` goes from off (<= 0.5) to on.
+                let on = eval(&mut r.when, &cx) > 0.5;
+                let force = eval(&mut r.force, &cx);
+                if on && !release_was_on[index] {
+                    releases.push(ReleaseTrigger { sink: index, force });
+                }
+                release_was_on[index] = on;
+            }
+            let scx = sink_ctx(&cx, &s.id);
+            sinks.push(sink_state(s, positions[&s.id], &scx, s.id.clone()));
+        }
+
+        let mut vortices: Vec<VortexState> =
+            scene.vortices.iter_mut().map(|v| vortex_state(v, positions[&v.id], &cx)).collect();
+
+        // Spawned instances go after the fixed entities, within the GPU caps.
+        let mut dropped = 0;
+        for (sp, run) in scene.spawners.iter().zip(spawn_runs.iter_mut()) {
+            run.advance(sp, grid, frame.t);
+            for i in 0..run.instances.len() {
+                // The mass belongs to the instance (its key), not to a GPU slot.
+                let inst = &mut run.instances[i];
+                let key = inst.key.get_or_insert_with(|| instance_key(&sp.id, inst.index)).as_str();
+                let mass = masses.get(key).copied().unwrap_or(0.0);
+                let mut iv = run.inst_values(sp, grid, &run.instances[i], frame.t);
+                iv.mass = mass;
+                let icx = Ctx { inst: Some(iv), ..cx };
+                // Borrow the two fields separately so both can be used below.
+                let inst = &mut run.instances[i];
+                let inst_key = &inst.key;
+                let entity = inst.entity.get_or_insert_with(|| sp.template.clone());
+                // Each arm: skip (and count) if that list is full, else evaluate.
+                let (pos, b) = match entity {
+                    Template::Sink(s) if sinks.len() < MAX_SINKS => {
+                        let pos = position(&mut s.pos, &icx, positions);
+                        let key = inst_key.clone().unwrap_or_default();
+                        sinks.push(sink_state(s, pos, &icx, key));
+                        (pos, &mut s.body)
+                    }
+                    Template::Emitter(e) if emitters.len() < MAX_EMITTERS => {
+                        let pos = position(&mut e.pos, &icx, positions);
+                        let index = emitters.len();
+                        emitters.push(emitter_state(e, pos, index, &icx, positions, &mut bursts));
+                        (pos, &mut e.body)
+                    }
+                    Template::Vortex(v) if vortices.len() < MAX_VORTICES => {
+                        let pos = position(&mut v.pos, &icx, positions);
+                        vortices.push(vortex_state(v, pos, &icx));
+                        (pos, &mut v.body)
+                    }
+                    _ => {
+                        dropped += 1;
+                        continue;
+                    }
+                };
+                if let Some(b) = b {
+                    if bodies.len() < MAX_BODIES {
+                        bodies.push(body(b, pos, &icx));
+                    } else {
+                        dropped += 1;
+                    }
+                }
+            }
+        }
+        *last_dropped = dropped;
+
+        let c = &mut scene.camera;
+        let mut camera = CameraState {
+            projection: c.projection,
+            pos: position(&mut c.pos, &cx, positions),
+            target: anchor(&mut c.target, &cx, positions),
+            fov: eval(&mut c.fov, &cx),
+            roll: eval(&mut c.roll, &cx),
+            view_scale: 1.0,
+        };
+        // `follow` adjusts the authored ("home") shot; without it, nothing changes.
+        match &mut c.follow {
+            Some(fo) => {
+                let settings = FollowSettings {
+                    amount: eval(&mut fo.amount, &cx),
+                    zoom: [eval(&mut fo.zoom[0], &cx), eval(&mut fo.zoom[1], &cx)],
+                    smooth: eval(&mut fo.smooth, &cx),
+                };
+                apply_follow(&mut camera, &settings, focus, follow_state, frame.dt);
+            }
+            None => *follow_state = None,
+        }
+        let d = &mut scene.depth;
+        let depth = DepthState {
+            fog_density: eval(&mut d.fog_density, &cx).max(0.0),
+            fog_color: d.fog_color,
+            size_attenuation: d.size_attenuation,
+        };
+        let f = &mut scene.fields;
+        let fields = FieldsState {
+            flow_scale: eval(&mut f.flow_scale, &cx),
+            flow_speed: eval(&mut f.flow_speed, &cx),
+            flow_strength: eval(&mut f.flow_strength, &cx),
+            drag: eval(&mut f.drag, &cx),
+            gravity: vec3(&mut f.gravity, &cx),
+        };
+        let r = &mut scene.render;
+        let render = RenderState {
+            particle: r.particle.clone(),
+            exposure: eval(&mut r.exposure, &cx),
+            bloom_intensity: eval(&mut r.bloom_intensity, &cx),
+            bloom_threshold: eval(&mut r.bloom_threshold, &cx),
+            background: r.background,
+        };
+        let p = &mut scene.post;
+        let post = PostState {
+            vignette: eval(&mut p.vignette, &cx),
+            chromatic: eval(&mut p.chromatic, &cx),
+            grain: eval(&mut p.grain, &cx),
+            shake: eval(&mut p.shake, &cx),
+        };
+
+        let lattice = scene.lattice.as_mut().map(|l| {
+            let intensity = eval(&mut l.intensity, &cx).max(0.0);
+            LatticeState {
+                spacing: eval(&mut l.spacing, &cx),
+                color: l.color.map(|c| c * intensity),
+                pos: vec3(&mut l.pos, &cx),
+                size: [eval(&mut l.size[0], &cx).max(0.0), eval(&mut l.size[1], &cx).max(0.0)],
+                wave_amplitude: eval(&mut l.wave_amplitude, &cx),
+                wave_speed: eval(&mut l.wave_speed, &cx),
+                wavelength: eval(&mut l.wavelength, &cx),
+                wells: eval(&mut l.wells, &cx),
+            }
+        });
+
+        // Palette: the current section's, else `default`, else greys.
+        let find = |label: &str| scene.palette.iter().find(|(l, _)| l == label).map(|(_, p)| *p);
+        let palette = find(&frame.section_label)
+            .or_else(|| find("default"))
+            .unwrap_or([[0.002; 3], [0.13; 3], [1.0; 3]]);
+
+        // Measured after everything else, so it is read next frame.
+        focus.update(frame.dt, &emitters, &sinks, &vortices, &bodies, &bursts);
+
+        let signals = scene.signals.iter().map(|(n, _)| (n.clone(), signal_values[n])).collect();
+        SceneState {
+            emitters,
+            sinks,
+            vortices,
+            bursts,
+            releases,
+            camera,
+            depth,
+            fields,
+            palette,
+            render,
+            post,
+            lattice,
+            bodies,
+            signals,
+            dropped,
+        }
+    }
+}
+
+/// `camera.follow`'s values for this frame.
+struct FollowSettings {
+    amount: f32,
+    zoom: [f32; 2],
+    smooth: f32,
+}
+
+/// Move the authored camera towards the focus and zoom in on it.
+fn apply_follow(camera: &mut CameraState, f: &FollowSettings, focus: &Focus, state: &mut Option<(Vec3, f32)>, dt: f32) {
+    let home_target = camera.target;
+    let offset = camera.pos - home_target;
+    // Half the height visible at the target in the home shot.
+    let home_half = match camera.projection {
+        Projection::Perspective => offset.length() * (camera.fov.clamp(1.0, 170.0).to_radians() * 0.5).tan(),
+        Projection::Orthographic => 1.0,
+    };
+    let amount = f.amount.clamp(0.0, 1.0);
+    let want_target = home_target.lerp(focus.centre, amount);
+    // How far the focus centre stays from the target when amount < 1.
+    let off = (focus.centre - want_target).length();
+    let [zoom_in, home] = f.zoom.map(|z| z.max(0.01));
+    let want_zoom = follow_zoom(zoom_in, home, focus.activity, focus.spread, off, home_half);
+
+    // Ease towards the wanted shot; snap on the first frame.
+    let k = smooth_k(dt, f.smooth);
+    let (target, zoom) = match *state {
+        Some((t, z)) => (t.lerp(want_target, k), z + (want_zoom - z) * k),
+        None => (want_target, want_zoom),
+    };
+    *state = Some((target, zoom));
+
+    camera.target = target;
+    match camera.projection {
+        // Same viewing direction, distance scaled.
+        Projection::Perspective => camera.pos = target + offset * zoom,
+        // Ortho: slide along with the target and shrink the view box instead.
+        Projection::Orthographic => {
+            camera.pos = target + offset;
+            camera.view_scale = zoom;
+        }
+    }
+}
+
+/// Evaluate an emitter at `pos`; its burst events go to `bursts`.
+fn emitter_state(
+    e: &mut Emitter,
+    pos: Vec3,
+    index: usize,
+    cx: &Ctx,
+    positions: &HashMap<String, Vec3>,
+    bursts: &mut Vec<Burst>,
+) -> EmitterState {
+    let direction = match &mut e.direction {
+        Direction::Any => Vec3::ZERO,
+        Direction::Towards(a) => (anchor(a, cx, positions) - pos).normalize_or_zero(),
+        Direction::Angle(v) => {
+            let a = eval(v, cx).to_radians();
+            Vec3::new(a.cos(), a.sin(), 0.0)
+        }
+        Direction::Vector(xyz) => vec3(xyz, cx).normalize_or_zero(),
+    };
+    if let Some(b) = &mut e.bursts {
+        for ev in cx.frame.events.iter().filter(|ev| ev.voice == b.on) {
+            let bcx = Ctx { velocity: ev.strength, ..*cx };
+            bursts.push(Burst {
+                emitter: index,
+                count: eval(&mut b.count, &bcx).round().max(0.0) as u32,
+                velocity: ev.strength,
+                pitch: ev
+                    .pitch_hz
+                    .filter(|hz| *hz > 0.0)
+                    .map(|hz| ((69.0 + 12.0 * (hz / 440.0).log2()).rem_euclid(12.0) / 12.0) as f32),
+            });
+        }
+    }
+    EmitterState {
+        id: e.id.clone(),
+        pos,
+        rate: eval(&mut e.rate, cx).max(0.0),
+        direction,
+        spread: eval(&mut e.spread, cx),
+        speed: [eval(&mut e.speed[0], cx), eval(&mut e.speed[1], cx)],
+        life: [eval(&mut e.life[0], cx), eval(&mut e.life[1], cx)],
+        size: eval(&mut e.size, cx),
+        weight: eval(&mut e.weight, cx).max(0.0),
+        color: hsvi(&mut e.color, cx),
+        shape: e.shape,
+    }
+}
+
+/// A fixed sink's values see its own mass as `{ from: mass }`.
+fn sink_ctx<'a>(cx: &Ctx<'a>, id: &str) -> Ctx<'a> {
+    let mass = cx.masses.get(id).copied().unwrap_or(0.0);
+    Ctx { inst: Some(Inst { mass, ..Inst::default() }), ..*cx }
+}
+
+fn sink_state(s: &mut Sink, pos: Vec3, cx: &Ctx, key: String) -> SinkState {
+    SinkState {
+        id: s.id.clone(),
+        key,
+        pos,
+        strength: eval(&mut s.strength, cx),
+        radius: eval(&mut s.radius, cx).max(0.0),
+        absorb: s.absorb,
+        hold: eval(&mut s.hold, cx).max(0.1),
+    }
+}
+
+fn vortex_state(v: &mut Vortex, pos: Vec3, cx: &Ctx) -> VortexState {
+    VortexState {
+        id: v.id.clone(),
+        pos,
+        strength: eval(&mut v.strength, cx),
+        radius: eval(&mut v.radius, cx).max(0.0),
+        axis: vec3(&mut v.axis, cx).try_normalize().unwrap_or(Vec3::Z),
+    }
+}
+
+fn hsvi(c: &mut Color, cx: &Ctx) -> Hsvi {
+    Hsvi {
+        hue: eval(&mut c.hue, cx),
+        sat: eval(&mut c.sat, cx),
+        value: eval(&mut c.value, cx),
+        intensity: eval(&mut c.intensity, cx),
+    }
+}
+
+/// Evaluate a body at its entity's position. Values that would break the
+/// shape (negative size, < 3 sides) are clamped rather than rejected, since
+/// a binding can wander anywhere.
+fn body(b: &mut Body, pos: Vec3, cx: &Ctx) -> BodyState {
+    let c = hsvi(&mut b.color, cx);
+    let rgb = hsv_to_rgb(c.hue, c.sat.clamp(0.0, 1.0), c.value.max(0.0));
+    let intensity = c.intensity.max(0.0);
+    BodyState {
+        shape: b.shape,
+        pos,
+        sides: eval(&mut b.sides, cx).clamp(3.0, 32.0),
+        size: eval(&mut b.size, cx).max(0.0),
+        rotation: eval(&mut b.rotation, cx),
+        color: rgb.map(|x| x * intensity),
+        fill: eval(&mut b.fill, cx).max(0.0),
+        shade: eval(&mut b.shade, cx).clamp(0.0, 1.0),
+        line_width: eval(&mut b.line_width, cx).clamp(0.0, 1.0),
+        wobble: eval(&mut b.wobble, cx).max(0.0),
+        wobble_speed: eval(&mut b.wobble_speed, cx),
+    }
+}
+
+fn vec3(xyz: &mut [Value; 3], cx: &Ctx) -> Vec3 {
+    Vec3::new(eval(&mut xyz[0], cx), eval(&mut xyz[1], cx), eval(&mut xyz[2], cx))
+}
+
+/// A point, or the already-computed position of an entity.
+fn anchor(a: &mut Anchor, cx: &Ctx, positions: &HashMap<String, Vec3>) -> Vec3 {
+    match a {
+        Anchor::Point(xyz) => vec3(xyz, cx),
+        Anchor::Entity(id) => positions.get(id).copied().unwrap_or(Vec3::ZERO),
+    }
+}
+
+/// Resolve a position. Orbits: angle in the plane perpendicular to `axis`
+/// (0 deg = +x when the axis is +z), elevation lifts towards the axis.
+fn position(p: &mut Position, cx: &Ctx, positions: &HashMap<String, Vec3>) -> Vec3 {
+    match p {
+        Position::Cartesian(xyz) => vec3(xyz, cx),
+        Position::Orbit { around, radius, angle, elevation, axis } => {
+            let centre = anchor(around, cx, positions);
+            let r = eval(radius, cx);
+            let a = eval(angle, cx).to_radians();
+            let e = eval(elevation, cx).to_radians();
+            let local = Vec3::new(e.cos() * a.cos(), e.cos() * a.sin(), e.sin()) * r;
+            let n = vec3(axis, cx).try_normalize().unwrap_or(Vec3::Z);
+            centre + Quat::from_rotation_arc(Vec3::Z, n) * local
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cam(projection: Projection) -> CameraState {
+        CameraState { projection, pos: Vec3::new(0.0, 0.0, 4.0), target: Vec3::ZERO, fov: 45.0, roll: 0.0, view_scale: 1.0 }
+    }
+
+    #[test]
+    fn follow_moves_target_and_zooms_within_limits() {
+        let mut focus = Focus::default();
+        (focus.centre, focus.spread, focus.activity) = (Vec3::new(1.0, 0.0, 0.0), 0.0, 1.0);
+        let f = FollowSettings { amount: 0.5, zoom: [0.5, 1.0], smooth: 1.0 };
+        let mut state = None;
+        let mut c = cam(Projection::Perspective);
+        apply_follow(&mut c, &f, &focus, &mut state, 1.0 / 60.0);
+        // Half way to the focus, same direction, distance between 0.5x and 1x.
+        assert!((c.target - Vec3::new(0.5, 0.0, 0.0)).length() < 1e-5);
+        let d = (c.pos - c.target).length();
+        assert!((2.0..=4.0).contains(&d), "{d}");
+        assert!((c.pos - c.target).normalize().abs_diff_eq(Vec3::Z, 1e-5));
+
+        // Orthographic zooms by view size instead of distance.
+        let mut state = None;
+        let mut o = cam(Projection::Orthographic);
+        apply_follow(&mut o, &f, &focus, &mut state, 1.0 / 60.0);
+        assert!((o.pos - o.target).length() - 4.0 < 1e-5);
+        assert!((0.5..=1.0).contains(&o.view_scale));
+    }
+
+    #[test]
+    fn follow_eases_rather_than_jumping() {
+        let f = FollowSettings { amount: 1.0, zoom: [0.5, 1.0], smooth: 1.5 };
+        let mut state = None;
+        let mut c = cam(Projection::Perspective);
+        apply_follow(&mut c, &f, &Focus::default(), &mut state, 1.0 / 60.0);
+        let mut far = Focus::default();
+        far.centre = Vec3::new(1.0, 0.0, 0.0);
+        let mut c = cam(Projection::Perspective);
+        apply_follow(&mut c, &f, &far, &mut state, 1.0 / 60.0);
+        assert!(c.target.x > 0.0 && c.target.x < 0.05, "{}", c.target.x);
+    }
+}

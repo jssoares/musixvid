@@ -1,0 +1,470 @@
+//! The typed scene: what `scene.yaml` says, after parsing, before evaluation.
+//!
+//! Every number is a `Value` (constant or binding). Each `Value` also carries
+//! the small state its operators need (smoothers, envelopes, holds), so the
+//! runtime that owns the scene owns that state too.
+
+/// A length of time: seconds, or musical (locked to the beat grid).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Period {
+    Seconds(f32),
+    Beats(f32),
+    Bars(f32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LfoShape {
+    Sine,
+    Tri,
+    Saw,
+    Square,
+    Noise,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Combine {
+    Sum,
+    Mul,
+    Max,
+    Min,
+}
+
+/// Where a value's number comes from (before operators).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    Const(f32),
+    /// Analysis signal or scene signal, by name.
+    Signal(String),
+    Hits(String),
+    Pitch(String),
+    /// Latest event pitch of a voice as a MIDI note number (continuous).
+    Note(String),
+    Lfo { shape: LfoShape, period: Period, phase: f32 },
+    Time,
+    BeatPhase,
+    BarPhase,
+    SectionProgress,
+    SectionIndex,
+    /// The section label; only meaningful followed by `map`.
+    Section,
+    /// The output's orientation label (`portrait`/`landscape`); only with `map`.
+    Orientation,
+    /// Output width / height.
+    Aspect,
+    /// The strength of the event being spawned (only inside `bursts.count`).
+    Velocity,
+    /// Matter held by the named fixed sink, 0..1-ish (`mass: <sink-id>`).
+    Mass(String),
+    Combine(Combine, Vec<Value>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op {
+    Envelope { attack: f32, release: f32 },
+    Smooth(f32),
+    Curve(f32),
+    Range(f32, f32),
+    /// MIDI notes lo..hi -> 0..1 (clamped).
+    Notes(f32, f32),
+    Scale(Box<Value>),
+    Offset(Box<Value>),
+    Clamp(f32, f32),
+    /// Section label (or numeric key) -> number.
+    Map { keys: Vec<(String, f32)>, default: Option<f32> },
+    Quantize(Period),
+    Invert,
+    /// 1 if x < k else 0 (used by `release.when`).
+    Below(f32),
+    /// 1 if x > k else 0.
+    Above(f32),
+}
+
+/// Per-operator memory, kept between frames.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OpState {
+    /// Last output (smoothers, envelopes, holds).
+    pub value: Option<f32>,
+    /// Last grid slot seen by `quantize`.
+    pub slot: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Value {
+    pub source: Source,
+    pub ops: Vec<Op>,
+    /// One entry per op.
+    pub state: Vec<OpState>,
+    pub line: usize,
+    pub path: String,
+    /// Result of the latest evaluation (shown live by the inspector).
+    pub last: f32,
+}
+
+impl Value {
+    pub fn constant(v: f32) -> Value {
+        Value { source: Source::Const(v), ops: Vec::new(), state: Vec::new(), line: 0, path: String::new(), last: v }
+    }
+}
+
+/// A point that follows something: a fixed (bindable) point or an entity.
+// Built once per load, so the size difference between variants doesn't matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum Anchor {
+    Point([Value; 3]),
+    Entity(String),
+}
+
+// Built once per load, so the size difference between variants doesn't matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum Position {
+    /// `[x, y]`, `[x, y, z]` or `{ x, y, z }`.
+    Cartesian([Value; 3]),
+    /// `{ around, radius, angle, elevation, axis }` (angles in degrees).
+    Orbit { around: Anchor, radius: Value, angle: Value, elevation: Value, axis: [Value; 3] },
+}
+
+impl Position {
+    pub fn origin() -> Position {
+        Position::Cartesian([Value::constant(0.0), Value::constant(0.0), Value::constant(0.0)])
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Direction {
+    /// No direction given: particles leave in all directions.
+    Any,
+    Towards(Anchor),
+    /// Angle in degrees in the z = 0 plane.
+    Angle(Value),
+    Vector([Value; 3]),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bursts {
+    pub on: String,
+    pub count: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Color {
+    pub hue: Value,
+    pub sat: Value,
+    pub value: Value,
+    pub intensity: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Emitter {
+    pub id: String,
+    pub pos: Position,
+    pub rate: Value,
+    pub bursts: Option<Bursts>,
+    pub direction: Direction,
+    pub spread: Value,
+    pub speed: [Value; 2],
+    pub life: [Value; 2],
+    pub size: Value,
+    /// How much each particle adds to a sink's `mass` while held (`weight:`,
+    /// default 1). Read at spawn and kept by the particle.
+    pub weight: Value,
+    pub color: Color,
+    /// What each particle looks like (`shape:`). Fixed per scene.
+    pub shape: ParticleShape,
+    /// Optional visible shape at the emitter (`None` = invisible).
+    pub body: Option<Body>,
+}
+
+/// The look of one particle. Fixed per scene (not bindable), because it is
+/// stored in each particle when it spawns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ParticleShape {
+    /// A soft glowing point (the original look).
+    #[default]
+    Dot,
+    /// An arrowhead pointing where the particle flies.
+    Chevron,
+    Square,
+    /// A triangle pointing where the particle flies.
+    Triangle,
+    /// A hollow circle.
+    Ring,
+    /// A thin line stretched along the particle's velocity.
+    Streak,
+    /// A raindrop, its point leading.
+    Drop,
+}
+
+impl ParticleShape {
+    pub const ALL: [ParticleShape; 7] = [
+        ParticleShape::Dot,
+        ParticleShape::Chevron,
+        ParticleShape::Square,
+        ParticleShape::Triangle,
+        ParticleShape::Ring,
+        ParticleShape::Streak,
+        ParticleShape::Drop,
+    ];
+
+    /// The YAML spelling.
+    pub fn name(self) -> &'static str {
+        match self {
+            ParticleShape::Dot => "dot",
+            ParticleShape::Chevron => "chevron",
+            ParticleShape::Square => "square",
+            ParticleShape::Triangle => "triangle",
+            ParticleShape::Ring => "ring",
+            ParticleShape::Streak => "streak",
+            ParticleShape::Drop => "drop",
+        }
+    }
+
+    /// The number the shader uses to pick the outline (its place in `ALL`;
+    /// must match the ids in `fs_particle` in particles.wgsl).
+    pub fn gpu_id(self) -> u32 {
+        ParticleShape::ALL.iter().position(|&s| s == self).unwrap_or(0) as u32
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Release {
+    pub when: Value,
+    pub force: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sink {
+    pub id: String,
+    pub pos: Position,
+    pub strength: Value,
+    pub radius: Value,
+    pub absorb: bool,
+    /// Longest a particle stays held, in seconds (`hold:`, default 8), so
+    /// mass can't grow forever.
+    pub hold: Value,
+    pub release: Option<Release>,
+    pub body: Option<Body>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Vortex {
+    pub id: String,
+    pub pos: Position,
+    pub strength: Value,
+    pub radius: Value,
+    pub axis: [Value; 3],
+    pub body: Option<Body>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Projection {
+    Orthographic,
+    Perspective,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Camera {
+    pub projection: Projection,
+    pub pos: Position,
+    pub target: Anchor,
+    pub fov: Value,
+    pub roll: Value,
+    /// `camera.follow`: drift towards and zoom in on the action. None = off.
+    pub follow: Option<Follow>,
+}
+
+/// `camera.follow`: blends the authored camera towards the `focus.*` sources.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Follow {
+    /// 0 = ignore the action, 1 = centre on it fully.
+    pub amount: Value,
+    /// Distance (or ortho view size) multiplier: [closest, home]. 1 = authored.
+    pub zoom: [Value; 2],
+    /// Smoothing time constant, seconds.
+    pub smooth: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Depth {
+    pub fog_density: Value,
+    pub fog_color: [f32; 3],
+    pub size_attenuation: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fields {
+    pub flow_scale: Value,
+    pub flow_speed: Value,
+    pub flow_strength: Value,
+    pub drag: Value,
+    pub gravity: [Value; 3],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Render {
+    pub particle: String,
+    pub exposure: Value,
+    pub bloom_intensity: Value,
+    pub bloom_threshold: Value,
+    pub background: [f32; 3],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Post {
+    pub vignette: Value,
+    pub chromatic: Value,
+    pub grain: Value,
+    pub shake: Value,
+}
+
+/// A faint grid of lines behind the particles (`lattice:`). See
+/// docs/scene-format.md for what each field does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lattice {
+    /// Distance between neighbouring lines, scene units.
+    pub spacing: Value,
+    /// Linear RGB, like `render.background`.
+    pub color: [f32; 3],
+    /// Brightness multiplier (HDR: above ~1 starts to bloom).
+    pub intensity: Value,
+    /// Centre of the grid; z moves it towards (+) or away from (-) the viewer.
+    pub pos: [Value; 3],
+    /// Full width and height; 0 means "fill the frame".
+    pub size: [Value; 2],
+    /// Sideways sway of each line, scene units.
+    pub wave_amplitude: Value,
+    /// Radians per second.
+    pub wave_speed: Value,
+    /// Scene units between lines that sway in step.
+    pub wavelength: Value,
+    /// How strongly sinks dent the grid (0 = off).
+    pub wells: Value,
+}
+
+/// The outline a body draws. Fixed per scene (not bindable).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Circle,
+    /// Regular polygon with `sides` corners.
+    Polygon,
+    /// Star with `sides` points.
+    Star,
+    /// A circle that morphs organically (wobbles by default).
+    Blob,
+}
+
+impl Shape {
+    pub const ALL: [Shape; 4] = [Shape::Circle, Shape::Polygon, Shape::Star, Shape::Blob];
+
+    /// The YAML spelling.
+    pub fn name(self) -> &'static str {
+        match self {
+            Shape::Circle => "circle",
+            Shape::Polygon => "polygon",
+            Shape::Star => "star",
+            Shape::Blob => "blob",
+        }
+    }
+}
+
+/// A visible shape drawn at an entity (`body:`). See docs/scene-format.md.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    pub shape: Shape,
+    /// Corners of a polygon / points of a star.
+    pub sides: Value,
+    /// Radius in scene units.
+    pub size: Value,
+    /// Degrees, counter-clockwise.
+    pub rotation: Value,
+    /// Rim colour (glows additively).
+    pub color: Color,
+    /// Inside brightness as a fraction of the rim colour (0 = hollow).
+    pub fill: Value,
+    /// How much the inside darkens what is behind it (0..1).
+    pub shade: Value,
+    /// Rim thickness, as a fraction of `size`.
+    pub line_width: Value,
+    /// How far the outline morphs (fraction of `size`).
+    pub wobble: Value,
+    /// Morph speed, cycles per second.
+    pub wobble_speed: Value,
+}
+
+/// Three linear-RGB colours: dark, mid, highlight.
+pub type Palette = [[f32; 3]; 3];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scene {
+    /// File name used in error messages.
+    pub file: String,
+    pub camera: Camera,
+    pub depth: Depth,
+    /// Scene signals in the order written (the runtime sorts them).
+    pub signals: Vec<(String, Value)>,
+    pub emitters: Vec<Emitter>,
+    pub sinks: Vec<Sink>,
+    pub vortices: Vec<Vortex>,
+    pub fields: Fields,
+    /// Section label -> palette; `default` is stored under "default".
+    pub palette: Vec<(String, Palette)>,
+    pub render: Render,
+    pub post: Post,
+    /// Optional background grid; `None` when the scene has no `lattice:`.
+    pub lattice: Option<Lattice>,
+    /// Things created by the music (see `Spawner`).
+    pub spawners: Vec<Spawner>,
+    /// Held particles that count as mass 1.0 (`absorb_scale:`, default 2000).
+    pub absorb_scale: f32,
+}
+
+/// Per-instance sources, valid only inside `spawners[].template`. They are
+/// stored as `Source::Signal(name)` (so code that lists every source kind
+/// keeps working) and resolved per instance by `eval`:
+/// `age` 0..1 over the instance's life, `age_s` seconds since spawn,
+/// `strength` of the spawning event, `seed`/`seed2` random 0..1 per instance.
+/// `mass` (particles held / `absorb_scale`) is also allowed on fixed sinks.
+/// Built-in sources computed from the live scene each frame (one frame late,
+/// see `focus.rs`).
+pub const FOCUS_SOURCES: [&str; 5] = ["focus.x", "focus.y", "focus.z", "focus.spread", "focus.activity"];
+
+pub const INSTANCE_SOURCES: [&str; 6] = ["age", "age_s", "strength", "seed", "seed2", "mass"];
+
+/// What makes a spawner fire.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpawnOn {
+    /// A voice's events (like `hits:`).
+    Voice(String),
+    Beat,
+    Bar,
+    Section,
+}
+
+/// The entity a spawner makes copies of.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum Template {
+    Sink(Sink),
+    Emitter(Emitter),
+    Vortex(Vortex),
+}
+
+/// Creates short-lived instances of `template` when a musical event happens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spawner {
+    pub id: String,
+    pub on: SpawnOn,
+    /// Events weaker than this are ignored.
+    pub threshold: f32,
+    /// Minimum time between spawns (`None` = no limit).
+    pub cooldown: Option<Period>,
+    /// Most instances alive at once.
+    pub max: usize,
+    /// When full: replace the oldest (true) or skip the event (false).
+    pub replace_oldest: bool,
+    /// How long each instance lives.
+    pub life: Period,
+    pub template: Template,
+    pub line: usize,
+}

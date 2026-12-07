@@ -1,0 +1,396 @@
+# musixvid scene format — v1 (draft)
+
+A scene describes **what is in the space and how the music moves it**. It is a YAML file,
+hot-reloaded while the track plays. The rule of the format: **every number can be a constant
+or a binding**. Positions, forces, rates, colours and post effects are all bound the same way.
+
+A scene is effectively a serialised node graph (sources → operators → parameters). The
+future node editor reads and writes this same file.
+
+```
+scenes/<name>/scene.yaml
+```
+
+The engine picks a scene with `--scene <dir|file>`. A track can name its default scene later.
+
+## Space
+
+- **3D** scene space, origin at the centre, **y up, z towards the viewer** (right-handed).
+- Particles simulate in 3D. A 2D scene is simply one where everything sits at z = 0 and the
+  camera is orthographic: omitted `z` values default to 0.
+- With the default camera, the short side of the output spans -1..1 at z = 0; the long side
+  extends past ±1 (±1.78 at 16:9).
+- Angles are degrees. In the z = 0 plane, 0 = right, counter-clockwise.
+- **Orientation**: the rule "short side spans -1..1" holds in landscape (16:9) and portrait (9:16,
+  for vertical video apps) alike. A portrait output shows x in -1..1 and y in about -1.78..1.78,
+  so scenes keep their scale and gain room above and below. Scenes can adapt with the `orientation`
+  and `aspect` sources.
+
+## Camera
+
+```yaml
+camera:
+  projection: perspective        # or orthographic (flat 2D look)
+  pos: { around: [0, 0, 0], radius: 3.0, angle: { lfo: saw, period: 16bars, range: [0, 360] }, elevation: 15 }
+  target: core                   # a point or an entity id
+  fov: { from: energy, range: [45, 60] }   # degrees across the output's SHORT side, perspective only
+  roll: 0
+depth:                           # depth cues ("fake 3D" works with both projections)
+  fog: { density: 0.25, color: "#000000" }
+  size_attenuation: true         # far particles are smaller
+  # later, with a discrete GPU: depth_of_field: { focus: core, aperture: … }
+```
+
+Additive particle blending is order-independent, so 3D particles need no depth sorting.
+
+### Following the action (`camera.follow`)
+
+```yaml
+camera:
+  follow:
+    amount: 0.7        # 0 = ignore the action, 1 = centre on it fully
+    zoom: [0.55, 1.0]  # distance multiplier: [closest, home]; 1.0 = the scene's own framing
+    smooth: 1.5        # seconds; slow, cinematic moves
+```
+
+The authored `pos`/`target`/`fov` are the "home" shot; `follow` adjusts it afterwards. It moves
+the target towards the [`focus.*`](#sources) centre by `amount`, and scales the camera distance
+(perspective; the viewing direction is kept) or the view size (orthographic) between `zoom[0]`
+and `zoom[1]`: close in when `focus.activity` is high and `focus.spread` is small, back to
+`zoom[1]` when calm or spread out. The focus region (centre ± spread, plus a 25% margin) is always
+kept in frame, but the zoom never goes further out than `zoom[1]`. All three fields are values
+(bindable); defaults 0.7, [0.6, 1.0], 1.5. Without `follow`, the camera is exactly as authored.
+
+### Camera controls (live, while the visualiser runs)
+
+The scene's camera is only the starting point: you can fly it yourself, like a VJ.
+
+| Input | Does |
+|---|---|
+| mouse wheel, `+` / `-` | zoom towards the point under the cursor (perspective: moves in; orthographic: shrinks the view box) |
+| right-drag, arrow keys | pan |
+| middle-drag, Shift + right-drag | orbit around the current target |
+| `Home`, double-click on empty space | give the camera back to the scene (eases back over ~1 s) |
+
+While you steer, your camera wins and `camera.follow` has no effect; a small "manual camera"
+hint shows in the bottom-right corner (hidden with the rest of the UI by TAB). Left click stays
+for picking things (cards), and wheel/drags over a card or the toolbar do not move the camera.
+
+## Values (bindings)
+
+A value is one of:
+
+```yaml
+size: 0.4                                   # constant
+size: bass.rms                              # a signal by name, raw
+size: { from: bass.rms, smooth: 0.15, range: [0.2, 0.9] }   # source + operators
+```
+
+In the map form, `from` (or another source key, see below) comes first; **operators then apply
+in the order written**.
+
+### Sources
+
+| source | meaning |
+|---|---|
+| `from: <signal>` | any signal in the analysis bundle (`drums.rms`, `midi.ch2.gate`, `mix.centroid`, …) or a scene signal (below) |
+| `hits: <voice>` | 0 except on frames where the voice has events; then the event strength (sum if several). Pair with `envelope`. |
+| `pitch: <voice>` | pitch of the voice's latest event, as pitch class 0..1 (C=0); holds between events |
+| `note: <voice>` | pitch of the voice's latest event as a continuous MIDI note number (A4 = 69, middle C = 60), so octaves count; holds between events, unpitched events keep the previous note, 60 before the first. Pair with `notes`. |
+| `lfo: sine\|tri\|saw\|square\|noise` + `period:` + optional `phase:` | oscillator 0..1. `period` is seconds (`2`, `2s`) or musical (`1beat`, `2beats`, `1bar`, `4bars`), locked to the beat grid |
+| `time` / `beat.phase` / `bar.phase` | seconds; 0..1 within the current beat / bar |
+| `section.progress` / `section.index` | 0..1 through the current section; section number |
+| `section` | the current section label, only useful with `map` |
+| `orientation` | `portrait` or `landscape` (square counts as landscape), only useful with `map` |
+| `aspect` | output width / height (1.78 for 16:9, 0.5625 for 9:16) |
+| `age` / `age_s` / `strength` / `seed` / `seed2` | per-instance values, **only inside `spawners[].template`** (see [Spawners](#spawners)); elsewhere they are an error |
+| `from: focus.x` / `focus.y` / `focus.z` | where the action is: the weighted average of all entity positions, fixed and spawned. Weights: sinks and vortices by \|strength\|, emitters by rate / 500 plus recent bursts (count / 100, fading with a 0.6 s half-life), bodies by intensity; the origin always counts a little (0.05), so an empty scene focuses on 0,0,0 |
+| `from: focus.spread` | weighted radius (scene units) of the action around that centre |
+| `from: focus.activity` | 0..1, how much is happening overall: total weight over its recent peak (the peak relaxes over ~20 s), smoothed over 0.4 s |
+| `sum: [v, …]` / `mul: [v, …]` / `max: [v, …]` / `min: [v, …]` | combine values (each element is itself a value) |
+
+The `focus.*` sources are measured after the entities each frame, so they **lag one frame**
+(that way an entity can bind to `focus.x` without depending on itself).
+
+### Operators
+
+| operator | effect |
+|---|---|
+| `envelope: [attack_s, release_s]` | follow with separate rise and fall times (turns `hits` into shapes) |
+| `smooth: s` | one-pole smoothing with time constant `s` seconds |
+| `curve: k` | `x^k` for x ≥ 0 (k > 1 punchier, k < 1 softer) |
+| `range: [lo, hi]` | map 0..1 → lo..hi (clamps first) |
+| `notes: [lo, hi]` | map MIDI notes lo..hi → 0..1 (clamped), e.g. `{ note: midi.ch1, notes: [36, 84], range: [-1.6, 1.6] }` |
+| `scale: k` / `offset: k` | multiply / add (k may itself be a value) |
+| `clamp: [lo, hi]` | clamp |
+| `map: { A: 0.3, B: 1.0, default: 0.5 }` | look up by label (with `section` or `orientation` as the source) or nearest key otherwise |
+| `quantize: 1beat` | sample and hold, updating only on the beat / bar |
+| `invert` | `1 - x` |
+| `below: k` / `above: k` | 1 if x < k (x > k) else 0, e.g. for `release.when` |
+
+### Scene signals
+
+Named intermediate values, usable anywhere as `from: <name>`. Evaluated in dependency order;
+cycles are an error.
+
+```yaml
+signals:
+  energy: { sum: [midi.ch0.gate, midi.ch1.gate, midi.ch2.gate, midi.ch3.gate], curve: 1.5 }
+  kick:   { hits: drums, envelope: [0.005, 0.25] }
+```
+
+## Positions
+
+Every entity (and the camera) has `pos`, in one of three forms. Each part is a value; `z` may be omitted (0).
+
+```yaml
+pos: [0.0, -0.6]                                     # cartesian, z = 0
+pos: [0.0, -0.6, { from: bass.rms, range: [0, -2] }] # cartesian 3D
+pos: { x: { from: bass.pan, range: [-0.8, 0.8] }, y: -0.5, z: 0.3 }
+pos: { around: core, radius: 0.6, angle: { lfo: saw, period: 8bars, range: [0, 360] } }   # orbit in the z = 0 plane
+pos: { around: core, radius: 0.6, angle: 90, elevation: 30 }                             # spherical: elevation above that plane
+```
+
+`around` is a point `[x, y]`, `[x, y, z]` or another entity's id: it follows that entity as it moves.
+An optional `axis: [x, y, z]` tilts the orbit plane (default `[0, 0, 1]`).
+
+## Entities
+
+Up to 16 emitters, 8 sinks and 8 vortices in v1. Every field shown is optional except `id`.
+
+```yaml
+emitters:
+  - id: fire
+    pos: { around: core, radius: 0.62, angle: 90 }
+    rate: 0                               # continuous particles/second
+    bursts: { on: midi.ch2, count: { from: velocity, range: [200, 3000] } }  # per event; `velocity` = that event's strength
+    direction: { towards: core }          # or an angle value; `spread` in degrees
+    spread: 40
+    speed: [0.2, 0.6]                     # min, max (each a value)
+    life: [1.5, 4.0]
+    size: 1.0
+    color: { hue: { pitch: midi.ch2, range: [0.0, 0.08] }, sat: 0.9, value: 1.0, intensity: 2.0 }
+    shape: chevron                        # particle look (fixed): dot (default), chevron, square, triangle, ring, streak, drop
+    weight: 1.0                           # mass each particle adds to a sink holding it (default 1; read at spawn, 0..255)
+
+sinks:
+  - id: core
+    pos: [0, 0]
+    strength: { from: energy, range: [0.25, 1.6] }   # negative repels
+    radius: 0.5                                       # falloff distance
+    absorb: true                                      # particles reaching it are held inside
+    hold: 8                                           # seconds a held particle stays at most (default 8), so mass can't grow forever
+    release: { when: { from: energy, below: 0.01 }, force: { from: energy, smooth: 2.0, range: [1, 6] } }
+
+vortices:
+  - id: swirl
+    pos: { x: { from: mix.centroid, range: [-1, 1] }, y: 0.3 }
+    strength: { from: other.rms, range: [-1, 1] }    # sign sets direction
+    radius: 0.4
+    axis: [0, 0, 1]                                  # spin axis; default spins in the z = 0 plane
+```
+
+### Mass (`weight`, `mass`, `absorb_scale`, `hold`)
+
+A sink with `absorb: true` has a **mass**: the summed `weight` of the particles it holds right
+now. It is counted on the GPU and arrives a frame or two late. Mass is normalised by the
+top-level `absorb_scale` (default 2000: that much held weight reads as 1.0). Held particles
+leave after `hold` seconds, on `release`, or when their (spawned) sink dies.
+
+- `{ from: mass }` - a fixed sink's own mass (in any of its values), or, inside
+  `spawners[].template`, that instance's mass (it follows the instance, not a GPU slot).
+- `{ mass: core }` - the mass of the fixed sink `core`, usable anywhere.
+
+```yaml
+absorb_scale: 1000                     # 1000 held weight = mass 1.0
+emitters:
+  - { id: dust, pos: [0, -0.8], rate: 300, weight: 0.5 }
+sinks:
+  - id: core
+    absorb: true
+    hold: 6
+    strength: { sum: [0.5, { from: mass, clamp: [0, 1], range: [0, 1.5] }] }   # pulls harder as it fills
+    body: { size: { mass: core, clamp: [0, 1], range: [0.05, 0.2] } }
+```
+
+Emitter `direction` accepts `{ towards: <entity|point> }`, an angle (in the z = 0 plane), or a vector `[x, y, z]`.
+
+Emitter `shape` sets what every particle of that emitter looks like. All shapes glow and bloom like the default dot.
+
+| shape | look | turns to face its motion |
+|-------|------|--------------------------|
+| `dot` | soft glowing point (default; fast ones stretch a little along their motion) | stretches |
+| `chevron` | arrowhead `>` | yes |
+| `square` | small square | no |
+| `triangle` | triangle, a corner leading | yes |
+| `ring` | hollow circle | no |
+| `streak` | thin line along the velocity, brightest at the head; always at least 4x longer than wide | yes |
+| `drop` | raindrop, point leading | yes |
+
+Shapes fill less of a particle than a dot does, so they usually want a larger `size` (about 1.5–2.5). Example:
+`- { id: embers, pos: [0, -0.8], rate: 200, direction: 90, spread: 30, size: 1.8, shape: chevron }`.
+
+Any emitter, sink or vortex can also have a visible `body:` (see [Bodies](#bodies)).
+
+## Spawners
+
+Entities above exist all the time. A spawner instead creates short-lived
+**instances** of an entity whenever a musical event happens, so things can
+appear with the music rather than on a loop.
+
+```yaml
+spawners:
+  - id: bass-wells
+    on: bass            # a voice's events (like `hits:`), or `beat`, `bar`, `section`
+    threshold: 0.3      # ignore events weaker than this (strength 0..1; default 0)
+    cooldown: 1beat     # min time between spawns (period syntax; default none)
+    max: 4              # most alive at once (1..32, default 4)
+    when_full: skip     # skip (default) the new event, or `replace` the oldest instance
+    life: 8bars         # how long each instance lives (period syntax; required)
+    make: sink          # sink | emitter | vortex
+    template:           # the normal entity fields, without `id`
+      pos: [{ from: seed, range: [-0.7, 0.7] }, { from: age, range: [2.9, -0.94] }, 0]
+      strength: { from: strength, scale: { from: age, invert: true }, range: [0, 2.5] }
+      radius: 0.45
+      body: { shape: blob, size: { from: strength, range: [0.05, 0.16] } }
+```
+
+Inside a template, besides every normal source and operator:
+
+| source | meaning |
+|---|---|
+| `age` | 0 → 1 over the instance's life (musical lives follow the beat grid) |
+| `age_s` | seconds since the instance was spawned |
+| `strength` | strength of the event that spawned it, frozen at spawn (`beat`/`bar`/`section` events have strength 1) |
+| `seed`, `seed2` | two independent random numbers 0..1, fixed per instance |
+| `mass` | a spawned sink's held weight / `absorb_scale` (see [Mass](#mass-weight-mass-absorb_scale-hold)) |
+
+These names shadow an analysis signal of the same name inside templates, and
+are an error anywhere else.
+
+Behaviour:
+- Instances are added after the fixed entities of their kind, within the GPU
+  limits (8 sinks, 16 emitters, 8 vortices, 32 bodies). Extras are dropped
+  silently for that frame and counted in the overlay's scene warnings.
+- Spawned sinks bend the lattice like fixed ones. `release:` is not supported
+  on spawned sinks yet (an error); `absorb` works.
+- Instances follow the playback clock: seeding uses the spawner id and the
+  event's index, and seeking backwards replays the events from the start, so
+  the same moment always shows the same instances. (Smoothing/envelope state
+  inside a template restarts after a seek.)
+- Each instance has its own operator state (smoothers, envelopes).
+- A template may orbit `around` a fixed entity; fixed entities cannot refer to
+  instances.
+- The inspector does not show or save spawners yet; edit them in the YAML.
+
+## Fields (global motion)
+
+```yaml
+fields:
+  flow:    { scale: 2.0, speed: { from: other.rms, range: [0.05, 0.4] }, strength: 0.3 }
+  drag:    0.6
+  gravity: [0, -0.05, 0]
+```
+
+## Look
+
+```yaml
+palette:                      # per section label; colours are linear RGB or "#hex"
+  A: ["#05060a", "#7a2c0f", "#ffd9a0"]       # dark, mid, highlight
+  B: ["#020814", "#0f4a7a", "#bfe8ff"]
+  default: ["#050505", "#666666", "#ffffff"]
+
+render:
+  particle: points            # v1: points; later: streaks, sprites, trails
+  exposure: { from: mix.rms, range: [0.6, 1.4] }
+  bloom: { intensity: 0.8, threshold: 1.0 }
+  background: "#000000"
+
+post:
+  vignette: 0.3
+  chromatic: { hits: drums, envelope: [0.0, 0.15], range: [0, 0.006] }
+  grain: 0.05
+  shake: 0
+```
+
+## Lattice (background grid)
+
+An optional faint grid of vertical and horizontal lines behind everything. No `lattice:`
+section means no grid. Every field is optional, and every number is a value (bindable).
+
+```yaml
+lattice:
+  spacing: 0.12                   # scene units between lines (default 0.2; a constant must be > 0)
+  color: "#4a78d0"                # like render.background (default a dim blue)
+  intensity: { from: mix.rms, smooth: 0.25, range: [0.25, 0.6] }   # brightness, HDR (default 0.3)
+  pos: [0, 0, -0.3]               # centre; negative z sits behind the particles (default [0, 0, 0])
+  size: 0                         # [width, height] or one number; 0 = fill the frame (default)
+  wave:                           # each line slides sideways: sin(time * speed + line_pos * 2pi / wavelength) * amplitude
+    amplitude: { from: mix.rms, smooth: 0.25, range: [0, 0.04] }   # scene units (default 0 = still)
+    speed: { from: mix.rms, smooth: 0.25, range: [1.5, 3.5] }      # radians per second (default 1.5)
+    wavelength: 8                 # scene units between lines that sway in step (default 8)
+  wells: 0.35                     # how far sinks dent the grid (default 0 = flat)
+```
+
+- The grid is centred on `pos` (a line always runs through the centre) and lies in the plane
+  z = `pos.z`, facing the default camera. It is drawn additively into the HDR image before the
+  particles, so it gets bloom, exposure and fog like everything else, and follows the camera in
+  both projections. `time` for the wave is the track position, so it pauses with playback.
+- `size: 0` covers what the camera sees at the grid's depth (landscape or portrait), with a
+  margin; the edges fade out so there is no hard border. A fixed `size` is in scene units.
+- **Wells**: every sink (up to 8) pulls nearby grid lines towards itself, within about its
+  `radius`, by `wells × strength` (capped so lines bunch up but never cross; negative strength
+  pushes them apart). With a perspective camera the grid also dips away from the viewer at each
+  sink, so sinks read as gravity wells in a sheet of space. Lines glow a little brighter inside a well.
+- The wave reproduces a classic "breathing grid": bind `amplitude` and `speed` to a smoothed
+  level (e.g. `{ from: mix.rms, smooth: 0.25 }`). 0.04 units is about 15 px at 720p.
+- Lines are 1 pixel wide. See `scenes/lattice-demo/` for a full scene.
+
+## Bodies
+
+Emitters, sinks and vortices are invisible points unless they have a `body:`: a shape drawn at
+the entity's position, following it as it moves. No `body:` means invisible. Every field is
+optional; every number is a value (bindable) except `shape`.
+
+```yaml
+sinks:
+  - id: well
+    pos: { around: [0, 0], radius: 0.8, angle: { lfo: saw, period: 16bars, range: [0, 360] } }
+    strength: { from: bass.rms, range: [0.4, 2.5] }
+    body:
+      shape: blob                 # circle (default), polygon, star, blob
+      sides: 6                    # polygon corners / star points (default 6, star 5; at least 3)
+      size: { from: bass.rms, envelope: [0.03, 0.4], range: [0.09, 0.14] }  # radius, scene units (default 0.05)
+      rotation: 0                 # degrees, counter-clockwise (default 0)
+      color: { hue: 0.6, sat: 0.35, value: 1.0, intensity: 2.5 }  # rim colour, like emitter colour (default white, 1)
+      line_width: 0.08            # rim thickness as a fraction of size (default 0.1)
+      fill: 0                     # inside brightness as a fraction of the rim colour (default 0 = hollow)
+      shade: 0.9                  # how much the inside darkens what is behind, 0..1 (default 0)
+      wobble: 0.15                # outline morph, fraction of size (default 0; blob 0.15)
+      wobble_speed: 0.25          # morph cycles per second (default 0.3)
+```
+
+- **Shapes**: `circle`; `polygon` with `sides` corners (one corner points up: `sides: 3` is a
+  triangle, `sides: 4` a diamond, `rotation: 45` makes it a square); `star` with `sides`
+  points; `blob`, a circle whose outline morphs organically. `wobble` works on every shape
+  (a wobbling star or triangle); `blob` just turns it on by default. `sides` is rounded.
+- **Look**: the rim adds light (an `intensity` above about 1 blooms). `fill` adds the same
+  colour inside, so `fill: 1` is a solid glowing shape. `shade` darkens whatever was drawn
+  behind it (background, lattice): a high `shade` with a bright rim reads as a dark hole.
+- Bodies face the camera, shrink with distance in perspective, fade in depth fog, and are
+  drawn after the lattice and before the particles, so particles stay visible on top. The
+  wobble runs on track time, so it pauses with playback. Up to 32 bodies (one per entity).
+- **Pulsing on events** needs no special field: bind `size` (or `intensity`) with `hits` and an
+  `envelope`, e.g. a body that kicks on each drum hit:
+
+  ```yaml
+  body: { shape: polygon, sides: 6, size: { hits: drums, envelope: [0.005, 0.2], range: [0.035, 0.06] } }
+  ```
+
+See `scenes/lattice-demo/` for dark wells on the sinks and a pulsing emitter.
+
+## Errors and hot reload
+
+- Errors name the file, line and field (`scene.yaml:42 sinks[0].strength: unknown signal "bas.rms"`).
+- A scene that fails to load or validate leaves the previous scene running; the error shows in the overlay.
+- Unknown signals are an error; unknown fields are a warning (so typos are caught but newer scenes still load).

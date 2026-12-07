@@ -1,0 +1,12 @@
+# Rust build output
+target/
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Analysis bundles: large, regenerable from the audio
+analysis/output/
+# Editors / OS
+.DS_Store
+*.swp

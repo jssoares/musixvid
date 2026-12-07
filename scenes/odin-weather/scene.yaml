@@ -1,0 +1,153 @@
+# Odin (the song): a score written across the sky, then taken by the weather.
+#
+# No centre. The frame is the page. A playhead sweeps left -> right once per
+# 4 bars (the song's cycle) and each instrument writes its notes as light on
+# its own staff; height within the staff follows pitch, so melodic contour is
+# visible. Held notes write strokes: note length = stroke length.
+#
+# Then the weather takes the ink, differently for each line. All the forces live
+# OUTSIDE the frame (sinks without absorb), so nothing gathers in the middle:
+#   bass    -> heavy ink, pulled down off the bottom edge (drips)
+#   voice   -> smoke, drawn up into an updraft above the top edge
+#   strings -> ribbons, stretched by a wind blowing off the right edge
+#   bells   -> sparks
+#   three vortices across the width, stirred by the bass
+# Weather builds through the sections (calm A -> storm D -> settling E).
+#
+# Framing: everything stays within x ±1.55, y ±0.85 so a 16:9 frame holds it all.
+
+camera:
+  projection: perspective
+  # fov is across the short side; at distance ~2.95 the z = 0 plane spans about ±1 vertically.
+  fov: 40
+  target: [0, 0, 0]
+  pos:
+    - { lfo: sine, period: 16bars, range: [-0.3, 0.3] }     # gentle sway: staves at different
+    - { lfo: sine, period: 24bars, range: [-0.08, 0.12] }   # depths slide past each other
+    - 2.95
+
+depth:
+  fog: { density: 0.18, color: "#000000" }
+  size_attenuation: true
+
+signals:
+  # The playhead's x: one sweep across the frame per 4-bar cycle.
+  sweep: { lfo: saw, period: 4bars, range: [-1.5, 1.5] }
+  # How hard the weather blows, by section.
+  storm: { from: section, map: { A: 0.15, B: 0.35, C: 0.55, D: 1.0, E: 0.3 }, smooth: 4 }
+  # The bass stirs the air.
+  stir: { from: bass.rms, smooth: 0.3, curve: 1.5 }
+
+emitters:
+  # ---- the four staves (bottom to top, back to front) ------------------------
+  - id: bass
+    pos:
+      x: sweep
+      y: { pitch: midi.ch1, range: [-0.78, -0.48] }
+      z: -0.4
+    rate: { from: midi.ch1.gate, range: [0, 3500] }
+    bursts: { on: midi.ch1, count: 500 }
+    speed: [0.0, 0.02]
+    life: [8, 12]
+    size: 1.2
+    color: { hue: { pitch: midi.ch1, range: [0.0, 0.05] }, sat: 0.9, value: 1.0, intensity: 1.7 }
+
+  - id: bells
+    pos:
+      x: sweep
+      y: { pitch: midi.ch3, range: [-0.35, -0.1] }
+      z: -0.1
+    bursts: { on: midi.ch3, count: 1600 }
+    speed: [0.1, 0.35]
+    life: [2.5, 5]
+    size: 0.8
+    color: { hue: { pitch: midi.ch3, range: [0.1, 0.14] }, sat: 0.15, value: 1.0, intensity: 3.0 }
+
+  - id: strings
+    pos:
+      x: sweep
+      y: { pitch: midi.ch4, range: [0.0, 0.3] }
+      z: 0.05
+    rate: { from: midi.ch4.gate, range: [0, 3000] }
+    speed: [0.0, 0.015]
+    life: [10, 14]
+    color: { hue: { pitch: midi.ch4, range: [0.42, 0.5] }, sat: 0.55, value: 1.0, intensity: 1.5 }
+
+  - id: voice
+    pos:
+      x: sweep
+      y: { pitch: midi.ch2, range: [0.4, 0.7] }
+      z: 0.3
+    rate: { from: midi.ch2.gate, range: [0, 3000] }
+    direction: [0, 1, 0]
+    spread: 30
+    speed: [0.02, 0.08]
+    life: [5, 8]
+    color: { hue: { pitch: midi.ch2, range: [0.9, 0.97] }, sat: 0.6, value: 1.0, intensity: 2.0 }
+
+  # ---- staff lines: the playhead always leaves a faint trace on each staff ---
+  - id: staff-bass
+    pos: [sweep, -0.63, -0.4]
+    rate: 260
+    speed: [0, 0.004]
+    life: [3, 4]
+    size: 0.5
+    color: { hue: 0.03, sat: 0.4, value: 1.0, intensity: 0.2 }
+  - id: staff-bells
+    pos: [sweep, -0.22, -0.1]
+    rate: 200
+    speed: [0, 0.004]
+    life: [3, 4]
+    size: 0.5
+    color: { hue: 0.12, sat: 0.1, value: 1.0, intensity: 0.2 }
+  - id: staff-strings
+    pos: [sweep, 0.15, 0.05]
+    rate: 220
+    speed: [0, 0.004]
+    life: [3, 4]
+    size: 0.5
+    color: { hue: 0.46, sat: 0.4, value: 1.0, intensity: 0.2 }
+  - id: staff-voice
+    pos: [sweep, 0.55, 0.3]
+    rate: 220
+    speed: [0, 0.004]
+    life: [3, 4]
+    size: 0.5
+    color: { hue: 0.93, sat: 0.4, value: 1.0, intensity: 0.2 }
+
+sinks:
+  # Gravity for the bass, spread across the width so it drips everywhere, not to one point.
+  - { id: drip-left,   pos: [-1.2, -1.75, -0.4], radius: 1.5, strength: { from: storm, range: [0.15, 0.45] }, absorb: false }
+  - { id: drip-mid,    pos: [ 0.0, -1.75, -0.4], radius: 1.5, strength: { from: storm, range: [0.15, 0.45] }, absorb: false }
+  - { id: drip-right,  pos: [ 1.2, -1.75, -0.4], radius: 1.5, strength: { from: storm, range: [0.15, 0.45] }, absorb: false }
+  # The updraft that takes the voice.
+  - { id: up-left,     pos: [-0.9,  1.9, 0.3], radius: 1.6, strength: { from: storm, range: [0.1, 0.35] }, absorb: false }
+  - { id: up-right,    pos: [ 0.9,  1.9, 0.3], radius: 1.6, strength: { from: storm, range: [0.1, 0.35] }, absorb: false }
+  # The wind that stretches the strings, blowing off the right edge.
+  - { id: wind,        pos: [ 2.8,  0.15, 0.05], radius: 2.4, strength: { from: storm, range: [0.05, 0.5] }, absorb: false }
+
+vortices:
+  # The bass stirs the air at three points across the frame; alternating spin.
+  - { id: eddy-left,  pos: [-1.0, -0.25, -0.2], radius: 0.45, strength: { from: stir, range: [0, 0.8] } }
+  - { id: eddy-mid,   pos: [ 0.15, 0.1, 0.0],  radius: 0.4,  strength: { from: stir, range: [0, -0.7] } }
+  - { id: eddy-right, pos: [ 1.1, -0.15, -0.1], radius: 0.45, strength: { from: stir, range: [0, 0.8] } }
+
+fields:
+  flow: { scale: 1.2, speed: 0.15, strength: { from: storm, range: [0.02, 0.12] } }
+  drag: 0.8
+
+palette:                                    # dusk -> night -> aurora -> storm -> dawn
+  A: ["#04030c", "#1d1a3a", "#ece8ff"]
+  B: ["#08040e", "#3a1f3f", "#ffe8f4"]
+  C: ["#020a0a", "#123f3a", "#e2fff6"]
+  D: ["#0a0504", "#45261a", "#fff0e0"]
+  E: ["#0b0a12", "#3a3550", "#fff8f0"]
+
+render:
+  exposure: { from: mix.rms, smooth: 0.5, range: [0.9, 1.25] }
+  bloom: { intensity: 1.0, threshold: 0.9 }
+
+post:
+  vignette: 0.2          # light: the edges of the frame are part of the picture
+  grain: 0.06
+  chromatic: { hits: midi.ch3, envelope: [0.0, 0.5], range: [0, 0.004] }

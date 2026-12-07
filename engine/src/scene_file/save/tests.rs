@@ -1,0 +1,227 @@
+use super::lists::apply_list_edit;
+use super::*;
+use crate::scene_file::{parse_scene, set_number, to_binding};
+
+const DEMO: &str = include_str!("../../../../scenes/lattice-demo/scene.yaml");
+
+fn edit(path: &str) -> EditOrigin {
+    EditOrigin { yaml_path: path.into(), line: 0 }
+}
+
+/// Change one number, save, and check only that number changed.
+#[test]
+fn changes_one_number_and_keeps_comments() {
+    let (mut scene, _) = parse_scene(DEMO, "scene.yaml").unwrap();
+    let path = "lattice.wave.amplitude";
+    let v = crate::scene_file::with_value(&mut scene, path, |v| v.path.clone()).unwrap();
+    set_number(&mut scene, &format!("{path}.range[1]"), 0.07).unwrap();
+    let (out, skipped) = save_edits(DEMO, &scene, [edit(&v)].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out.contains("amplitude: { from: level, range: [0, 0.07] }   # ~15 px at 720p, like the original"));
+    // Every other line is untouched.
+    let changed = DEMO.lines().zip(out.lines()).filter(|(a, b)| a != b).count();
+    assert_eq!(changed, 1);
+    assert_eq!(DEMO.lines().count(), out.lines().count());
+    // And it still loads, with the new number.
+    let (mut again, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let r = crate::scene_file::with_value(&mut again, path, |v| v.ops.clone()).unwrap();
+    assert!(matches!(r[0], Op::Range(_, hi) if (hi - 0.07).abs() < 1e-6));
+}
+
+/// Saving with nothing changed leaves the file byte for byte the same.
+#[test]
+fn unchanged_scene_saves_identically() {
+    let (mut scene, _) = parse_scene(DEMO, "scene.yaml").unwrap();
+    let mut paths = Vec::new();
+    crate::scene_file::for_each_value(&mut scene, &mut |p, _| paths.push(edit(p)));
+    let (out, _) = save_edits(DEMO, &scene, paths.iter()).unwrap();
+    assert_eq!(out, DEMO);
+}
+
+/// A constant turned into a binding: that one field is re-written.
+#[test]
+fn constant_to_binding_rewrites_one_field() {
+    let text = "# top\nrender:\n  exposure: 1.2   # bright\n  bloom_intensity: 0.5\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    crate::scene_file::with_value(&mut scene, "render.exposure", |v| to_binding(v, "mix.rms")).unwrap();
+    let (out, _) = save_edits(text, &scene, [edit("render.exposure")].iter()).unwrap();
+    assert_eq!(out, "# top\nrender:\n  exposure: { from: mix.rms, range: [1.2, 1.2] }   # bright\n  bloom_intensity: 0.5\n");
+}
+
+/// Round-trip through a real file in the shared temp folder.
+#[test]
+fn round_trip_on_disk() {
+    let dir = std::path::Path::new("/mnt/shared/musixvid/tmp");
+    if !dir.exists() {
+        return;
+    }
+    let file = dir.join("save-test-scene.yaml");
+    std::fs::write(&file, DEMO).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (mut scene, _) = parse_scene(&text, "scene.yaml").unwrap();
+    crate::scene_file::with_value(&mut scene, "render.exposure", |v| v.source = Source::Const(1.75));
+    let (out, _) = save_edits(&text, &scene, [edit("render.exposure")].iter()).unwrap();
+    std::fs::write(&file, &out).unwrap();
+    let back = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(DEMO.matches('#').count(), back.matches('#').count());
+    let (mut again, _) = parse_scene(&back, "scene.yaml").unwrap();
+    let x = crate::scene_file::with_value(&mut again, "render.exposure", |v| v.source.clone()).unwrap();
+    assert_eq!(x, Source::Const(1.75));
+}
+
+/// Add a sink, copy one, remove an emitter: the file keeps everything
+/// else (comments included) and loads back with the same lists.
+#[test]
+fn add_duplicate_and_remove_things() {
+    let (mut scene, _) = parse_scene(DEMO, "scene.yaml").unwrap();
+    let gone = scene.emitters[0].id.clone();
+    let first_sink = scene.sinks[0].id.clone();
+    let yaml = "- id: new-well\n  pos: [0.1, 0.2, 0]\n  strength: 1.5\n  radius: 0.3\n".to_string();
+    let (extra, _) = parse_scene(&format!("sinks:\n{}", yaml.lines().map(|l| format!("  {l}\n")).collect::<String>()), "x").unwrap();
+    scene.sinks.push(extra.sinks[0].clone());
+    let mut copy = scene.sinks[0].clone();
+    copy.id = "copy-well".into();
+    scene.sinks.push(copy);
+    scene.emitters.remove(0);
+    let lists = [
+        ListEdit::Add { list: "sinks".into(), yaml },
+        ListEdit::Duplicate { list: "sinks".into(), from: first_sink, id: "copy-well".into() },
+        ListEdit::Remove { list: "emitters".into(), id: gone.clone() },
+    ];
+    let (out, skipped) = save_scene_text(DEMO, &scene, &[], &lists).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (again, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let ids = |s: &Scene| (s.emitters.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), s.sinks.iter().map(|e| e.id.clone()).collect::<Vec<_>>());
+    assert_eq!(ids(&again), ids(&scene));
+    assert!(!out.contains(&format!("id: {gone}")));
+    // The top-of-file comments are untouched.
+    assert_eq!(DEMO.lines().take(5).collect::<Vec<_>>(), out.lines().take(5).collect::<Vec<_>>());
+}
+
+/// Spawners: edit their rules and template, add one, remove one; the
+/// comments stay.
+#[test]
+fn spawner_add_edit_remove_keeps_comments() {
+    let text = "# my song\nspawners:\n  # the bass wells\n  - id: wells\n    on: bass   # low end\n    threshold: 0.3\n    cooldown: 1beat\n    max: 4\n    life: 8bars\n    make: sink\n    template:\n      pos: [0, 0, 0]\n      strength: 1.5   # pull\n      radius: 0.4\n  - id: gone\n    on: beat\n    life: 1bar\n    make: vortex\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n      radius: 0.5\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    // Edit: rules and the template's size.
+    let sp = &mut scene.spawners[0];
+    sp.on = SpawnOn::Voice("drums".into());
+    sp.threshold = 0.5;
+    sp.life = Period::Beats(2.0);
+    sp.max = 6;
+    let Template::Sink(s) = &mut sp.template else { panic!() };
+    s.radius = crate::scene_file::Value::constant(0.7);
+    let dirty: Vec<EditOrigin> = ["spawners[0].on", "spawners[0].threshold", "spawners[0].life", "spawners[0].max", "spawners[0].template.radius"].map(edit).to_vec();
+    let (out, skipped) = save_scene_text(text, &scene, &dirty, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out.contains("on: drums   # low end") && out.contains("# the bass wells") && out.contains("strength: 1.5   # pull"), "{out}");
+    let (again, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(again.spawners[0].on, SpawnOn::Voice("drums".into()));
+    assert_eq!((again.spawners[0].threshold, again.spawners[0].max, again.spawners[0].life), (0.5, 6, Period::Beats(2.0)));
+    // Add one and remove another.
+    let yaml = "- id: sparks\n  on: drums\n  life: 1beat\n  make: vortex\n  template:\n    pos: [0, 0, 0]\n    strength: 2\n".to_string();
+    let (extra, _) = parse_scene(&format!("spawners:\n{}", yaml.lines().map(|l| format!("  {l}\n")).collect::<String>()), "x").unwrap();
+    scene.spawners.remove(1);
+    scene.spawners.push(extra.spawners[0].clone());
+    let lists = [ListEdit::Remove { list: "spawners".into(), id: "gone".into() }, ListEdit::Add { list: "spawners".into(), yaml }];
+    let (out, skipped) = save_scene_text(text, &scene, &dirty, &lists).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (again, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(again.spawners.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["wells", "sparks"]);
+    assert_eq!(again.spawners[0].max, 6);
+    assert!(out.starts_with("# my song\nspawners:\n  # the bass wells\n"), "{out}");
+}
+
+/// A list the file doesn't have yet is started at the end.
+#[test]
+fn add_to_missing_list() {
+    let text = "# hi\nrender:\n  exposure: 1\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let yaml = "- id: swirl\n  pos: [0, 0, 0]\n  strength: 1\n  radius: 0.5\n".to_string();
+    let (extra, _) = parse_scene(&format!("vortices:\n{}", yaml.lines().map(|l| format!("  {l}\n")).collect::<String>()), "x").unwrap();
+    scene.vortices.push(extra.vortices[0].clone());
+    let (out, _) = save_scene_text(text, &scene, &[], &[ListEdit::Add { list: "vortices".into(), yaml }]).unwrap();
+    assert!(out.starts_with(text));
+    let (again, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(again.vortices.len(), 1);
+}
+
+// Two wells; `a` has a blank line in the middle of it.
+const BLANKY: &str = "sinks:\n  - id: a\n    pos: [0, 0, 0]\n\n    strength: 1\n    radius: 0.3\n  - id: b\n    pos: [1, 0, 0]\n    strength: 2\n    radius: 0.4\n";
+
+fn sink_ids(text: &str) -> Vec<String> {
+    let (scene, _) = parse_scene(text, "scene.yaml").unwrap_or_else(|e| panic!("{e}\n{text}"));
+    scene.sinks.iter().map(|s| s.id.clone()).collect()
+}
+
+#[test]
+fn blank_line_inside_item_remove_and_duplicate() {
+    let out = apply_list_edit(BLANKY, &ListEdit::Remove { list: "sinks".into(), id: "a".into() }).unwrap();
+    assert_eq!(sink_ids(&out), ["b"]);
+    assert!(!out.contains("strength: 1\n") && !out.contains("0.3"), "{out}");
+    let out = apply_list_edit(BLANKY, &ListEdit::Duplicate { list: "sinks".into(), from: "a".into(), id: "c".into() }).unwrap();
+    assert_eq!(sink_ids(&out), ["a", "b", "c"]);
+    let (scene, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(scene.sinks[2].radius.source, Source::Const(0.3));
+}
+
+#[test]
+fn duplicate_quoted_ids() {
+    for q in ["\"a\"", "'a'"] {
+        let text = BLANKY.replace("id: a", &format!("id: {q}"));
+        let out = apply_list_edit(&text, &ListEdit::Duplicate { list: "sinks".into(), from: "a".into(), id: "c".into() }).unwrap();
+        assert_eq!(sink_ids(&out), ["a", "b", "c"], "{out}");
+    }
+}
+
+#[test]
+fn tiny_floats_and_bool_like_strings() {
+    assert_eq!(num(0.00004), "0.00004");
+    assert_eq!(num(0.14), "0.14");
+    assert_eq!(num(3.0), "3");
+    assert_eq!(num(-0.0), "0");
+    assert!(!same(&SKind::Num(0.0), &Y::Num(0.000004)));
+    for w in ["true", "No", "null", "~", "yes", "off", "1e5", "0x10", ".5"] {
+        assert_eq!(quote(w), format!("\"{w}\""));
+    }
+    assert_eq!(quote("well"), "well");
+}
+
+#[test]
+fn bad_output_refused_and_write_is_atomic() {
+    let dir = std::path::Path::new("/mnt/shared/musixvid/tmp");
+    std::fs::create_dir_all(dir).unwrap();
+    let file = dir.join("atomic-test-scene.yaml");
+    std::fs::write(&file, BLANKY).unwrap();
+    assert!(write_checked(&file, "sinks: [ {").is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), BLANKY);
+    let new = BLANKY.replace("0.4", "0.5");
+    write_checked(&file, &new).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), new);
+    assert!(!dir.join(".atomic-test-scene.yaml.saving").exists());
+    std::fs::remove_file(&file).unwrap();
+}
+
+#[test]
+fn disk_change_never_discards_edits() {
+    assert_eq!(on_disk_change(0), DiskChange::Reload);
+    assert_eq!(on_disk_change(3), DiskChange::Ask(3));
+}
+
+#[test]
+fn hand_edit_survives_structural_save() {
+    // The running scene was loaded before the hand edit (radius 0.3).
+    let (mut scene, _) = parse_scene(BLANKY, "scene.yaml").unwrap();
+    // Meanwhile someone changed `a`'s radius in the file by hand.
+    let on_disk = BLANKY.replace("radius: 0.3", "radius: 0.9");
+    // Panel: change `a`'s strength, remove `b`.
+    scene.sinks[0].strength = crate::scene_file::Value::constant(5.0);
+    scene.sinks.remove(1);
+    let lists = [ListEdit::Remove { list: "sinks".into(), id: "b".into() }];
+    let (out, skipped) = save_scene_text(&on_disk, &scene, &[edit("sinks[0].strength")], &lists).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(sink_ids(&out), ["a"]);
+    assert!(out.contains("radius: 0.9") && out.contains("strength: 5"), "{out}");
+}

@@ -1,0 +1,126 @@
+# Odin (the song): an orrery of the loop.
+#
+# The whole track turns on a 4-bar cycle (7.38 s at 130 BPM). Every instrument
+# gets its own horizontal ring, stacked by register, and a playhead that goes
+# round once per 4 bars. All playheads share the same phase, so notes played
+# together line up along the same radius: a circular score.
+#
+# A note leaves light where the playhead is; a held note keeps drawing, so
+# note length becomes arc length. The light barely moves and slowly drifts like
+# ink, so each cycle redraws over the last: repetition becomes geometry.
+#
+#   midi.ch1  Hausbass NUC   bass, A/C/E, short-short-long every 4 bars -> low, wide ring, ember
+#   midi.ch3  Fruity DX10    sparse bells, the only A# tension          -> small inner ring, sparks
+#   midi.ch4  String GOL     2-4 bar notes, from section C              -> outer ring, pale cyan sweeps
+#   midi.ch2  Formant 3 GOL  the voice, highest, from late in B         -> top ring, violet, rising breath
+#
+# Sections: A bass+bells | B voice enters | C strings in, bells out | D all | E outro.
+# The camera starts high (rings read as circles), comes down into the structure
+# as layers join, and rises again at the end to show everything that was drawn.
+
+camera:
+  projection: perspective
+  target: [0, 0.05, 0]
+  pos:
+    around: [0, 0.05, 0]
+    axis: [0, 1, 0]                       # orbit in the horizontal plane
+    radius:    { from: section, map: { A: 2.3, B: 2.5, C: 2.7, D: 2.2, E: 3.4 }, smooth: 5 }
+    elevation: { from: section, map: { A: 62, B: 45, C: 32, D: 20, E: 70 }, smooth: 5 }
+    angle: { lfo: saw, period: 32bars, range: [0, 360] }   # slow drift round the orrery
+  fov: 45
+
+depth:
+  fog: { density: 0.35, color: "#000000" }   # the far side of each ring dims: depth
+  size_attenuation: true
+
+signals:
+  # The shared playhead: one turn per 4 bars, locked to the beat grid.
+  playhead: { lfo: saw, period: 4bars, range: [0, 360] }
+
+emitters:
+  # ---- the four instrument rings -------------------------------------------
+  - id: bass
+    pos: { around: [0, -0.40, 0], axis: [0, 1, 0], radius: 1.0, angle: playhead }
+    rate: { from: midi.ch1.gate, range: [0, 4000] }        # draws while the note is held
+    bursts: { on: midi.ch1, count: 400 }                     # a brighter knot at each attack
+    speed: [0.0, 0.015]
+    life: [12, 16]                                           # about two cycles stay visible
+    size: 1.1
+    color: { hue: { pitch: midi.ch1, range: [0.05, 0.09] }, sat: 0.85, value: 1.0, intensity: 1.6 }
+
+  - id: bells
+    pos: { around: [0, -0.10, 0], axis: [0, 1, 0], radius: 0.55, angle: playhead }
+    bursts: { on: midi.ch3, count: 1800 }                    # bells are points: small starbursts
+    speed: [0.05, 0.22]
+    life: [3, 6]
+    size: 0.9
+    color: { hue: { pitch: midi.ch3, range: [0.11, 0.15] }, sat: 0.25, value: 1.0, intensity: 3.0 }
+
+  - id: strings
+    pos: { around: [0, 0.15, 0], axis: [0, 1, 0], radius: 1.25, angle: playhead }
+    rate: { from: midi.ch4.gate, range: [0, 3000] }        # 2-4 bar notes = half and full circles
+    speed: [0.0, 0.012]
+    life: [16, 22]
+    color: { hue: { pitch: midi.ch4, range: [0.50, 0.56] }, sat: 0.4, value: 1.0, intensity: 1.4 }
+
+  - id: voice
+    pos: { around: [0, 0.42, 0], axis: [0, 1, 0], radius: 0.8, angle: playhead }
+    rate: { from: midi.ch2.gate, range: [0, 3000] }
+    direction: [0, 1, 0]                                     # the voice's light rises, like breath
+    spread: 25
+    speed: [0.02, 0.07]
+    life: [6, 10]
+    color: { hue: { pitch: midi.ch2, range: [0.78, 0.86] }, sat: 0.6, value: 1.0, intensity: 2.0 }
+
+  # ---- faint rails: each ring's playhead always leaves a dim trace ----------
+  # Life of one cycle (7.4 s) keeps a full, fading circle visible even in silence.
+  - id: rail-bass
+    pos: { around: [0, -0.40, 0], axis: [0, 1, 0], radius: 1.0, angle: playhead }
+    rate: 300
+    speed: [0, 0.003]
+    life: [7, 7.4]
+    size: 0.6
+    color: { hue: 0.07, sat: 0.5, value: 1.0, intensity: 0.25 }
+  - id: rail-bells
+    pos: { around: [0, -0.10, 0], axis: [0, 1, 0], radius: 0.55, angle: playhead }
+    rate: 200
+    speed: [0, 0.003]
+    life: [7, 7.4]
+    size: 0.6
+    color: { hue: 0.13, sat: 0.2, value: 1.0, intensity: 0.25 }
+  - id: rail-strings
+    pos: { around: [0, 0.15, 0], axis: [0, 1, 0], radius: 1.25, angle: playhead }
+    rate: 350
+    speed: [0, 0.003]
+    life: [7, 7.4]
+    size: 0.6
+    color: { hue: 0.53, sat: 0.3, value: 1.0, intensity: 0.25 }
+  - id: rail-voice
+    pos: { around: [0, 0.42, 0], axis: [0, 1, 0], radius: 0.8, angle: playhead }
+    rate: 250
+    speed: [0, 0.003]
+    life: [7, 7.4]
+    size: 0.6
+    color: { hue: 0.82, sat: 0.4, value: 1.0, intensity: 0.25 }
+
+fields:
+  # Barely-there drift: old cycles blur like ink while the current one stays sharp.
+  flow: { scale: 1.5, speed: 0.04, strength: 0.03 }
+  drag: 1.5
+
+palette:                                    # dark / mid / highlight, per section
+  A: ["#020308", "#1b2440", "#e8eeff"]      # night
+  B: ["#04030a", "#2e1f45", "#f4e8ff"]      # the voice arrives: violet
+  C: ["#01070a", "#123a42", "#e0fbff"]      # strings: teal
+  D: ["#060404", "#3d2a1c", "#fff1dc"]      # everything: warm
+  E: ["#020308", "#1b2440", "#e8eeff"]      # back to night
+
+render:
+  exposure: { from: mix.rms, smooth: 0.5, range: [0.85, 1.2] }
+  bloom: { intensity: 1.0, threshold: 0.9 }
+
+post:
+  vignette: 0.4
+  grain: 0.05
+  # The one tension note lives in the bells: let each bell shimmer the image slightly.
+  chromatic: { hits: midi.ch3, envelope: [0.0, 0.5], range: [0, 0.004] }

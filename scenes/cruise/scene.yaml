@@ -1,0 +1,150 @@
+# Cruise: a ship cruising over a sheet of space, passing gravity wells.
+# Uses only generic signals, so it runs on any track.
+#   tempo  -> cruising speed: the grid slides one line per beat; each well
+#             takes 8 bars to pass
+#   bass   -> bass hits drop gravity wells ahead (spawner `wells`); the hit's
+#             strength sets how deep each well pulls and how big it is
+#   drums  -> the trail kicks out a burst and the grid flashes on every hit
+#   other  -> each synth hit flashes a warm cloud of sparks ahead
+#   vocals -> a swirl opens up and stirs everything around it
+#   mix    -> grid sway and brightness, drifting dust
+#
+# Geometry: the grid lies in the z = 0 plane. The camera looks along it from
+# -y, so +y is "ahead" (top of the screen) and things coming towards the
+# ship move to -y (down the screen).
+
+camera:
+  projection: perspective
+  pos: { around: [0, 0, 0], radius: 2.8, angle: { lfo: sine, period: 32bars, range: [-6, 6] }, elevation: -35 }
+  target: [0, 0.3, 0]             # framed so a well's whole route fits: enters at the top edge, leaves at the bottom
+  fov: 55
+  roll: { from: bass, smooth: 0.6, range: [0, 2] }   # a slight lean in heavy passages
+  # Drift gently towards wells as they form, and pull back between them.
+  # Kept mild (amount 0.35, zoom no closer than 0.75) so it never feels seasick.
+  follow:
+    amount: 0.35
+    zoom: [0.75, 1.0]
+    smooth: 2.5
+
+depth:
+  fog: { density: 0.35, color: "#000000" }   # far wells emerge from the dark
+  size_attenuation: true
+
+# Wells swallow trail and spark particles; 150 held weight = mass 1.0.
+absorb_scale: 150
+
+signals:
+  level: { from: mix.rms, smooth: 0.25 }
+  bass:  { from: bass.rms, envelope: [0.03, 0.4] }
+
+emitters:
+  # The ship is only implied: a faint engine trail streaming back towards
+  # the viewer. Drum hits flare it briefly; the wells bend it as they pass.
+  - id: ship
+    pos: [0, -0.35, 0.05]
+    rate: { from: level, range: [150, 600] }
+    bursts: { on: drums, count: { from: velocity, range: [150, 700] } }   # every drum hit kicks
+    direction: 270                # backwards, down the screen
+    spread: 25
+    speed: [0.25, 0.4]
+    life: [1.0, 2.0]
+    size: 1.2
+    shape: streak
+    weight: 0.25                  # light: a well needs ~600 trail particles to fill
+    color: { hue: 0.58, sat: 0.6, value: 1.0, intensity: { hits: drums, envelope: [0.005, 0.25], range: [0.5, 1.6] } }
+
+spawners:
+  - id: wells
+    on: bass                      # bass events
+    threshold: 0.3                # ignore soft ones
+    cooldown: 1beat               # at most one new well per beat
+    max: 8                        # the engine's limit for wells
+    life: 8bars
+    when_full: replace            # a new note pushes out the oldest well
+    make: sink
+    template:
+      # x: a random lane per well; y: 2.9 (far ahead) -> -0.94 (passed),
+      # 3.84 units per 8 bars = one grid line (0.12) per beat.
+      pos: [{ from: seed, range: [-0.7, 0.7] }, { from: age, range: [2.9, -0.94] }, 0]
+      # Each well swallows the particles that reach it and grows heavier:
+      # pull, size and rim glow = the hit's strength plus what it holds
+      # (mass clamped to 0..1, so a full well is at most ~1.5x the strongest hit).
+      absorb: true
+      hold: 4                     # swallowed matter fades out after 4 s
+      strength: { sum: [{ from: strength, range: [0, 2.5] }, { from: mass, clamp: [0, 1], range: [0, 1.2] }] }
+      radius: 0.45
+      body:
+        shape: blob
+        size: { sum: [{ from: strength, curve: 0.7, range: [0.04, 0.14] }, { from: mass, clamp: [0, 1], curve: 0.7, range: [0, 0.07] }] }
+        color: { hue: 0.6, sat: 0.35, value: 1.0, intensity: { sum: [{ from: strength, range: [0.5, 3.0] }, { from: mass, clamp: [0, 1], range: [0, 1.5] }] } }
+        shade: 0.9
+        line_width: 0.08
+        wobble: { from: bass, range: [0.05, 0.25] }
+        wobble_speed: 0.25
+
+  # Synths / everything else: each hit flashes a warm cloud of sparks ahead,
+  # at its own random spot, which then drifts down towards the ship.
+  - id: sparks
+    on: other
+    threshold: 0.2
+    max: 8
+    when_full: replace
+    life: 2bars
+    make: emitter
+    template:
+      pos: [{ from: seed, range: [-1.0, 1.0] }, { sum: [{ from: seed2, range: [0.8, 2.4] }, { from: age, range: [0, -1.0] }] }, 0.05]
+      rate: { from: age, invert: true, curve: 4, range: [0, 2500] }   # a flash that fades
+      spread: 360
+      speed: [0.05, 0.3]
+      life: [0.6, 1.4]
+      size: 1.6
+      shape: dot
+      weight: 0.15
+      color: { hue: 0.08, sat: 0.7, value: 1.0, intensity: { from: strength, range: [0.8, 2.2] } }
+
+  # Vocals (rare): a slow swirl opens up, stirring everything around it.
+  - id: voice-swirls
+    on: vocals
+    threshold: 0.2
+    max: 3
+    when_full: replace
+    life: 4bars
+    make: vortex
+    template:
+      pos: [{ from: seed, range: [-0.6, 0.6] }, { from: age, range: [2.0, -0.5] }, 0]
+      strength: { from: age, invert: true, range: [0, 1.2] }
+      radius: 0.6
+      body:
+        shape: circle
+        fill: 0
+        size: { from: age, range: [0.05, 0.3] }
+        color: { hue: 0.85, sat: 0.5, value: 1.0, intensity: { from: age, invert: true, range: [0, 2.0] } }
+        line_width: 0.05
+
+fields:
+  flow: { scale: 2.0, speed: 0.1, strength: 0.1 }
+  drag: 0.3
+
+lattice:
+  spacing: 0.12
+  color: "#4a78d0"
+  intensity: { sum: [{ from: level, range: [0.2, 0.5] }, { hits: drums, envelope: [0.005, 0.15], range: [0, 0.4] }] }   # flashes on drum hits
+  # Slides one line towards the ship per beat, so the grid seems endless.
+  pos: [0, { lfo: saw, period: 1beat, range: [0, -0.12] }, 0]
+  size: [6, 8]
+  wave:
+    amplitude: { from: level, range: [0, 0.03] }
+    speed: { from: level, range: [1.5, 3.5] }
+    wavelength: 8
+  wells: 0.5
+
+palette:
+  default: ["#02040a", "#1a3a6a", "#d0e4ff"]
+
+render:
+  exposure: { from: mix.rms, smooth: 0.3, range: [0.8, 1.3] }
+  bloom: { intensity: 0.8, threshold: 1.0 }
+
+post:
+  vignette: 0.35
+  grain: 0.04

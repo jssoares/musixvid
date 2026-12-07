@@ -1,0 +1,138 @@
+# Odin: four elements around a core, in 3D.
+#
+# MIDI voices (from the Odin bundle):
+#   midi.ch1  Hausbass NUC   -> fire
+#   midi.ch2  Formant 3 GOL  -> water
+#   midi.ch3  Fruity DX10    -> wind
+#   midi.ch4  String GOL     -> earth
+#
+# The elements sit at the corners of a tetrahedron around the core sink
+# (corners of a cube, every other one: azimuth 45/135/225/315 degrees,
+# elevation +-35.26). Each one slowly orbits on its own slightly tilted axis,
+# so the shape breathes instead of spinning rigidly.
+
+camera:
+  projection: perspective
+  target: core
+  pos:
+    around: core
+    # Pull in closer as the music builds.
+    radius: { from: energy, smooth: 1.5, range: [3.2, 2.2] }
+    angle: { lfo: saw, period: 16bars, range: [0, 360] }    # one turn per 16 bars
+    elevation: 20
+  fov: { from: energy, smooth: 1.5, range: [55, 42] }       # narrower = closer look
+
+depth:
+  fog: { density: 0.25, color: "#000000" }
+  size_attenuation: true
+
+signals:
+  # Compound growth: the more voices play together, the more energy.
+  energy:
+    sum: [midi.ch1.gate, midi.ch2.gate, midi.ch3.gate, midi.ch4.gate]
+    scale: 0.25                   # 4 voices -> 1.0
+    curve: 1.5                    # together counts for more than apart
+    smooth: 0.8
+  # Elevation of the "upper" corners: a bit taller (narrower) in portrait.
+  up: { from: orientation, map: { portrait: 48, landscape: 35.26 } }
+  down: { from: up, scale: -1 }
+
+emitters:
+  - id: fire
+    pos:
+      around: core
+      radius: 0.7
+      angle: { lfo: saw, period: 24bars, range: [0, 360], offset: 45 }
+      elevation: up
+      axis: [0.15, 0, 1]
+    bursts: { on: midi.ch1, count: { from: velocity, range: [200, 3000] } }
+    direction: { towards: core }
+    spread: 40
+    speed: [0.2, 0.6]
+    life: [1.5, 4.0]
+    # Reds/oranges; the note's pitch nudges the hue.
+    color: { hue: { pitch: midi.ch1, range: [0.0, 0.08] }, sat: 0.9, value: 1.0, intensity: 2.0 }
+
+  - id: water
+    pos:
+      around: core
+      radius: 0.7
+      angle: { lfo: saw, period: 28bars, range: [0, 360], offset: 315 }
+      elevation: down
+      axis: [0, 0.2, 1]
+    bursts: { on: midi.ch2, count: { from: velocity, range: [200, 3000] } }
+    direction: { towards: core }
+    spread: 40
+    speed: [0.2, 0.6]
+    life: [1.5, 4.0]
+    color: { hue: { pitch: midi.ch2, range: [0.55, 0.65] }, sat: 0.8, value: 1.0, intensity: 2.0 }
+
+  - id: wind
+    pos:
+      around: core
+      radius: 0.7
+      angle: { lfo: saw, period: 20bars, range: [0, 360], offset: 135 }
+      elevation: down
+      axis: [-0.15, 0.1, 1]
+    bursts: { on: midi.ch3, count: { from: velocity, range: [200, 3000] } }
+    direction: { towards: core }
+    spread: 50
+    speed: [0.3, 0.8]
+    life: [1.0, 3.0]
+    # Pale cyan-green, low saturation: air.
+    color: { hue: { pitch: midi.ch3, range: [0.38, 0.48] }, sat: 0.35, value: 1.0, intensity: 1.6 }
+
+  - id: earth
+    pos:
+      around: core
+      radius: 0.7
+      angle: { lfo: saw, period: 32bars, range: [0, 360], offset: 225 }
+      elevation: up
+      axis: [0, -0.15, 1]
+    bursts: { on: midi.ch4, count: { from: velocity, range: [200, 3000] } }
+    direction: { towards: core }
+    spread: 30
+    speed: [0.15, 0.4]
+    life: [2.0, 5.0]
+    # Ochre / olive.
+    color: { hue: { pitch: midi.ch4, range: [0.1, 0.2] }, sat: 0.7, value: 0.8, intensity: 1.8 }
+
+sinks:
+  - id: core
+    # Drifts slightly back (away from the viewer) as energy builds.
+    pos: [0, 0, { from: energy, range: [0, -0.4] }]
+    strength: { from: energy, range: [0.25, 1.6] }
+    radius: { from: energy, range: [0.4, 0.7] }
+    absorb: true                  # it hoards what reaches it...
+    release:                      # ...and lets go when the music drops out
+      when: { from: energy, below: 0.01 }
+      force: { from: energy, smooth: 2.0, range: [1, 6] }
+
+# Background lattice, as in the original visualiser: a faint grey grid whose
+# lines sway more, and faster, as the music builds (values converted from the
+# original's pixels: 40 px spacing, 15 px sway, 20/255 opacity).
+lattice:
+  spacing: 0.074
+  color: "#787878"
+  intensity: 0.12
+  pos: [0, 0, -0.6]               # just behind the elements
+  wave:
+    amplitude: { from: energy, smooth: 0.25, range: [0, 0.028] }
+    speed:     { from: energy, smooth: 0.25, range: [1.5, 3.5] }
+    wavelength: 6
+  wells: 0.3                      # new: the core dents the grid (0 = flat, as the original)
+
+fields:
+  flow: { scale: 2.0, speed: 0.1, strength: 0.15 }
+  drag: 0.5
+
+palette:
+  default: ["#030304", "#3a2a40", "#fff2e0"]
+
+render:
+  exposure: { from: energy, range: [0.8, 1.3] }
+  bloom: { intensity: 0.9, threshold: 1.0 }
+
+post:
+  vignette: 0.35
+  grain: 0.04

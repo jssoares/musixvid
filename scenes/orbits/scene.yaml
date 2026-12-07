@@ -1,0 +1,53 @@
+# Orbits: nothing at the centre. A sink wanders off-centre in 3D; emitters
+# circle it on tilted planes; the camera slowly orbits the whole thing.
+
+camera:
+  projection: perspective
+  pos: { around: [0, 0, 0], radius: 3.5, angle: { lfo: saw, period: 32bars, range: [0, 360] }, elevation: 25 }
+  target: wanderer
+  fov: 50
+
+depth:
+  fog: { density: 0.3 }
+  size_attenuation: true
+
+signals:
+  kick: { hits: drums, envelope: [0.005, 0.25] }
+
+sinks:
+  - id: wanderer
+    # A slow figure through space, well away from the origin.
+    pos:
+      x: { lfo: sine, period: 8bars, range: [-0.4, 1.2] }
+      y: { lfo: tri, period: 6bars, range: [-0.6, 0.3] }
+      z: { lfo: sine, period: 12bars, phase: 0.25, range: [-0.8, 0.4] }
+    strength: { from: bass.rms, smooth: 0.2, range: [0.4, 2.0] }
+    radius: 0.6
+
+emitters:
+  - id: ring_a
+    pos: { around: wanderer, radius: 0.5, angle: { lfo: saw, period: 2bars, range: [0, 360] }, axis: [1, 0, 1] }
+    rate: { from: other.rms, range: [50, 800] }
+    direction: { towards: wanderer }
+    spread: 20
+    color: { hue: 0.6, sat: 0.7, intensity: 1.5 }
+  - id: ring_b
+    # Orbits ring_a (which itself orbits the wanderer): a chain of `around`s.
+    pos: { around: ring_a, radius: 0.25, angle: { lfo: saw, period: 1bar, range: [360, 0] }, axis: [0, 1, 0.3] }
+    bursts: { on: drums, count: { from: velocity, range: [100, 1500] } }
+    direction: [0, 1, 0]
+    spread: 60
+    color: { hue: { from: section.progress, range: [0.0, 0.15] }, sat: 0.9, intensity: 2.0 }
+
+vortices:
+  - id: twist
+    pos: { around: wanderer, radius: 0.3, angle: 90, elevation: 30 }
+    strength: { from: kick, range: [0.2, 1.5] }
+    radius: 0.5
+    axis: [0.3, 1, 0]
+
+fields:
+  gravity: [0, -0.02, 0]
+
+post:
+  shake: { from: kick, range: [0, 0.01] }
