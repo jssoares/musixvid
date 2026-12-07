@@ -24,7 +24,7 @@ camera:
   # home. Banked or straight across; home is top-down or a flat edge-on line.
   moves:
     steer_by: stereo
-    views: [top_down, edge_on, banked, straight]
+    views: [top_down, banked, straight]   # edge_on off: it always tilts the same way (the "centre to left" look)
     every: 1bar          # changes start on a bar line
     turn_time: 8          # a slow, unhurried swing round
     tilt: 15
