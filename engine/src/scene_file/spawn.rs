@@ -6,6 +6,11 @@
 //! the playhead jumps backwards we simply clear everything and replay the
 //! triggers from the start. Playing, seeking and restarting therefore always
 //! give the same set of instances.
+//!
+//! With `lead`, each instance is created `lead` BEFORE its event. Creation
+//! times are in the same order as event times, so we simply walk the triggers
+//! by creation time: a trigger is "reached" once its creation time has passed,
+//! which may be up to `lead` before the event itself (the look-ahead).
 
 use super::eval::{Inst, hash01};
 use super::grid::Grid;
@@ -16,6 +21,8 @@ use super::model::*;
 pub struct Instance {
     /// When it was spawned (seconds).
     pub spawn_t: f64,
+    /// When its musical event happens (= `spawn_t` unless the spawner has a `lead`).
+    pub event_t: f64,
     /// Which trigger spawned it (seeds come from this, not a global RNG).
     pub index: usize,
     /// Strength of the spawning event, frozen.
@@ -60,8 +67,10 @@ impl SpawnerRun {
             self.last_spawn = None;
             self.instances.clear();
         }
+        // Look ahead: admit every event whose instance should already have
+        // been created, i.e. events up to `lead` in the future.
         while let Some(&(te, strength)) = self.triggers.get(self.next)
-            && te <= t
+            && created_at(sp, grid, te) <= t
         {
             self.admit(sp, grid, te, strength, self.next);
             self.next += 1;
@@ -70,8 +79,11 @@ impl SpawnerRun {
         self.last_t = t;
     }
 
-    /// Apply threshold, cooldown and max to one trigger.
+    /// Apply threshold, cooldown and max to one trigger (event at `te`).
+    /// Cooldown is measured between event times; `max` counts instances
+    /// alive when the new one would be created.
     fn admit(&mut self, sp: &Spawner, grid: &Grid, te: f64, strength: f32, index: usize) {
+        let ts = created_at(sp, grid, te);
         if strength < sp.threshold {
             return;
         }
@@ -80,7 +92,7 @@ impl SpawnerRun {
         {
             return;
         }
-        self.instances.retain(|i| age(sp, grid, i.spawn_t, te) < 1.0);
+        self.instances.retain(|i| age(sp, grid, i.spawn_t, ts) < 1.0);
         if self.instances.len() >= sp.max {
             if !sp.replace_oldest {
                 return;
@@ -88,7 +100,7 @@ impl SpawnerRun {
             self.instances.remove(0);
         }
         self.last_spawn = Some(te);
-        self.instances.push(Instance { spawn_t: te, index, strength, entity: None, key: None });
+        self.instances.push(Instance { spawn_t: ts, event_t: te, index, strength, entity: None, key: None });
     }
 
     /// The per-instance source values for `inst` at time `t`.
@@ -101,6 +113,8 @@ impl SpawnerRun {
             seed: seed(0),
             seed2: seed(1),
             mass: 0.0, // filled in by the runtime (it owns the GPU readback)
+            arrival: arrival(sp, grid, inst, t) as f32,
+            to_event: (inst.event_t - t) as f32,
         }
     }
 }
@@ -114,4 +128,25 @@ pub fn instance_key(spawner_id: &str, index: usize) -> String {
 /// (musical lives follow the beat grid, so `8bars` bends with the tempo).
 fn age(sp: &Spawner, grid: &Grid, spawn_t: f64, t: f64) -> f64 {
     grid.cycles(sp.life, t) - grid.cycles(sp.life, spawn_t)
+}
+
+/// When the instance for an event at `te` is created: `lead` earlier.
+fn created_at(sp: &Spawner, grid: &Grid, te: f64) -> f64 {
+    if lead_is_zero(sp.lead) { te } else { grid.before(sp.lead, te) }
+}
+
+fn lead_is_zero(lead: Period) -> bool {
+    matches!(lead, Period::Seconds(n) | Period::Beats(n) | Period::Bars(n) if n <= 0.0)
+}
+
+/// 0 at creation, 1 on the event, then keeps rising at the same pace (in
+/// `lead` units, so a 7-bar lead reaches 2 seven bars after the hit).
+/// Without a lead the instance is "already there": always 1.
+fn arrival(sp: &Spawner, grid: &Grid, inst: &Instance, t: f64) -> f64 {
+    if lead_is_zero(sp.lead) {
+        return 1.0;
+    }
+    // WHY cycles: they are linear in the lead's unit and differ by exactly
+    // 1 between creation and event (see `Grid::before`).
+    (grid.cycles(sp.lead, t) - grid.cycles(sp.lead, inst.spawn_t)).max(0.0)
 }

@@ -55,6 +55,17 @@ impl Grid {
         }
     }
 
+    /// The time one `period` before `t` (the inverse step of `cycles`), so
+    /// `cycles(period, before(period, t)) == cycles(period, t) - 1`.
+    /// WHY: a spawner's `lead: 7bars` must follow tempo changes too.
+    pub fn before(&self, period: Period, t: f64) -> f64 {
+        match period {
+            Period::Seconds(s) => t - s as f64,
+            Period::Beats(n) => self.time_at_beat(self.beat_pos(t) - n as f64),
+            Period::Bars(n) => self.time_at_beat(self.beat_pos(t) - (n * self.beats_per_bar as f32) as f64),
+        }
+    }
+
     /// The time at which `beat_pos` equals `pos` (the inverse of `beat_pos`).
     pub fn time_at_beat(&self, pos: f64) -> f64 {
         let b = &self.beats;

@@ -53,33 +53,50 @@ emitters:
     weight: 0.25                  # light: a well needs ~600 trail particles to fill
     color: { hue: 0.58, sat: 0.6, value: 1.0, intensity: { hits: drums, envelope: [0.005, 0.25], range: [0.5, 1.6] } }
 
+  # Dust drifting towards the ship: matter for the wells to catch. Denser when
+  # the track is fuller, almost none in quiet passages.
+  - id: dust
+    pos: [0, 2.6, 0]
+    rate: { from: level, curve: 1.5, range: [0, 400] }
+    direction: 270
+    spread: 50
+    speed: [0.2, 0.3]
+    life: [8.0, 12.0]
+    size: 1.0
+    shape: dot
+    weight: 0.3
+    color: { hue: 0.6, sat: 0.3, value: 1.0, intensity: 0.35 }
+
 spawners:
   - id: wells
     on: bass                      # bass events
     threshold: 0.3                # ignore soft ones
     cooldown: 1beat               # at most one new well per beat
     max: 8                        # the engine's limit for wells
-    life: 8bars
-    when_full: replace            # a new note pushes out the oldest well
+    lead: 7bars                   # appear 7 bars early...
+    life: 9bars                   # long enough to glide off the bottom of the frame
+    when_full: skip               # never cut short a well that's already on its way
     make: sink
     template:
-      # x: a random lane per well; y: 2.9 (far ahead) -> -0.94 (passed),
-      # 3.84 units per 8 bars = one grid line (0.12) per beat.
-      pos: [{ from: seed, range: [-0.7, 0.7] }, { from: age, range: [2.9, -0.94] }, 0]
+      # x: a random lane per well. Speed: 3.36 units per 7 bars, matching the grid.
+      # ...and reach the ship (y = -0.35) exactly on the bass note: `arrival` is 0
+      # when the well appears and 1 at the moment of its hit. y = 3.01 - 3.36 x arrival,
+      # so it starts far ahead, lands on the ship at 1 and keeps drifting past.
+      pos: [{ from: seed, range: [-0.7, 0.7] }, { from: arrival, scale: -3.36, offset: 3.01 }, 0]
       # Each well swallows the particles that reach it and grows heavier:
       # pull, size and rim glow = the hit's strength plus what it holds
       # (mass clamped to 0..1, so a full well is at most ~1.5x the strongest hit).
       absorb: true
       hold: 4                     # swallowed matter fades out after 4 s
-      strength: { sum: [{ from: strength, range: [0, 2.5] }, { from: mass, clamp: [0, 1], range: [0, 1.2] }] }
+      strength: { mul: [{ sum: [{ from: strength, range: [0, 2.5] }, { from: mass, clamp: [0, 1], range: [0, 1.2] }] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] }   # the dent eases out too
       radius: 0.45
       # A dark hole with an odd-shaped, wobbling glowing rim. It grows in from
       # nothing over the first tenth of its life (no popping up), then with its
       # strike strength and the mass it swallows.
       body:
         shape: blob
-        size: { mul: [{ sum: [{ from: strength, curve: 0.7, range: [0.04, 0.14] }, { from: mass, clamp: [0, 1], curve: 0.7, range: [0, 0.07] }] }, { from: age, range: [0, 10], clamp: [0, 1] }] }
-        color: { hue: 0.6, sat: 0.35, value: 1.0, intensity: { sum: [{ from: strength, range: [0.5, 3.0] }, { from: mass, clamp: [0, 1], range: [0, 1.5] }] } }
+        size: { mul: [{ sum: [{ from: strength, curve: 0.7, range: [0.04, 0.14] }, { from: mass, clamp: [0, 1], curve: 0.7, range: [0, 0.07] }] }, { from: age, range: [0, 10], clamp: [0, 1] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] }   # grows in, fades out at the end
+        color: { hue: 0.6, sat: 0.35, value: 1.0, intensity: { mul: [{ sum: [{ from: strength, range: [0.5, 3.0] }, { from: mass, clamp: [0, 1], range: [0, 1.5] }] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] } }
         shade: 0.9
         line_width: 0.08
         wobble: { from: bass, range: [0.05, 0.25] }
@@ -103,6 +120,7 @@ spawners:
       size: 1.6
       shape: dot
       weight: 0.15
+      pull: { mul: [{ from: strength, range: [0.3, 1.0] }, { from: age, invert: true }] }   # a flash also tugs nearby matter, fading with it
       color: { hue: 0.08, sat: 0.7, value: 1.0, intensity: { from: strength, range: [0.8, 2.2] } }
 
   # Vocals (rare): a slow swirl opens up, stirring everything around it.
@@ -136,7 +154,11 @@ lattice:
   color: "#4a78d0"
   intensity: { sum: [{ from: level, range: [0.2, 0.5] }, { hits: drums, envelope: [0.005, 0.15], range: [0, 0.4] }] }   # flashes on drum hits
   # Slides one line towards the ship per beat, so the grid seems endless.
-  pos: [0, { lfo: saw, period: 1beat, range: [0, -0.12] }, 0]
+  # Swings left and right once every 8 bars (locked to the beat grid), swinging
+  # wider when the track is fuller, nudged by the stereo balance; scrolls one
+  # line per beat towards the ship, so the cruising speed follows the tempo.
+  pos: [{ sum: [{ mul: [{ lfo: sine, period: 8bars, range: [-1, 1] }, { from: level, range: [0.12, 0.35] }] }, { from: mix.pan, smooth: 0.6, scale: 1.5, clamp: [-0.2, 0.2] }] }, 0, 0]
+  scroll: [0, -1]
   size: [6, 8]
   wave:
     amplitude: { from: level, range: [0, 0.03] }

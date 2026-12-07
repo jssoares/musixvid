@@ -68,7 +68,7 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
 /// without an `id` (instances are named after the spawner).
 fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
     p.entries(node, path);
-    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "make", "template"]);
+    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "lead", "make", "template"]);
     let id = id(p, node, path);
     let on = match get(node, "on").map(|n| p.text(n, &join(path, "on"))) {
         Some(s) if s == "beat" => SpawnOn::Beat,
@@ -102,6 +102,8 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
             Period::Seconds(1.0)
         }
     };
+    // `lead` is optional: 0 means "create on the event", as before.
+    let lead = get(node, "lead").map_or(Period::Seconds(0.0), |n| p.period(n, &join(path, "lead")));
     let tp = join(path, "template");
     let make = get(node, "make").map(|n| p.text(n, &join(path, "make"))).unwrap_or_default();
     let empty = Node { line: node.line, kind: Kind::Map(Vec::new()) };
@@ -129,7 +131,7 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
             Template::Vortex(Vortex { id: id.clone(), ..vortex(p, tnode, &tp) })
         }
     };
-    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, template, line: node.line }
+    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, line: node.line }
 }
 
 /// Parse a list of entities (`emitters:` etc.) with a size limit.
@@ -264,6 +266,8 @@ fn emitter(p: &mut Parser, node: &Node, path: &str) -> Emitter {
         life: min_max(p, node, "life", path, [1.5, 4.0]),
         size: Value::constant(0.0),
         weight: Value::constant(0.0),
+        pull: Value::constant(0.0),
+        pull_radius: Value::constant(0.0),
         color,
         shape: particle_shape(p, node, path),
         body: body(p, node, path),
@@ -525,7 +529,7 @@ fn post(p: &mut Parser, node: Option<&Node>) -> Post {
 fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     let path = "lattice";
     p.entries(node, path);
-    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells"]);
+    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll"]);
     let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
     let wave = get(node, "wave").unwrap_or(&empty);
     p.check_keys(wave, "lattice.wave", &["amplitude", "speed", "wavelength"]);
@@ -552,5 +556,6 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
         wave_speed: val(p, wave, "speed", "lattice.wave", 1.5),
         wavelength: val(p, wave, "wavelength", "lattice.wave", 8.0),
         wells: val(p, node, "wells", path, 0.0),
+        scroll: min_max(p, node, "scroll", path, [0.0, 0.0]),
     }
 }

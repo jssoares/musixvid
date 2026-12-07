@@ -24,7 +24,8 @@ pub struct Ctx<'a> {
     pub masses: &'a HashMap<String, f32>,
 }
 
-/// Per-instance values read by `age`, `age_s`, `strength`, `seed`, `seed2`
+/// Per-instance values read by `age`, `age_s`, `strength`, `seed`, `seed2`,
+/// `arrival`, `to_event`
 /// and `mass` (fixed sinks get an `Inst` too, with only `mass` set).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Inst {
@@ -34,6 +35,8 @@ pub struct Inst {
     pub seed: f32,
     pub seed2: f32,
     pub mass: f32,
+    pub arrival: f32,
+    pub to_event: f32,
 }
 
 impl Inst {
@@ -45,6 +48,8 @@ impl Inst {
             "seed" => Some(self.seed),
             "seed2" => Some(self.seed2),
             "mass" => Some(self.mass),
+            "arrival" => Some(self.arrival),
+            "to_event" => Some(self.to_event),
             _ => None,
         }
     }

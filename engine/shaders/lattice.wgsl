@@ -14,8 +14,8 @@ struct LatticeSink {
 struct LatticeParams {
     center: vec4f,       // xyz = grid centre, w = spacing
     half: vec4f,         // x, y = half width / height, z = time (s), w = wells
-    color: vec4f,        // rgb = colour * intensity, a unused
-    wave: vec4f,         // x = amplitude, y = speed (rad/s), z = 2*pi / wavelength, w unused
+    color: vec4f,        // rgb = colour * intensity, a = scroll x (lines, 0..1)
+    wave: vec4f,         // x = amplitude, y = speed (rad/s), z = 2*pi / wavelength, w = scroll y (lines)
     lines_x: u32,        // vertical lines either side of the centre one
     lines_y: u32,        // horizontal lines either side of the centre one
     segments: u32,       // segments per line
@@ -66,11 +66,13 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     var p: vec2f;
     if (line < nx) {
         // Vertical line.
-        let base = (f32(line) - f32(L.lines_x)) * spacing;
+        // `+ L.color.a` slides every line by the scroll (a fraction of a
+        // spacing); the edge fade hides lines coming and going.
+        let base = (f32(line) - f32(L.lines_x) + L.color.a) * spacing;
         p = vec2f(base + sin(time * speed + base * k) * amp, mix(-L.half.y, L.half.y, t));
     } else {
         // Horizontal line.
-        let base = (f32(line - nx) - f32(L.lines_y)) * spacing;
+        let base = (f32(line - nx) - f32(L.lines_y) + L.wave.w) * spacing;
         p = vec2f(mix(-L.half.x, L.half.x, t), base + sin(time * speed + base * k) * amp);
     }
 

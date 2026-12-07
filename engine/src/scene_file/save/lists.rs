@@ -195,8 +195,13 @@ pub fn save_scene_text(text: &str, scene: &Scene, dirty: &[EditOrigin], lists: &
         want(&format!("vortices[{}].body.shape", v.id), None);
     }
     for sp in &scene.spawners {
-        for k in ["on", "threshold", "max", "cooldown", "life"] {
-            want(&format!("spawners[{}].{k}", sp.id), None);
+        for k in ["on", "threshold", "max", "cooldown", "life", "lead"] {
+            let path = format!("spawners[{}].{k}", sp.id);
+            // WHY: a new spawner without a lead needn't get a `lead: 0` line.
+            if k == "lead" && sp.lead == crate::scene_file::model::Period::Seconds(0.0) && is_new(&path) {
+                continue;
+            }
+            want(&path, None);
         }
     }
     let is_list = |p: &str| ["emitters[", "sinks[", "vortices[", "spawners["].iter().any(|l| p.starts_with(l));

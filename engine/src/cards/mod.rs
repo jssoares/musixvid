@@ -21,7 +21,7 @@ mod widgets;
 use add::*;
 use widgets::*;
 pub use pick::{nearest, spawner_of, thing_at};
-pub use widgets::{read_reaction, reacts_to};
+pub use widgets::{Follow, Oscillate, follow_value, oscillate_summary, oscillate_value, read_follow, read_oscillate, toggle_follow};
 
 /// Something in the scene that can be clicked. The number is its position
 /// in the scene's list (`sinks`, `emitters`, `vortices`).
@@ -161,7 +161,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         None => return,
     };
 
-    let mut ed = Ed { insp, changed: false };
+    let mut ed = Ed { insp, changed: false, choices: follow_choices(&d.sounds, &d.signals) };
     let mut action = None;
     let title = match (open, list_and_id(scene, open)) {
         (Thing::Scene, _) => "Scene".into(),
@@ -174,7 +174,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
     let y = (pos[1] - 40.0).clamp(screen.min.y + 8.0, (screen.max.y - 340.0).max(8.0));
     egui::Window::new(title).id(egui::Id::unique("card")).fixed_pos([x, y]).collapsible(false).resizable(false).show(ctx, |ui| {
         match open {
-            Thing::Spawner(i) => spawner_card(ui, &mut ed, &d.sounds, &d.signals, i, &mut scene.spawners[i]),
+            Thing::Spawner(i) => spawner_card(ui, &mut ed, &d.sounds, i, &mut scene.spawners[i]),
             Thing::Scene => scene_card(ui, &mut ed, scene),
             Thing::Well(i) => {
                 let s = &mut scene.sinks[i];
@@ -189,7 +189,6 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 if s.absorb {
                     number(ui, &mut ed, "holds for (seconds)", &mut s.hold, 0.5..=30.0);
                 }
-                reacts(ui, &mut ed, &d.sounds, &d.signals, &mut s.strength);
             }
             Thing::Emitter(i) => {
                 let e = &mut scene.emitters[i];
@@ -207,12 +206,10 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 });
                 hue(ui, &mut ed, &mut e.color);
                 sliders(ui, &mut ed, e, rest);
-                reacts(ui, &mut ed, &d.sounds, &d.signals, &mut e.rate);
             }
             Thing::Swirl(i) => {
                 let v = &mut scene.vortices[i];
                 sliders(ui, &mut ed, v, Vortex::DESC.card);
-                reacts(ui, &mut ed, &d.sounds, &d.signals, &mut v.strength);
             }
             Thing::Grid => {
                 let Some(l) = &mut scene.lattice else { return };
@@ -225,8 +222,15 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                     ui.label("colour");
                 });
                 number(ui, &mut ed, "sag into wells", &mut l.wells, 0.0..=1.0);
-                ui.label("sway");
-                reacts(ui, &mut ed, &d.sounds, &d.signals, &mut l.wave_amplitude);
+                number(ui, &mut ed, "sway", &mut l.wave_amplitude, 0.0..=0.1);
+                // Drift: where the grid sits (follow the music to make it
+                // lean), and an endless scroll in lines per beat.
+                let [px, py, _] = &mut l.pos;
+                number_with(ui, &mut ed, "Drift sideways", px, -1.0..=1.0, &drift_presets(0, &d.signals));
+                number_with(ui, &mut ed, "Drift forwards", py, -1.0..=1.0, &drift_presets(1, &d.signals));
+                let [sx, sy] = &mut l.scroll;
+                number(ui, &mut ed, "scroll speed sideways (lines/beat)", sx, -2.0..=2.0);
+                number(ui, &mut ed, "scroll speed forwards (lines/beat)", sy, -2.0..=2.0);
             }
         }
         ui.separator();
@@ -272,22 +276,36 @@ mod tests {
         assert_eq!(nearest(&[], [0.0, 0.0], PICK_RADIUS), None);
     }
 
+    /// The ♪ toggle: a constant becomes a smoothed binding around its
+    /// number, reads back as the card shows it, and turns back into the
+    /// same constant (keeping its place in the file).
     #[test]
-    fn reacts_to_builds_a_smoothed_binding() {
-        let v = reacts_to(1.0, Some("bass.rms"), 0.5);
+    fn follow_toggle_builds_and_removes_a_binding() {
+        let mut c = Value::constant(1.0);
+        c.path = "sinks[w].strength".into();
+        c.line = 7;
+        // Slider 0..4: width 2, so "how much" 0.5 swings by 1.
+        let v = toggle_follow(&c, "bass.rms", 2.0);
         assert_eq!(v.source, Source::Signal("bass.rms".into()));
         assert!(matches!(v.ops[..], [Op::Smooth(_), Op::Range(lo, hi)] if lo == 1.0 && hi == 2.0));
         assert_eq!(v.state.len(), v.ops.len());
-        // And it reads back as what the card shows.
-        assert_eq!(read_reaction(&v), (Some("bass.rms"), 1.0, 0.5));
-        // "None" is a plain number; the beat is a pulse.
-        assert_eq!(reacts_to(0.3, None, 1.0).source, Source::Const(0.3));
-        assert_eq!(reacts_to(0.3, Some("beat.phase"), 1.0).source, Source::BeatPhase);
-        // Moving the resting number keeps how much it reacts.
-        let mut v = v;
-        set_resting(&mut v, 2.0);
-        assert_eq!(read_reaction(&v).1, 2.0);
-        assert!(matches!(v.ops[1], Op::Range(2.0, 3.0)));
+        assert_eq!((v.path.as_str(), v.line), ("sinks[w].strength", 7));
+        assert_eq!(read_follow(&v, 2.0), Some(Follow { signal: "bass.rms".into(), amount: 0.5, smooth: 0.15 }));
+        // Off again: the plain number, same place.
+        let off = toggle_follow(&v, "bass.rms", 2.0);
+        assert_eq!(off.source, Source::Const(1.0));
+        assert!(off.ops.is_empty());
+        assert_eq!((off.path.as_str(), off.line), ("sinks[w].strength", 7));
+        assert_eq!(read_follow(&off, 2.0), None);
+        // The beat is a pulse; pan swings both ways around the number.
+        let f = |signal: &str| Follow { signal: signal.into(), amount: 1.0, smooth: 0.2 };
+        assert_eq!(follow_value(0.3, &f("beat.phase"), 1.0).source, Source::BeatPhase);
+        let mut pan = follow_value(0.25, &f("mix.pan"), 0.5);
+        assert_eq!(read_follow(&pan, 0.5), Some(f("mix.pan")));
+        // Moving the slider moves the centre and keeps how much it follows.
+        set_resting(&mut pan, -0.5);
+        assert_eq!(resting(&pan), -0.5);
+        assert_eq!(read_follow(&pan, 0.5), Some(f("mix.pan")));
     }
 
     /// A `--no-stems` + MIDI bundle: the lists show only what it has.
@@ -305,8 +323,11 @@ mod tests {
         .unwrap();
         let names = Names::from_manifest(&m);
         let signals: Vec<String> = names.signals.iter().cloned().collect();
-        let reacts: Vec<String> = reacts_choices(&names.sounds, &signals).into_iter().map(|c| c.0).collect();
-        assert_eq!(reacts, ["None", "Whole mix", "Beat", "Bar"]);
+        let follows: Vec<String> = follow_choices(&names.sounds, &signals).into_iter().map(|c| c.0).collect();
+        assert_eq!(follows, ["Whole mix", "Beat", "Bar"]);
+        // The grid's drift offers the action always, stereo only if there.
+        let drift: Vec<String> = drift_presets(0, &signals).into_iter().map(|c| c.1).collect();
+        assert_eq!(drift, ["focus.x"]);
         let appears: Vec<(String, String)> = appears_choices(&names.sounds);
         let labels: Vec<&str> = appears.iter().map(|c| c.0.as_str()).collect();
         assert_eq!(labels, ["Whole mix", "Hausbass NUC (MIDI 1)", "Beat", "Bar", "Section"]);
@@ -339,6 +360,64 @@ mod tests {
             let yaml = spawner_template(kind, "x", "bass", [0.0, 0.5, 0.0]);
             let s = parse_template("spawners", &yaml).unwrap_or_else(|| panic!("{kind}: {yaml}"));
             assert_eq!(s.spawners.len(), 1, "{kind}");
+        }
+    }
+
+    /// "Oscillate": every option builds the expected binding and reads back.
+    #[test]
+    fn oscillate_builds_each_option_and_reads_back() {
+        let plain = Oscillate { shape: LfoShape::Tri, period: Period::Bars(8.0), phase: 0.25, amount: 0.25, louder: None };
+        let v = oscillate_value(1.0, &plain);
+        assert_eq!(v.source, Source::Lfo { shape: LfoShape::Tri, period: Period::Bars(8.0), phase: 0.25 });
+        assert!(matches!(&v.ops[..], [Op::Range(lo, hi), Op::Scale(k), Op::Offset(b)]
+            if (*lo, *hi) == (-1.0, 1.0) && k.source == Source::Const(0.25) && b.source == Source::Const(1.0)));
+        assert_eq!(v.state.len(), v.ops.len());
+        assert_eq!(read_oscillate(&v), Some((plain.clone(), 1.0)));
+        // Each shape and unit survives the trip.
+        for shape in [LfoShape::Sine, LfoShape::Saw, LfoShape::Square, LfoShape::Noise] {
+            let o = Oscillate { shape, period: Period::Beats(2.0), ..plain.clone() };
+            assert_eq!(read_oscillate(&oscillate_value(0.0, &o)), Some((o, 0.0)));
+        }
+        // Louder: "how far" becomes the sound's smoothed loudness times the amount.
+        let loud = Oscillate { louder: Some("mix.rms".into()), ..plain.clone() };
+        let v = oscillate_value(1.0, &loud);
+        let Op::Scale(k) = &v.ops[1] else { panic!() };
+        assert_eq!(k.source, Source::Signal("mix.rms".into()));
+        assert!(matches!(k.ops[..], [Op::Smooth(_), Op::Range(z, a)] if z == 0.0 && a == 0.25));
+        assert_eq!(read_oscillate(&v), Some((loud, 1.0)));
+        // The slider moves the centre; the swing stays.
+        let mut m = oscillate_value(1.0, &plain);
+        set_resting(&mut m, 3.0);
+        assert_eq!(resting(&m), 3.0);
+        assert_eq!(read_oscillate(&m), Some((plain, 3.0)));
+        // Not ours: a follow binding, a plain LFO.
+        assert_eq!(read_oscillate(&Value::constant(1.0)), None);
+        assert_eq!(read_oscillate(&follow_value(0.0, &Follow { signal: "bass.rms".into(), amount: 1.0, smooth: 0.1 }, 1.0)), None);
+    }
+
+    #[test]
+    fn oscillate_summary_reads_like_a_sentence() {
+        let o = Oscillate { shape: LfoShape::Sine, period: Period::Bars(8.0), phase: 0.0, amount: 0.25, louder: None };
+        assert_eq!(summary(&oscillate_value(0.0, &o)), "swings every 8 bars · ±0.25");
+        let o = Oscillate { louder: Some("mix.rms".into()), period: Period::Beats(1.0), ..o };
+        assert_eq!(summary(&oscillate_value(0.0, &o)), "swings every 1 beat · ±0.25 · wider when Whole mix is loud");
+    }
+
+    /// Saved to YAML and loaded again, the card still sees its oscillation.
+    #[test]
+    fn oscillate_survives_a_save() {
+        use crate::scene_file::{EditOrigin, parse_scene, save_edits, with_value};
+        let text = "render:\n  exposure: 1.2   # bright\n";
+        let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+        for louder in [None, Some("mix.rms".to_string())] {
+            let o = Oscillate { shape: LfoShape::Saw, period: Period::Bars(8.0), phase: 0.5, amount: 0.3, louder };
+            with_value(&mut scene, "render.exposure", |v| *v = Value { path: v.path.clone(), line: v.line, ..oscillate_value(1.2, &o) }).unwrap();
+            let edit = EditOrigin { yaml_path: "render.exposure".into(), line: 0 };
+            let (out, _) = save_edits(text, &scene, [edit].iter()).unwrap();
+            assert!(out.contains("# bright"), "{out}");
+            let (mut again, _) = parse_scene(&out, "scene.yaml").unwrap();
+            let back = with_value(&mut again, "render.exposure", |v| read_oscillate(v)).unwrap();
+            assert_eq!(back, Some((o, 1.2)), "{out}");
         }
     }
 }

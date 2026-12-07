@@ -83,6 +83,10 @@ pub fn period_text(p: &Period) -> String {
 /// One readable line for a binding, e.g.
 /// "follows bass loudness · smoothed 0.4 s · 0.09 → 0.14".
 pub fn summary(v: &Value) -> String {
+    // A card's "oscillate" binding reads as one sentence, not its parts.
+    if let Some((o, _)) = crate::cards::read_oscillate(v) {
+        return crate::cards::oscillate_summary(&o);
+    }
     let mut parts = vec![match &v.source {
         Source::Const(c) => format!("fixed at {}", short(*c)),
         Source::Signal(n) => format!("follows {}", lower(n)),

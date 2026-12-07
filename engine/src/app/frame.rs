@@ -269,7 +269,7 @@ impl Engine {
         // Spawned instances come after the fixed things in each list; they
         // pick as their spawner (see `cards::thing_at`).
         let scene = self.runtime.scene();
-        things.extend(state.sinks.iter().enumerate().filter_map(|(i, s)| Some((thing_at(scene, "sinks", i, &s.key)?, s.pos))));
+        things.extend(state.sinks.iter().enumerate().filter(|(_, s)| !s.is_pull()).filter_map(|(i, s)| Some((thing_at(scene, "sinks", i, &s.key)?, s.pos))));
         things.extend(state.emitters.iter().enumerate().filter_map(|(i, e)| Some((thing_at(scene, "emitters", i, "")?, e.pos))));
         things.extend(state.vortices.iter().enumerate().filter_map(|(i, v)| Some((thing_at(scene, "vortices", i, "")?, v.pos))));
         if let Some(l) = &state.lattice {

@@ -169,6 +169,11 @@ pub struct Emitter {
     /// How much each particle adds to a sink's `mass` while held (`weight:`,
     /// default 1). Read at spawn and kept by the particle.
     pub weight: Value,
+    /// The emitter also pulls like a well of this strength (`pull:`,
+    /// default 0 = no pull), without swallowing anything.
+    pub pull: Value,
+    /// How far that pull reaches (`pull_radius:`, default 0.4).
+    pub pull_radius: Value,
     pub color: Color,
     /// What each particle looks like (`shape:`). Fixed per scene.
     pub shape: ParticleShape,
@@ -340,6 +345,8 @@ pub struct Lattice {
     pub wavelength: Value,
     /// How strongly sinks dent the grid (0 = off).
     pub wells: Value,
+    /// Endless drift: lines per beat sideways (x) and forwards (y).
+    pub scroll: [Value; 2],
 }
 
 /// The outline a body draws. Fixed per scene (not bindable).
@@ -423,13 +430,15 @@ pub struct Scene {
 /// stored as `Source::Signal(name)` (so code that lists every source kind
 /// keeps working) and resolved per instance by `eval`:
 /// `age` 0..1 over the instance's life, `age_s` seconds since spawn,
-/// `strength` of the spawning event, `seed`/`seed2` random 0..1 per instance.
+/// `strength` of the spawning event, `seed`/`seed2` random 0..1 per instance,
+/// `arrival` 0 at creation → 1 at the event (then keeps rising) and
+/// `to_event` seconds until the event (negative after it).
 /// `mass` (particles held / `absorb_scale`) is also allowed on fixed sinks.
 /// Built-in sources computed from the live scene each frame (one frame late,
 /// see `focus.rs`).
 pub const FOCUS_SOURCES: [&str; 5] = ["focus.x", "focus.y", "focus.z", "focus.spread", "focus.activity"];
 
-pub const INSTANCE_SOURCES: [&str; 6] = ["age", "age_s", "strength", "seed", "seed2", "mass"];
+pub const INSTANCE_SOURCES: [&str; 8] = ["age", "age_s", "strength", "seed", "seed2", "mass", "arrival", "to_event"];
 
 /// What makes a spawner fire.
 #[derive(Debug, Clone, PartialEq)]
@@ -463,8 +472,12 @@ pub struct Spawner {
     pub max: usize,
     /// When full: replace the oldest (true) or skip the event (false).
     pub replace_oldest: bool,
-    /// How long each instance lives.
+    /// How long each instance lives (counted from its creation).
     pub life: Period,
+    /// How long BEFORE its event each instance is created (0 = on the
+    /// event). WHY: the analysis is offline, so we know events in advance
+    /// and can let a thing travel in and arrive exactly on the hit.
+    pub lead: Period,
     pub template: Template,
     pub line: usize,
 }

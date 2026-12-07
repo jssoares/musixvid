@@ -28,6 +28,9 @@ pub struct EmitterState {
     pub size: f32,
     /// Mass each particle adds to a sink that holds it.
     pub weight: f32,
+    /// Pulls like a well of this strength (0 = no pull); see `add_pull_sinks`.
+    pub pull: f32,
+    pub pull_radius: f32,
     pub color: Hsvi,
     /// What each particle looks like (copied into particles at spawn).
     pub shape: super::model::ParticleShape,
@@ -46,6 +49,16 @@ pub struct SinkState {
     pub absorb: bool,
     /// Longest a particle stays held (seconds).
     pub hold: f32,
+}
+
+impl SinkState {
+    /// Key prefix of the implicit sink an emitter's `pull` makes.
+    pub const PULL_KEY: &'static str = "pull:";
+
+    /// Is this the implicit sink of a pulling emitter (not a real well)?
+    pub fn is_pull(&self) -> bool {
+        self.key.starts_with(Self::PULL_KEY)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +150,9 @@ pub struct LatticeState {
     pub wave_speed: f32,
     pub wavelength: f32,
     pub wells: f32,
+    /// How far the lines have scrolled, in lines (0..1, x and y): the
+    /// shader shifts every line by this much of a spacing.
+    pub scroll: [f32; 2],
 }
 
 /// One visible body for this frame (see `model::Body`).

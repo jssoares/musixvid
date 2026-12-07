@@ -52,6 +52,9 @@ pub struct SceneRuntime {
     /// Normalised mass (held particles / absorb_scale) per sink key (see
     /// `SinkState::key`), as last read back from the GPU.
     masses: HashMap<String, f32>,
+    /// The lattice's scroll so far (lines, 0..1) and the beat position it
+    /// was last advanced at.
+    scroll: ([f32; 2], Option<f64>),
 }
 
 impl SceneRuntime {
@@ -85,6 +88,7 @@ impl SceneRuntime {
             focus: Focus::default(),
             follow_state: None,
             masses: HashMap::new(),
+            scroll: ([0.0; 2], None),
         };
         rt.spawn_runs = rt.build_spawn_runs();
         Ok(rt)
@@ -180,7 +184,7 @@ impl SceneRuntime {
     /// Evaluate every binding for this frame. `aspect` is output width / height.
     pub fn evaluate(&mut self, frame: &FrameContext, aspect: f32) -> SceneState {
         let SceneRuntime {
-            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, masses, ..
+            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, masses, scroll, ..
         } = self;
         let masses = &*masses;
 
@@ -317,6 +321,8 @@ impl SceneRuntime {
                 }
             }
         }
+        // Emitters with `pull` also act as wells, after the real ones.
+        dropped += add_pull_sinks(&mut sinks, &emitters);
         *last_dropped = dropped;
 
         let c = &mut scene.camera;
@@ -370,8 +376,16 @@ impl SceneRuntime {
             shake: eval(&mut p.shake, &cx),
         };
 
+        // Beats since last frame drive the lattice scroll. Clamped, so a
+        // seek doesn't make the grid jump many lines (it wraps anyway).
+        let beat_now = grid.beat_pos(frame.t);
+        let beats = scroll.1.map_or(0.0, |was| (beat_now - was).clamp(-1.0, 1.0)) as f32;
+        scroll.1 = Some(beat_now);
         let lattice = scene.lattice.as_mut().map(|l| {
             let intensity = eval(&mut l.intensity, &cx).max(0.0);
+            for (axis, phase) in scroll.0.iter_mut().enumerate() {
+                *phase = scroll_step(*phase, eval(&mut l.scroll[axis], &cx), beats);
+            }
             LatticeState {
                 spacing: eval(&mut l.spacing, &cx),
                 color: l.color.map(|c| c * intensity),
@@ -381,6 +395,7 @@ impl SceneRuntime {
                 wave_speed: eval(&mut l.wave_speed, &cx),
                 wavelength: eval(&mut l.wavelength, &cx),
                 wells: eval(&mut l.wells, &cx),
+                scroll: scroll.0,
             }
         });
 
@@ -499,6 +514,8 @@ fn emitter_state(
         life: [eval(&mut e.life[0], cx), eval(&mut e.life[1], cx)],
         size: eval(&mut e.size, cx),
         weight: eval(&mut e.weight, cx).max(0.0),
+        pull: eval(&mut e.pull, cx),
+        pull_radius: eval(&mut e.pull_radius, cx).max(0.0),
         color: hsvi(&mut e.color, cx),
         shape: e.shape,
     }
@@ -520,6 +537,40 @@ fn sink_state(s: &mut Sink, pos: Vec3, cx: &Ctx, key: String) -> SinkState {
         absorb: s.absorb,
         hold: eval(&mut s.hold, cx).max(0.1),
     }
+}
+
+/// Append one implicit, non-swallowing sink per emitter with a `pull`, so
+/// particles near it are drawn in. WHY here and not on the GPU: the
+/// particle shader already knows how sinks pull, so an emitter that pulls
+/// is simply "one more sink" at its position.
+/// The GPU holds `MAX_SINKS`: real sinks keep their slots, then the
+/// strongest pulls win. Returns how many pulls did not fit.
+/// Advance a scroll phase (in lines) by `lines_per_beat` over `beats`,
+/// wrapped into 0..1. WHY wrap at one line: shifting the grid by a whole
+/// spacing looks exactly the same, so the drift looks endless while the
+/// number stays small (no precision loss after hours of playing).
+fn scroll_step(phase: f32, lines_per_beat: f32, beats: f32) -> f32 {
+    (phase + lines_per_beat * beats).rem_euclid(1.0)
+}
+
+fn add_pull_sinks(sinks: &mut Vec<SinkState>, emitters: &[EmitterState]) -> usize {
+    let mut pulls: Vec<&EmitterState> = emitters.iter().filter(|e| e.pull != 0.0).collect();
+    // Strongest first (a push, negative pull, counts by its size too).
+    pulls.sort_by(|a, b| b.pull.abs().total_cmp(&a.pull.abs()));
+    let free = MAX_SINKS.saturating_sub(sinks.len());
+    let dropped = pulls.len().saturating_sub(free);
+    for e in pulls.into_iter().take(free) {
+        sinks.push(SinkState {
+            id: e.id.clone(),
+            key: format!("{}{}", SinkState::PULL_KEY, e.id),
+            pos: e.pos,
+            strength: e.pull,
+            radius: e.pull_radius,
+            absorb: false,
+            hold: 1.0,
+        });
+    }
+    dropped
 }
 
 fn vortex_state(v: &mut Vortex, pos: Vec3, cx: &Ctx) -> VortexState {
@@ -595,6 +646,74 @@ fn position(p: &mut Position, cx: &Ctx, positions: &HashMap<String, Vec3>) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lattice scroll advances by lines per beat and wraps at one line
+    /// (both ways), so it looks endless and the number stays small.
+    #[test]
+    fn scroll_wraps_by_one_line() {
+        assert!((scroll_step(0.0, 0.5, 1.0) - 0.5).abs() < 1e-6);
+        assert!((scroll_step(0.75, 0.5, 1.0) - 0.25).abs() < 1e-6);
+        assert!((scroll_step(0.25, -0.5, 1.0) - 0.75).abs() < 1e-6);
+        assert!((scroll_step(0.5, 2.0, 0.25) - 0.0).abs() < 1e-6);
+        let mut phase = 0.0;
+        for _ in 0..10_000 {
+            phase = scroll_step(phase, 0.37, 0.1);
+            assert!((0.0..1.0).contains(&phase));
+        }
+    }
+
+    fn pulling(id: &str, pull: f32) -> EmitterState {
+        EmitterState {
+            id: id.into(),
+            pos: Vec3::new(1.0, 2.0, 0.0),
+            rate: 0.0,
+            direction: Vec3::ZERO,
+            spread: 0.0,
+            speed: [0.0; 2],
+            life: [1.0; 2],
+            size: 1.0,
+            weight: 1.0,
+            pull,
+            pull_radius: 0.4,
+            color: Hsvi::default(),
+            shape: ParticleShape::default(),
+        }
+    }
+
+    fn real_sink(id: &str) -> SinkState {
+        SinkState { id: id.into(), key: id.into(), pos: Vec3::ZERO, strength: 1.0, radius: 0.5, absorb: true, hold: 8.0 }
+    }
+
+    /// An emitter with `pull` becomes a non-swallowing sink at its place;
+    /// one without pull adds nothing.
+    #[test]
+    fn pulling_emitters_become_sinks() {
+        let mut sinks = vec![real_sink("w")];
+        let dropped = add_pull_sinks(&mut sinks, &[pulling("a", 0.0), pulling("b", 2.0)]);
+        assert_eq!(dropped, 0);
+        assert_eq!(sinks.len(), 2);
+        let s = &sinks[1];
+        assert_eq!((s.id.as_str(), s.strength, s.radius, s.absorb), ("b", 2.0, 0.4, false));
+        assert_eq!(s.pos, Vec3::new(1.0, 2.0, 0.0));
+        assert!(s.is_pull() && !sinks[0].is_pull());
+    }
+
+    /// The 8-sink cap: real sinks keep their slots, then the strongest
+    /// pulls (by size, pushes too); the rest are counted as dropped.
+    #[test]
+    fn pull_sinks_respect_the_cap_in_order() {
+        let mut sinks: Vec<SinkState> = (0..6).map(|i| real_sink(&format!("w{i}"))).collect();
+        let emitters = [pulling("weak", 0.5), pulling("strong", 3.0), pulling("push", -2.0), pulling("mid", 1.0)];
+        let dropped = add_pull_sinks(&mut sinks, &emitters);
+        assert_eq!(sinks.len(), MAX_SINKS);
+        assert_eq!(dropped, 2);
+        let ids: Vec<&str> = sinks.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["w0", "w1", "w2", "w3", "w4", "w5", "strong", "push"]);
+        // Already full: every pull is dropped, no real sink is moved.
+        let mut full: Vec<SinkState> = (0..MAX_SINKS).map(|i| real_sink(&format!("w{i}"))).collect();
+        assert_eq!(add_pull_sinks(&mut full, &emitters), 4);
+        assert!(full.iter().all(|s| !s.is_pull()));
+    }
 
     fn cam(projection: Projection) -> CameraState {
         CameraState { projection, pos: Vec3::new(0.0, 0.0, 4.0), target: Vec3::ZERO, fov: 45.0, roll: 0.0, view_scale: 1.0 }

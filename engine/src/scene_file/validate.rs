@@ -16,6 +16,10 @@ pub struct Names {
     /// WHY: the cards' "Reacts to" / "Appears on" lists come from here, so
     /// a bundle without stems (or MIDI-only) offers only what it really has.
     pub sounds: Vec<(String, String)>,
+    /// Song tempo and bar length (0 = unknown: 120 bpm, 4 beats), used to
+    /// compare periods in different units (e.g. `lead: 8s` vs `life: 2bars`).
+    pub bpm: f64,
+    pub beats_per_bar: f64,
 }
 
 impl Names {
@@ -24,6 +28,8 @@ impl Names {
         n.signals.extend(m.signals.iter().map(|s| s.name.clone()));
         n.voices.extend(m.voices.iter().map(|v| v.id.clone()));
         n.voices.extend(m.events.keys().cloned());
+        n.bpm = m.tempo_bpm.unwrap_or(120.0).max(1.0);
+        n.beats_per_bar = super::grid::Grid::from_manifest(m).beats_per_bar() as f64;
         n.sounds = m.voices.iter().map(|v| (v.id.clone(), crate::inspector_words::voice_label(v))).collect();
         // Event voices the `voices` list forgot, in a stable order.
         let mut extra: Vec<&String> = m.events.keys().filter(|k| !m.voices.iter().any(|v| &v.id == *k)).collect();
@@ -96,7 +102,7 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
                     Some(format!("`mass: {id}`: no fixed sink with that id"))
                 }
                 Source::Signal(s) if INSTANCE_SOURCES.contains(&s.as_str()) => (!in_template).then(|| {
-                    format!("`{s}` only works inside spawners[].template (age, age_s, strength, seed, seed2)")
+                    format!("`{s}` only works inside spawners[].template (age, age_s, arrival, to_event, strength, seed, seed2)")
                 }),
                 Source::Signal(s)
                     if !scene_signals.contains(s.as_str())
@@ -127,6 +133,15 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
         }
         if !spawner_ids.insert(sp.id.as_str()) || entity_ids.contains_key(&sp.id) {
             err(&mut errs, sp.line, &path, format!("duplicate id \"{}\"", sp.id));
+        }
+        // An instance created `lead` early must still be alive on its event.
+        if in_beats(sp.lead, names) > in_beats(sp.life, names) + 1e-6 {
+            err(
+                &mut errs,
+                sp.line,
+                &format!("{path}.lead"),
+                format!("`lead` ({}) is longer than `life` ({}): the instance would die before its event; make `life` longer", period_text(sp.lead), period_text(sp.life)),
+            );
         }
         if let SpawnOn::Voice(voice) = &sp.on
             && !names.voices.contains(voice)
@@ -228,6 +243,26 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
 
 /// Visit a value and every value nested inside it (combine items, scale/offset).
 /// Ids may only use `A-Z a-z 0-9 _ -` (and can't be empty).
+/// A period's length in beats (at the song's average tempo).
+fn in_beats(p: Period, names: &Names) -> f64 {
+    let bpm = if names.bpm > 0.0 { names.bpm } else { 120.0 };
+    let bar = if names.beats_per_bar > 0.0 { names.beats_per_bar } else { 4.0 };
+    match p {
+        Period::Seconds(s) => s as f64 * bpm / 60.0,
+        Period::Beats(n) => n as f64,
+        Period::Bars(n) => n as f64 * bar,
+    }
+}
+
+/// A period as written in the scene file (`2s`, `1beat`, `7bars`).
+fn period_text(p: Period) -> String {
+    match p {
+        Period::Seconds(n) => format!("{n}s"),
+        Period::Beats(n) => format!("{n}beat{}", if n == 1.0 { "" } else { "s" }),
+        Period::Bars(n) => format!("{n}bar{}", if n == 1.0 { "" } else { "s" }),
+    }
+}
+
 pub fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
@@ -337,6 +372,7 @@ fn for_each_value(s: &Scene, f: &mut dyn FnMut(&Value, bool)) {
             .into_iter()
             .chain(&l.pos)
             .chain(&l.size)
+            .chain(&l.scroll)
             .for_each(|v| f(v, false));
     }
 }

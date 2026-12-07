@@ -89,6 +89,22 @@ size: { from: bass.rms, smooth: 0.15, range: [0.2, 0.9] }   # source + operators
 In the map form, `from` (or another source key, see below) comes first; **operators then apply
 in the order written**.
 
+**On the cards (click-the-picture UI)** every slider has a small ♪ toggle ("follow the music").
+Off, the field is a plain number. On, it shows *follows [sound]*, *how much* and *smooth*, and
+writes a binding around the slider's number (moving the slider moves that centre):
+
+```yaml
+strength: { from: bass.rms, smooth: 0.15, range: [1.5, 3.5] }          # loudness / brightness: rests at 1.5, rises
+pos: [{ from: mix.pan, smooth: 0.3, scale: 0.5, offset: 0 }, 0, 0]     # stereo pan / focus.*: swings both ways
+rate: { from: beat.phase, invert: true, range: [60, 300] }             # a pulse on every beat
+```
+
+*How much* = 1 swings the value by half the slider's width. The menu lists each voice's
+loudness (`.rms`), stereo (`.pan`) and brightness (`.centroid`) where the bundle has them, plus
+Beat and Bar. Saving writes the binding in flow style on the field's one line (comments kept);
+a field the file left out is added as a new line in its block. A binding the cards didn't
+make shows as "custom" and is edited in the Advanced inspector.
+
 ### Sources
 
 | source | meaning |
@@ -103,7 +119,7 @@ in the order written**.
 | `section` | the current section label, only useful with `map` |
 | `orientation` | `portrait` or `landscape` (square counts as landscape), only useful with `map` |
 | `aspect` | output width / height (1.78 for 16:9, 0.5625 for 9:16) |
-| `age` / `age_s` / `strength` / `seed` / `seed2` | per-instance values, **only inside `spawners[].template`** (see [Spawners](#spawners)); elsewhere they are an error |
+| `age` / `age_s` / `arrival` / `to_event` / `strength` / `seed` / `seed2` | per-instance values, **only inside `spawners[].template`** (see [Spawners](#spawners)); elsewhere they are an error |
 | `from: focus.x` / `focus.y` / `focus.z` | where the action is: the weighted average of all entity positions, fixed and spawned. Weights: sinks and vortices by \|strength\|, emitters by rate / 500 plus recent bursts (count / 100, fading with a 0.6 s half-life), bodies by intensity; the origin always counts a little (0.05), so an empty scene focuses on 0,0,0 |
 | `from: focus.spread` | weighted radius (scene units) of the action around that centre |
 | `from: focus.activity` | 0..1, how much is happening overall: total weight over its recent peak (the peak relaxes over ~20 s), smoothed over 0.4 s |
@@ -172,6 +188,8 @@ emitters:
     color: { hue: { pitch: midi.ch2, range: [0.0, 0.08] }, sat: 0.9, value: 1.0, intensity: 2.0 }
     shape: chevron                        # particle look (fixed): dot (default), chevron, square, triangle, ring, streak, drop
     weight: 1.0                           # mass each particle adds to a sink holding it (default 1; read at spawn, 0..255)
+    pull: 0.8                             # also pulls like a well of this strength (default 0 = none; negative pushes)
+    pull_radius: 0.4                      # how far that pull reaches (default 0.4)
 
 sinks:
   - id: core
@@ -246,7 +264,8 @@ spawners:
     cooldown: 1beat     # min time between spawns (period syntax; default none)
     max: 4              # most alive at once (1..32, default 4)
     when_full: skip     # skip (default) the new event, or `replace` the oldest instance
-    life: 8bars         # how long each instance lives (period syntax; required)
+    life: 8bars         # how long each instance lives, from its creation (period syntax; required)
+    lead: 0             # create each instance this long BEFORE its event (period syntax; default 0)
     make: sink          # sink | emitter | vortex
     template:           # the normal entity fields, without `id`
       pos: [{ from: seed, range: [-0.7, 0.7] }, { from: age, range: [2.9, -0.94] }, 0]
@@ -261,9 +280,49 @@ Inside a template, besides every normal source and operator:
 |---|---|
 | `age` | 0 → 1 over the instance's life (musical lives follow the beat grid) |
 | `age_s` | seconds since the instance was spawned |
+| `arrival` | 0 when the instance is created → 1 exactly on its event, then keeps rising past 1 at the same pace until it dies (2 = one more `lead` after the event). Always 1 without a `lead` |
+| `to_event` | seconds until the event: positive before it, 0 on it, negative after |
 | `strength` | strength of the event that spawned it, frozen at spawn (`beat`/`bar`/`section` events have strength 1) |
 | `seed`, `seed2` | two independent random numbers 0..1, fixed per instance |
 | `mass` | a spawned sink's held weight / `absorb_scale` (see [Mass](#mass-weight-mass-absorb_scale-hold)) |
+
+### Arriving on the hit (`lead`)
+
+The analysis is done before playback, so every event is known in advance. With
+`lead`, each instance is created that long **before** its event and can travel
+in to land exactly on the hit, like notes on a rhythm-game highway.
+
+- `strength` is still that event's strength.
+- `threshold`, `cooldown`, `max`/`when_full` decide per event as usual
+  (cooldown is measured between event times; `max` counts the instances alive
+  when the new one is created).
+- `life` counts from creation, so it must cover the lead: `lead` longer than
+  `life` is an error (mixed units are compared at the song's tempo).
+- Seeking anywhere, even into the middle of a lead, shows exactly the
+  instances that would be there when playing (including ones whose event is
+  still up to `lead` ahead).
+
+Worked example: a well that appears 7 bars early high above the scene, sinks
+down and reaches `y = -0.35` exactly on the bass note, then stays there:
+
+```yaml
+spawners:
+  - id: falling-wells
+    on: bass
+    threshold: 0.5
+    cooldown: 2bars
+    max: 4
+    lead: 7bars         # created 7 bars before the bass note...
+    life: 9bars         # ...and lives 2 bars after it (life >= lead)
+    make: sink
+    template:
+      # arrival 0 -> 1 over the 7 bars; `range` clamps, so after the hit
+      # (arrival > 1) it stays at -0.35.
+      pos: [{ from: seed, range: [-0.6, 0.6] }, { from: arrival, range: [1.4, -0.35] }, 0]
+      # gentle while travelling, full pull from the hit on
+      strength: { from: arrival, curve: 3, range: [0.2, 2.0] }
+      radius: 0.4
+```
 
 These names shadow an analysis signal of the same name inside templates, and
 are an error anywhere else.
@@ -330,6 +389,7 @@ lattice:
     speed: { from: mix.rms, smooth: 0.25, range: [1.5, 3.5] }      # radians per second (default 1.5)
     wavelength: 8                 # scene units between lines that sway in step (default 8)
   wells: 0.35                     # how far sinks dent the grid (default 0 = flat)
+  scroll: [0.25, 0]               # endless drift, lines per beat [sideways, forwards] (default [0, 0])
 ```
 
 - The grid is centred on `pos` (a line always runs through the centre) and lies in the plane
@@ -344,6 +404,13 @@ lattice:
   sink, so sinks read as gravity wells in a sheet of space. Lines glow a little brighter inside a well.
 - The wave reproduces a classic "breathing grid": bind `amplitude` and `speed` to a smoothed
   level (e.g. `{ from: mix.rms, smooth: 0.25 }`). 0.04 units is about 15 px at 720p.
+- **Drift**: `pos` x / y move the whole grid; on the grid card they are *Drift sideways* and
+  *Drift forwards*, whose ♪ menus also offer *stereo balance* (`mix.pan`) and *towards the
+  action* (`focus.x` / `focus.y`, see [camera.follow](#following-the-action-camerafollow)).
+- **Scroll**: `scroll` slides every line continuously, in lines per beat (negative = the other
+  way), following the beat grid. It wraps after one line spacing, so it looks endless (no need
+  for an `lfo: saw` on `pos`). Bindable, e.g. `scroll: [{ from: mix.rms, range: [0, 1] }, 0]`
+  scrolls faster when it's loud. Pauses with playback.
 - Lines are 1 pixel wide. See `scenes/lattice-demo/` for a full scene.
 
 ## Bodies

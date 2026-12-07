@@ -152,3 +152,97 @@ fn beat_spawner_makes_emitters() {
     assert_eq!(s.emitters.len(), 2);
     assert!((s.emitters[1].rate - 75.0).abs() < 1e-3, "{}", s.emitters[1].rate);
 }
+
+/// A spawner with a `lead`: x = arrival, y = to_event, z = strength.
+/// Only the 0.9 events pass, one per second: 4.0, 5.0, 6.0, 7.0 s.
+fn lead_scene(lead: &str, life: &str) -> String {
+    format!(
+        "spawners:
+  - id: wells
+    on: bass
+    threshold: 0.7
+    cooldown: 2beats
+    max: 8
+    life: {life}
+    lead: {lead}
+    make: sink
+    template:
+      pos: [{{ from: arrival }}, {{ from: to_event }}, {{ from: strength }}]
+      strength: {{ from: age_s }}
+"
+    )
+}
+
+/// (arrival, to_event) of each live instance, rounded.
+fn arrivals(state: &SceneState) -> Vec<(f32, f32)> {
+    let r = |v: f32| (v * 100.0).round() / 100.0;
+    state.sinks.iter().map(|s| (r(s.pos.x), r(s.pos.y))).collect()
+}
+
+#[test]
+fn lead_creates_instances_before_their_event() {
+    let mut rt = runtime(&lead_scene("1s", "3s"));
+    assert!(at(&mut rt, 2.9).sinks.is_empty());
+    // Created at 4.0 - 1 s: arrival 0, the event is 1 s away.
+    assert_eq!(arrivals(&at(&mut rt, 3.0)), [(0.0, 1.0)]);
+    assert_eq!(arrivals(&at(&mut rt, 3.5)), [(0.5, 0.5)]);
+    // Exactly on the hit: arrival 1, to_event 0, the event's strength.
+    let s = at(&mut rt, 4.0);
+    assert_eq!(arrivals(&s)[0], (1.0, 0.0));
+    assert!((s.sinks[0].pos.z - 0.9).abs() < 1e-6);
+    // After the hit arrival keeps rising and to_event goes negative.
+    assert_eq!(arrivals(&at(&mut rt, 4.5))[0], (1.5, -0.5));
+    // `life` counts from creation: the 4.0 one (born 3.0) dies at 6.0.
+    assert_eq!(ages(&at(&mut rt, 5.9)).len(), 3);
+    // At 6.0 it is gone; the oldest left is the 5.0 one, a second past its hit.
+    let s = arrivals(&at(&mut rt, 6.0));
+    assert_eq!((s.len(), s[0]), (3, (2.0, -1.0)));
+}
+
+#[test]
+fn musical_lead_follows_the_beat_grid() {
+    // 2 beats at 120 bpm = 1 s, so the same timing as `1s`.
+    let mut rt = runtime(&lead_scene("2beats", "3s"));
+    assert!(at(&mut rt, 2.95).sinks.is_empty());
+    assert_eq!(arrivals(&at(&mut rt, 3.5)), [(0.5, 0.5)]);
+    assert_eq!(arrivals(&at(&mut rt, 4.0)), [(1.0, 0.0), (0.0, 1.0)]);
+}
+
+#[test]
+fn lead_longer_than_life_is_an_error() {
+    let e = runtime_err(&lead_scene("4s", "2s"));
+    assert!(e.contains("spawners.wells.lead") && e.contains("`lead` (4s) is longer than `life` (2s)"), "{e}");
+    // Mixed units are compared at the song's tempo: 2 bars (8 beats) > 3 s (6 beats).
+    assert!(runtime_err(&lead_scene("2bars", "3s")).contains("longer than `life`"));
+    assert!(runtime_err(&lead_scene("1bar", "3s")).is_empty());
+}
+
+#[test]
+fn seek_into_a_lead_window() {
+    // Jumping straight to 3.5 s: the 4.0 event's instance already exists.
+    let mut fresh = runtime(&lead_scene("1s", "3s"));
+    assert_eq!(arrivals(&at(&mut fresh, 3.5)), [(0.5, 0.5)]);
+    // Seeking backwards into the window from later gives the same.
+    let mut rt = runtime(&lead_scene("1s", "3s"));
+    at(&mut rt, 9.0);
+    assert_eq!(arrivals(&at(&mut rt, 3.5)), [(0.5, 0.5)]);
+    // Two events ahead at once: 4.0 and 5.0, created at 2.5 and 3.5.
+    assert_eq!(arrivals(&at(&mut runtime(&lead_scene("1.5s", "3s")), 3.75)), [(0.83, 0.25), (0.17, 1.25)]);
+}
+
+#[test]
+fn lead_is_deterministic_after_seek() {
+    let yaml = lead_scene("1beat", "1bars");
+    let snapshot = |s: &SceneState| s.sinks.iter().map(|k| (k.pos, k.strength)).collect::<Vec<_>>();
+    let mut played = runtime(&yaml);
+    let mut t = 0.0;
+    while t < 6.6 {
+        at(&mut played, t);
+        t += 1.0 / 60.0;
+    }
+    let reference = snapshot(&at(&mut played, 6.6));
+    assert!(!reference.is_empty());
+    at(&mut played, 1.0);
+    assert_eq!(snapshot(&at(&mut played, 6.6)), reference);
+    assert_eq!(snapshot(&at(&mut runtime(&yaml), 6.6)), reference);
+}

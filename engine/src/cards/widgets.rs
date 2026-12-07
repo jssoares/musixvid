@@ -1,65 +1,200 @@
-//! Card widgets: sliders, the hue picker, "reacts to a sound", periods,
+//! Card widgets: sliders, the hue picker, the ♪ "follow the music" toggle, periods,
 //! and the spawner card. `Ed` records which fields a widget changed.
 
 // `use super::*` pulls in what cards/mod.rs imports and defines (Thing,
 // Scene, Inspector, ...), so this file need not repeat the list.
 use super::*;
 use crate::inspector_words::friendly;
-/// How far "how much" = 1 pushes the value above its resting number.
-/// WHY relative: pull, spin and amount have very different units, so we
-/// scale by the value itself (or a small step if it is 0).
-pub(super) fn span(base: f32) -> f32 {
-    if base.abs() > 1e-4 { 2.0 * base } else { 0.05 }
+/// A card slider's "follow the music" settings (the ♪ toggle).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Follow {
+    /// The signal it follows: `bass.rms`, `mix.pan`, `beat.phase`, `focus.x`...
+    pub signal: String,
+    /// 0..1: how far the value moves, as a share of half the slider's width.
+    pub amount: f32,
+    /// Seconds of smoothing (0 = jumpy, ~0.5 = lazy).
+    pub smooth: f32,
 }
 
-/// Build the value for "Reacts to `sound`, by `amount` (0..1)": it rests at
-/// `base` when the sound is quiet and rises with its loudness, gently smoothed.
-pub fn reacts_to(base: f32, sound: Option<&str>, amount: f32) -> Value {
-    let Some(sound) = sound else { return Value::constant(base) };
-    let hi = base + amount * span(base);
-    let (source, ops) = match sound {
+/// Signals centred on 0 (stereo pan -1..1, a position like `focus.x`):
+/// they swing the value both ways around the slider instead of only up.
+fn centred(signal: &str) -> bool {
+    signal.ends_with(".pan") || signal.starts_with("focus.")
+}
+
+/// Build the value for "follows `f.signal`" around the slider value `base`.
+/// `width` is half the slider's range, so "how much" = 1 means a swing as
+/// big as half the slider, whatever its units.
+pub fn follow_value(base: f32, f: &Follow, width: f32) -> Value {
+    let k = f.amount * width;
+    let (source, ops) = match f.signal.as_str() {
         // A pulse: 1 right on the beat (bar), fading to 0 until the next.
-        "beat.phase" => (Source::BeatPhase, vec![Op::Invert, Op::Range(base, hi)]),
-        "bar.phase" => (Source::BarPhase, vec![Op::Invert, Op::Range(base, hi)]),
-        s => (Source::Signal(s.to_string()), vec![Op::Smooth(0.15), Op::Range(base, hi)]),
+        "beat.phase" => (Source::BeatPhase, vec![Op::Invert, Op::Range(base, base + k)]),
+        "bar.phase" => (Source::BarPhase, vec![Op::Invert, Op::Range(base, base + k)]),
+        // value = base + k * signal (`range` would clip the negative half).
+        s if centred(s) => (
+            Source::Signal(s.to_string()),
+            vec![Op::Smooth(f.smooth), Op::Scale(Box::new(Value::constant(k))), Op::Offset(Box::new(Value::constant(base)))],
+        ),
+        // Loudness, brightness (0..1): rests at `base`, rises with the sound.
+        s => (Source::Signal(s.to_string()), vec![Op::Smooth(f.smooth), Op::Range(base, base + k)]),
     };
     let state = vec![OpState::default(); ops.len()];
     Value { source, ops, state, line: 0, path: String::new(), last: base }
 }
 
-/// Read a value back as (signal it reacts to, resting number, amount).
-/// The signal is "" for no reaction and None for a binding the cards didn't
-/// make ("custom").
-pub fn read_reaction(v: &Value) -> (Option<&str>, f32, f32) {
-    let base = resting(v);
-    let amount = v
-        .ops
-        .iter()
-        .find_map(|o| if let Op::Range(lo, hi) = o { Some(((hi - lo) / span(*lo)).clamp(0.0, 1.0)) } else { None })
-        .unwrap_or(0.5);
-    let name = match &v.source {
-        Source::Const(_) => return (Some(""), base, 0.5),
-        Source::BeatPhase => Some("beat.phase"),
-        Source::BarPhase => Some("bar.phase"),
-        // The cards only ever write a voice's loudness.
-        Source::Signal(s) if s.ends_with(".rms") => Some(s.as_str()),
+/// A plain number inside an op (`scale: 0.5`), if it is one.
+fn const_of(v: &Value) -> Option<f32> {
+    match v.source {
+        Source::Const(c) if v.ops.is_empty() => Some(c),
         _ => None,
-    };
-    (name, base, amount)
+    }
 }
 
-/// What "Reacts to" offers: label and signal ("" = none). Built from the
-/// loaded bundle, so only voices that have a loudness signal are listed.
-pub fn reacts_choices(sounds: &[(String, String)], signals: &[String]) -> Vec<(String, String)> {
-    let mut list = vec![("None".to_string(), String::new())];
+/// Read a value back as the card's follow settings. None for a constant,
+/// or for a binding the cards didn't make (shown as "custom").
+pub fn read_follow(v: &Value, width: f32) -> Option<Follow> {
+    let width = width.max(1e-6);
+    let signal = match &v.source {
+        Source::BeatPhase => "beat.phase".to_string(),
+        Source::BarPhase => "bar.phase".to_string(),
+        Source::Signal(s) => s.clone(),
+        _ => return None,
+    };
+    let (smooth, amount) = match v.ops.as_slice() {
+        [Op::Invert, Op::Range(lo, hi)] => (0.15, (hi - lo) / width),
+        [Op::Smooth(t), Op::Range(lo, hi)] => (*t, (hi - lo) / width),
+        [Op::Smooth(t), Op::Scale(k), Op::Offset(b)] if const_of(b).is_some() => (*t, const_of(k)? / width),
+        _ => return None,
+    };
+    Some(Follow { signal, amount, smooth })
+}
+
+/// The ♪ toggle: a constant becomes "follows `default_signal`" around its
+/// number; a binding becomes its resting number again. Keeps the value's
+/// place in the file (`path`, `line`) so saving rewrites that one field.
+pub fn toggle_follow(v: &Value, default_signal: &str, width: f32) -> Value {
+    let mut new = match v.source {
+        Source::Const(c) => follow_value(c, &Follow { signal: default_signal.to_string(), amount: 0.5, smooth: 0.15 }, width),
+        _ => Value::constant(resting(v)),
+    };
+    new.path = v.path.clone();
+    new.line = v.line;
+    new
+}
+
+/// What the ♪ menu calls oscillating (a sentinel, never a real signal).
+pub const OSCILLATE: &str = "~oscillate";
+
+/// A card slider's "oscillate" settings: the value swings around the
+/// slider's number in time with the music.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Oscillate {
+    pub shape: LfoShape,
+    /// One full swing, in beats or bars (locked to the beat grid).
+    pub period: Period,
+    /// 0..1: where in the swing it starts.
+    pub phase: f32,
+    /// How far it swings each way, in the slider's own units.
+    pub amount: f32,
+    /// A loudness signal (`mix.rms`) that widens the swing, or None.
+    pub louder: Option<String>,
+}
+
+impl Oscillate {
+    /// What the ♪ menu starts with: a gentle sine over 8 bars.
+    pub fn default_for(width: f32) -> Oscillate {
+        Oscillate { shape: LfoShape::Sine, period: Period::Bars(8.0), phase: 0.0, amount: width * 0.25, louder: None }
+    }
+}
+
+/// Friendly names for the wave shapes, in menu order.
+pub const SHAPES: [(LfoShape, &str); 5] = [
+    (LfoShape::Sine, "smooth (sine)"),
+    (LfoShape::Tri, "triangle"),
+    (LfoShape::Saw, "ramp (saw)"),
+    (LfoShape::Square, "back and forth (square)"),
+    (LfoShape::Noise, "random-smooth"),
+];
+
+/// A finished value from a source and ops (one state slot per op).
+fn make(source: Source, ops: Vec<Op>, last: f32) -> Value {
+    let state = vec![OpState::default(); ops.len()];
+    Value { source, ops, state, line: 0, path: String::new(), last }
+}
+
+/// Build "oscillate around `base`":
+/// `{ lfo, period, phase, range: [-1, 1], scale: <how far>, offset: base }`.
+/// WHY not sum/mul: base + lfo * amount says the same thing with plain ops,
+/// and it keeps the binding one flat map in the YAML.
+/// With `louder`, "how far" becomes `{ from: <sound>, smooth: 0.3, range: [0, amount] }`,
+/// i.e. amount times the sound's smoothed loudness.
+pub fn oscillate_value(base: f32, o: &Oscillate) -> Value {
+    let how_far = match &o.louder {
+        None => Value::constant(o.amount),
+        Some(s) => make(Source::Signal(s.clone()), vec![Op::Smooth(0.3), Op::Range(0.0, o.amount)], 0.0),
+    };
+    let lfo = Source::Lfo { shape: o.shape, period: o.period, phase: o.phase };
+    let ops = vec![Op::Range(-1.0, 1.0), Op::Scale(Box::new(how_far)), Op::Offset(Box::new(Value::constant(base)))];
+    make(lfo, ops, base)
+}
+
+/// Read a value back as oscillate settings (None if the cards didn't make it).
+/// Returns the settings and the resting number.
+pub fn read_oscillate(v: &Value) -> Option<(Oscillate, f32)> {
+    let Source::Lfo { shape, period, phase } = v.source else { return None };
+    let [Op::Range(lo, hi), Op::Scale(k), Op::Offset(b)] = v.ops.as_slice() else { return None };
+    if (*lo, *hi) != (-1.0, 1.0) {
+        return None;
+    }
+    let base = const_of(b)?;
+    let (amount, louder) = match (const_of(k), &k.source, k.ops.as_slice()) {
+        (Some(a), _, _) => (a, None),
+        (None, Source::Signal(s), [Op::Smooth(_), Op::Range(z, a)]) if *z == 0.0 => (*a, Some(s.clone())),
+        _ => return None,
+    };
+    Some((Oscillate { shape, period, phase, amount, louder }, base))
+}
+
+/// One readable line for an oscillation, e.g.
+/// "swings every 8 bars · ±0.25 · wider when Whole mix is loud".
+pub fn oscillate_summary(o: &Oscillate) -> String {
+    let mut s = format!("swings every {} · ±{}", crate::inspector_words::period_text(&o.period), crate::inspector_words::short(o.amount));
+    if let Some(sig) = &o.louder {
+        // `mix.rms` -> "Whole mix – loudness" -> "Whole mix": just the sound's name.
+        let name = friendly(sig);
+        s += &format!(" · wider when {} is loud", name.split(" – ").next().unwrap_or(&name));
+    }
+    s
+}
+
+/// What "follows" offers: label and signal. Built from the loaded bundle,
+/// so a voice is listed only with the signals it really has.
+pub fn follow_choices(sounds: &[(String, String)], signals: &[String]) -> Vec<(String, String)> {
+    let mut list = Vec::new();
     for (id, label) in sounds {
-        let sig = format!("{id}.rms");
-        if signals.contains(&sig) {
-            list.push((label.clone(), sig));
+        for (suffix, what) in [("rms", ""), ("pan", " (stereo)"), ("centroid", " (brightness)")] {
+            let sig = format!("{id}.{suffix}");
+            if signals.contains(&sig) {
+                list.push((format!("{label}{what}"), sig));
+            }
         }
     }
     list.push(("Beat".into(), "beat.phase".into()));
     list.push(("Bar".into(), "bar.phase".into()));
+    list
+}
+
+/// Extra, meaningful choices for the grid's drift (axis 0 = sideways, 1 =
+/// forwards), listed before the voices.
+pub fn drift_presets(axis: usize, signals: &[String]) -> Vec<(String, String)> {
+    let mut list = Vec::new();
+    if axis == 0 && signals.iter().any(|s| s == "mix.pan") {
+        list.push(("stereo balance".to_string(), "mix.pan".to_string()));
+    }
+    // `focus.*` comes from the camera follow (scene_file/focus.rs) and is
+    // always there.
+    list.push(("towards the action".to_string(), if axis == 0 { "focus.x" } else { "focus.y" }.to_string()));
     list
 }
 
@@ -75,9 +210,22 @@ pub fn appears_choices(sounds: &[(String, String)]) -> Vec<(String, String)> {
 
 /// The number a value sits at when the music is quiet.
 pub(super) fn resting(v: &Value) -> f32 {
+    // An oscillation's `range: [-1, 1]` is the wave, not the slider: its
+    // resting number is the `offset`.
+    if let Some((_, base)) = read_oscillate(v) {
+        return base;
+    }
     match v.source {
         Source::Const(c) => c,
-        _ => v.ops.iter().find_map(|o| if let Op::Range(lo, _) = o { Some(*lo) } else { None }).unwrap_or(v.last),
+        _ => v
+            .ops
+            .iter()
+            .find_map(|o| match o {
+                Op::Range(lo, _) => Some(*lo),
+                Op::Offset(b) => const_of(b),
+                _ => None,
+            })
+            .unwrap_or(v.last),
     }
 }
 
@@ -87,10 +235,20 @@ pub(super) fn set_resting(v: &mut Value, x: f32) {
         *c = x;
         return;
     }
+    if let Some((o, _)) = read_oscillate(v) {
+        *v = Value { path: v.path.clone(), line: v.line, ..oscillate_value(x, &o) };
+        return;
+    }
     for op in &mut v.ops {
         if let Op::Range(lo, hi) = op {
             *hi = x + (*hi - *lo);
             *lo = x;
+            return;
+        }
+        if let Op::Offset(b) = op
+            && const_of(b).is_some()
+        {
+            b.source = Source::Const(x);
             return;
         }
     }
@@ -103,6 +261,8 @@ pub(super) fn set_resting(v: &mut Value, x: f32) {
 pub(super) struct Ed<'a> {
     pub(super) insp: &'a mut Inspector,
     pub(super) changed: bool,
+    /// What a ♪ "follows" menu offers (see `follow_choices`).
+    pub(super) choices: Vec<(String, String)>,
 }
 
 impl Ed<'_> {
@@ -119,61 +279,175 @@ impl Ed<'_> {
     }
 }
 
-/// A big slider for a value's resting number.
+/// A big slider for a value's resting number, with its ♪ toggle.
 pub(super) fn number(ui: &mut Ui, ed: &mut Ed, label: &str, v: &mut Value, range: std::ops::RangeInclusive<f32>) {
+    number_with(ui, ed, label, v, range, &[]);
+}
+
+/// `number`, with `presets` listed first in its "follows" menu.
+/// WHY one function for every slider: each card field gets the same ♪
+/// "follow the music" controls without per-field code.
+pub(super) fn number_with(
+    ui: &mut Ui,
+    ed: &mut Ed,
+    label: &str,
+    v: &mut Value,
+    range: std::ops::RangeInclusive<f32>,
+    presets: &[(String, String)],
+) {
+    let width = (range.end() - range.start()) * 0.5;
     let mut x = resting(v);
-    if ui.add(egui::Slider::new(&mut x, range).text(label)).changed() {
-        set_resting(v, x);
-        ed.mark_value(v);
-    }
-}
-
-/// Hue slider with a swatch of the colour it makes.
-pub(super) fn hue(ui: &mut Ui, ed: &mut Ed, c: &mut Color) {
+    let following = !matches!(v.source, Source::Const(_));
+    let mut toggle = false;
     ui.horizontal(|ui| {
-        let (sat, val) = (resting(&c.sat), resting(&c.value));
-        let mut h = resting(&c.hue);
-        let swatch: Color32 = egui::ecolor::Hsva::new(h.rem_euclid(1.0), sat.clamp(0.0, 1.0), val.clamp(0.0, 1.0), 1.0).into();
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 6.0, swatch);
-        if ui.add(egui::Slider::new(&mut h, 0.0..=1.0).text("colour")).changed() {
-            set_resting(&mut c.hue, h);
-            ed.mark_value(&c.hue);
+        if ui.add(egui::Slider::new(&mut x, range).text(label)).changed() {
+            set_resting(v, x);
+            ed.mark_value(v);
         }
+        toggle = ui.selectable_label(following, "♪").on_hover_text("follow the music").clicked();
     });
-}
-
-/// The "Reacts to [sound] / how much" pair, driving `v` (the card's main control).
-pub(super) fn reacts(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)], signals: &[String], v: &mut Value) {
-    let choices = reacts_choices(sounds, signals);
-    let (current, base, mut amount) = read_reaction(v);
-    let current = current.map(str::to_string);
-    let mut choice = current.clone();
-    ui.horizontal(|ui| {
-        ui.label("Reacts to");
-        let text = match &current {
-            None => "custom".to_string(),
-            Some(sig) => choices.iter().find(|(_, s)| s == sig).map_or_else(|| friendly(sig), |(l, _)| l.clone()),
-        };
-        egui::ComboBox::from_id_salt("reacts").selected_text(text).show_ui(ui, |ui| {
-            for (label, sig) in &choices {
-                ui.selectable_value(&mut choice, Some(sig.clone()), label);
-            }
+    let choices: Vec<(String, String)> = presets.iter().chain(&ed.choices).cloned().collect();
+    if toggle {
+        let default = choices.first().map_or("beat.phase", |c| c.1.as_str());
+        *v = toggle_follow(v, default, width);
+        ed.mark_value(v);
+        return;
+    }
+    if !following {
+        return;
+    }
+    if let Some((o, base)) = read_oscillate(v) {
+        oscillate_controls(ui, ed, label, v, &choices, o, base, width);
+        return;
+    }
+    let Some(mut f) = read_follow(v, width) else {
+        ui.small(format!("custom: {} (edit in Advanced)", summary(v)));
+        return;
+    };
+    let before = f.clone();
+    ui.push_id(label, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("   follows");
+            let text = choices.iter().find(|(_, s)| *s == f.signal).map_or_else(|| friendly(&f.signal), |(l, _)| l.clone());
+            egui::ComboBox::from_id_salt("follows").selected_text(text).show_ui(ui, |ui| {
+                for (l, sig) in &choices {
+                    ui.selectable_value(&mut f.signal, sig.clone(), l);
+                }
+                ui.selectable_value(&mut f.signal, OSCILLATE.to_string(), "Oscillate");
+            });
         });
+        ui.add(egui::Slider::new(&mut f.amount, -1.0..=1.0).text("how much"));
+        ui.add(egui::Slider::new(&mut f.smooth, 0.0..=1.0).text("smooth (s)"));
     });
-    let reacting = choice.as_ref().is_some_and(|s| !s.is_empty());
-    let how = ui.add_enabled(reacting, egui::Slider::new(&mut amount, 0.0..=1.0).text("how much"));
-    if (choice != current || how.changed())
-        && let Some(sig) = &choice
-    {
-        let sound = (!sig.is_empty()).then_some(sig.as_str());
-        let mut new = reacts_to(base, sound, amount);
+    if f.signal == OSCILLATE {
+        // Switch to oscillating around the same resting number.
+        *v = Value { path: v.path.clone(), line: v.line, ..oscillate_value(resting(v), &Oscillate::default_for(width)) };
+        ed.mark_value(v);
+        return;
+    }
+    if f != before {
+        let mut new = follow_value(resting(v), &f, width);
         new.path = v.path.clone();
         new.line = v.line;
         *v = new;
         ed.mark_value(v);
     }
     ui.small(summary(v));
+}
+
+/// The ♪ controls of an oscillating slider: shape, every, how far, phase,
+/// and "wider when [sound] is loud". Picking a sound in "follows" switches
+/// back to following it.
+#[allow(clippy::too_many_arguments)]
+fn oscillate_controls(
+    ui: &mut Ui,
+    ed: &mut Ed,
+    label: &str,
+    v: &mut Value,
+    choices: &[(String, String)],
+    mut o: Oscillate,
+    base: f32,
+    width: f32,
+) {
+    let before = o.clone();
+    let mut mode = OSCILLATE.to_string();
+    // Only loudness signals make sense for "wider when ... is loud".
+    let loud: Vec<&(String, String)> = choices.iter().filter(|(_, s)| s.ends_with(".rms")).collect();
+    ui.push_id(label, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("   follows");
+            egui::ComboBox::from_id_salt("follows").selected_text("Oscillate").show_ui(ui, |ui| {
+                for (l, sig) in choices {
+                    ui.selectable_value(&mut mode, sig.clone(), l);
+                }
+                ui.selectable_value(&mut mode, OSCILLATE.to_string(), "Oscillate");
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label("   shape");
+            let name = SHAPES.iter().find(|(s, _)| *s == o.shape).map_or("?", |(_, n)| n);
+            egui::ComboBox::from_id_salt("shape").selected_text(name).show_ui(ui, |ui| {
+                for (s, n) in SHAPES {
+                    ui.selectable_value(&mut o.shape, s, n);
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label("   every");
+            // WHY split: the number and the unit are edited separately.
+            let (mut n, mut bars) = match o.period {
+                Period::Bars(n) => (n, true),
+                Period::Beats(n) | Period::Seconds(n) => (n, false),
+            };
+            let (n0, bars0) = (n, bars);
+            ui.add(egui::DragValue::new(&mut n).range(0.25..=256.0).speed(0.25));
+            egui::ComboBox::from_id_salt("unit").selected_text(if bars { "bars" } else { "beats" }).show_ui(ui, |ui| {
+                ui.selectable_value(&mut bars, false, "beats");
+                ui.selectable_value(&mut bars, true, "bars");
+            });
+            // Only rewrite when touched, so a hand-written seconds period survives.
+            if (n, bars) != (n0, bars0) {
+                o.period = if bars { Period::Bars(n) } else { Period::Beats(n) };
+            }
+        });
+        ui.add(egui::Slider::new(&mut o.amount, 0.0..=width.max(1e-3)).text("how far (±)"));
+        ui.add(egui::Slider::new(&mut o.phase, 0.0..=1.0).text("phase"));
+        ui.horizontal(|ui| {
+            ui.label("   wider when");
+            let text = o.louder.as_ref().map_or("none".to_string(), |s| loud.iter().find(|(_, x)| x == s).map_or_else(|| friendly(s), |(l, _)| l.clone()));
+            egui::ComboBox::from_id_salt("louder").selected_text(text).show_ui(ui, |ui| {
+                ui.selectable_value(&mut o.louder, None, "none");
+                for (l, sig) in &loud {
+                    ui.selectable_value(&mut o.louder, Some(sig.clone()), l);
+                }
+            });
+            ui.label("is loud");
+        });
+    });
+    if mode != OSCILLATE {
+        // Back to following a sound, around the same resting number.
+        let f = Follow { signal: mode, amount: 0.5, smooth: 0.15 };
+        *v = Value { path: v.path.clone(), line: v.line, ..follow_value(base, &f, width) };
+        ed.mark_value(v);
+        return;
+    }
+    if o != before {
+        *v = Value { path: v.path.clone(), line: v.line, ..oscillate_value(base, &o) };
+        ed.mark_value(v);
+    }
+    ui.small(summary(v));
+}
+
+/// Hue slider (with its ♪ toggle) beside a swatch of the colour it makes.
+pub(super) fn hue(ui: &mut Ui, ed: &mut Ed, c: &mut Color) {
+    ui.horizontal(|ui| {
+        let (sat, val) = (resting(&c.sat), resting(&c.value));
+        let h = resting(&c.hue);
+        let swatch: Color32 = egui::ecolor::Hsva::new(h.rem_euclid(1.0), sat.clamp(0.0, 1.0), val.clamp(0.0, 1.0), 1.0).into();
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 6.0, swatch);
+        ui.vertical(|ui| number(ui, ed, "colour", &mut c.hue, 0.0..=1.0));
+    });
 }
 
 pub(super) fn on_word(on: &SpawnOn) -> &str {
@@ -190,6 +464,11 @@ pub(super) const UNITS: [&str; 3] = ["seconds", "beats", "bars"];
 
 /// "label [amount] [seconds/beats/bars ▾]" for a spawner period.
 pub(super) fn period(ui: &mut Ui, ed: &mut Ed, label: &str, path: String, p: &mut Period, units: &[usize]) {
+    period_min(ui, ed, label, path, p, units, 0.25);
+}
+
+/// `period` with its own smallest value (`lead` must be able to reach 0).
+pub(super) fn period_min(ui: &mut Ui, ed: &mut Ed, label: &str, path: String, p: &mut Period, units: &[usize], min: f32) {
     let (mut x, mut u) = match *p {
         Period::Seconds(x) => (x, 0),
         Period::Beats(x) => (x, 1),
@@ -197,7 +476,7 @@ pub(super) fn period(ui: &mut Ui, ed: &mut Ed, label: &str, path: String, p: &mu
     };
     let before = (x, u);
     ui.horizontal(|ui| {
-        ui.add(egui::Slider::new(&mut x, 0.25..=16.0).step_by(0.25).text(label));
+        ui.add(egui::Slider::new(&mut x, min..=16.0).step_by(0.25).text(label));
         egui::ComboBox::from_id_salt(label).selected_text(UNITS[u]).width(80.0).show_ui(ui, |ui| {
             for &i in units {
                 ui.selectable_value(&mut u, i, UNITS[i]);
@@ -212,7 +491,7 @@ pub(super) fn period(ui: &mut Ui, ed: &mut Ed, label: &str, path: String, p: &mu
 
 /// The spawner card: when things appear, how many, how long they live, and
 /// the template's main look. Edits apply to the next things it makes.
-pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)], signals: &[String], i: usize, sp: &mut Spawner) {
+pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)], i: usize, sp: &mut Spawner) {
     let p = format!("spawners[{i}]");
     ui.small("Edits apply to the next ones that appear.");
     let current = on_word(&sp.on).to_string();
@@ -250,6 +529,8 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
         ed.mark_field(format!("{p}.max"));
     }
     period(ui, ed, "lives for", format!("{p}.life"), &mut sp.life, &[0, 1, 2]);
+    // WHY: things created early can travel in and land exactly on the hit.
+    period_min(ui, ed, "arrives early by", format!("{p}.lead"), &mut sp.lead, &[0, 1, 2], 0.0);
     ui.separator();
     match &mut sp.template {
         Template::Sink(s) => {
@@ -257,7 +538,6 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
             if let Some(b) = &mut s.body {
                 hue(ui, ed, &mut b.color);
             }
-            reacts(ui, ed, sounds, signals, &mut s.strength);
         }
         Template::Emitter(e) => {
             // The colour goes after the first slider ("amount").
@@ -268,7 +548,6 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
         }
         Template::Vortex(v) => {
             sliders(ui, ed, v, Vortex::DESC.card);
-            reacts(ui, ed, sounds, signals, &mut v.strength);
         }
     }
 }

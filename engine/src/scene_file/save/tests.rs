@@ -225,3 +225,65 @@ fn hand_edit_survives_structural_save() {
     assert_eq!(sink_ids(&out), ["a"]);
     assert!(out.contains("radius: 0.9") && out.contains("strength: 5"), "{out}");
 }
+
+/// The ♪ toggle on a card slider: the field becomes a binding written in
+/// flow style on its one line (comment kept), loads back the same, and
+/// toggling off writes the plain number again.
+#[test]
+fn toggled_field_round_trips() {
+    use crate::cards::{read_follow, toggle_follow};
+    let text = "sinks:\n  - id: w   # the well\n    pos: [0, 0, 0]\n    strength: 1.5   # pull\n    radius: 0.4\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let path = "sinks[w].strength";
+    crate::scene_file::with_value(&mut scene, path, |v| *v = toggle_follow(v, "mix.rms", 4.0)).unwrap();
+    let (out, skipped) = save_edits(text, &scene, [edit("sinks[0].strength")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(out, "sinks:\n  - id: w   # the well\n    pos: [0, 0, 0]\n    strength: { from: mix.rms, smooth: 0.15, range: [1.5, 3.5] }   # pull\n    radius: 0.4\n");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let f = crate::scene_file::with_value(&mut back, path, |v| read_follow(v, 4.0)).unwrap();
+    assert_eq!(f.map(|f| (f.signal, f.amount)), Some(("mix.rms".to_string(), 0.5)));
+    // Off again: the same text as before.
+    crate::scene_file::with_value(&mut back, path, |v| *v = toggle_follow(v, "mix.rms", 4.0)).unwrap();
+    let (again, _) = save_edits(&out, &back, [edit("sinks[0].strength")].iter()).unwrap();
+    assert_eq!(again, text);
+}
+
+/// A field the file leaves out (it used its default) is added as a new line
+/// in its block, e.g. an emitter's `pull` or the lattice's `scroll` pair.
+#[test]
+fn missing_fields_are_added_on_save() {
+    let text = "emitters:\n  - id: e\n    pos: [0, 0, 0]   # here\n  - id: f\n    pos: [1, 0, 0]\nlattice:\n  spacing: 0.2\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    set_number(&mut scene, "emitters[e].pull", 2.0).unwrap();
+    set_number(&mut scene, "lattice.scroll[1]", 0.5).unwrap();
+    let edits = [edit("emitters[0].pull"), edit("lattice.scroll[0]"), edit("lattice.scroll[1]")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(
+        out,
+        "emitters:\n  - id: e\n    pos: [0, 0, 0]   # here\n    pull: 2\n  - id: f\n    pos: [1, 0, 0]\nlattice:\n  spacing: 0.2\n  scroll: [0, 0.5]\n"
+    );
+    parse_scene(&out, "scene.yaml").unwrap();
+}
+
+/// A stereo drift (centred binding: scale + offset) inside a position list
+/// saves and loads back as the card wrote it.
+#[test]
+fn centred_follow_round_trips_in_a_list() {
+    use crate::cards::{Follow, follow_value, read_follow};
+    let text = "lattice:\n  pos: [0.1, 0, -0.3]   # behind\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let f = Follow { signal: "mix.pan".into(), amount: 0.5, smooth: 0.3 };
+    let yaml_path = crate::scene_file::with_value(&mut scene, "lattice.pos.x", |v| {
+        let path = v.path.clone();
+        *v = follow_value(0.1, &f, 1.0);
+        v.path = path.clone();
+        path
+    })
+    .unwrap();
+    let (out, skipped) = save_edits(text, &scene, [edit(&yaml_path)].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(out, "lattice:\n  pos: [{ from: mix.pan, smooth: 0.3, scale: 0.5, offset: 0.1 }, 0, -0.3]   # behind\n");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(crate::scene_file::with_value(&mut back, "lattice.pos.x", |v| read_follow(v, 1.0)).unwrap(), Some(f));
+}

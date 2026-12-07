@@ -356,6 +356,11 @@ fn value_map(scene: &Scene) -> HashMap<String, Y> {
     let mut copy = scene.clone(); // for_each_value wants `&mut`
     super::edit::for_each_value(&mut copy, &mut |p, v| {
         map.entry(index_path(&prefixes, p)).or_insert_with(|| value_y(v));
+        // Also by the path the file reader gave it (`lattice.pos[0]` for
+        // `lattice.pos.x`), which is what card edits are recorded under.
+        if !v.path.is_empty() && v.path != p {
+            map.entry(index_path(&prefixes, &v.path)).or_insert_with(|| value_y(v));
+        }
     });
     map
 }
@@ -396,6 +401,7 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
                 ("spawners", "max") => Y::Num(scene.spawners.get(i)?.max as f32),
                 ("spawners", "cooldown") => period_y(&scene.spawners.get(i)?.cooldown?),
                 ("spawners", "life") => period_y(&scene.spawners.get(i)?.life),
+                ("spawners", "lead") => period_y(&scene.spawners.get(i)?.lead),
                 _ => return None,
             }
         }
@@ -413,6 +419,9 @@ pub fn save_edits<'a>(text: &str, scene: &Scene, edits: impl Iterator<Item = &'a
     let mut patches: Vec<(usize, usize, String, String)> = Vec::new();
     let mut skipped = Vec::new();
     let mut seen = HashSet::new();
+    // Keys added as new lines, and the file's own values (parsed only if needed).
+    let mut inserted = HashSet::new();
+    let mut original: Option<Option<HashMap<String, Y>>> = None;
     for e in edits {
         if e.yaml_path.is_empty() || !seen.insert(e.yaml_path.clone()) {
             continue;
@@ -427,7 +436,19 @@ pub fn save_edits<'a>(text: &str, scene: &Scene, edits: impl Iterator<Item = &'a
                 diff(old, &new, &mut mine);
                 patches.extend(mine.into_iter().map(|(s, e2, t)| (s, e2, t, e.yaml_path.clone())));
             }
-            None => skipped.push(format!("{}: not written in the file (uses its default) - add it by hand", e.yaml_path)),
+            None => match insert_missing(&root, &chars, &values, scene, &e.yaml_path) {
+                // Both halves of a pair (`scroll[0]`, `scroll[1]`) land here: add the key once.
+                Some((at, new_line, key)) => {
+                    // The file's own value for it (its default): unchanged
+                    // means nothing to write.
+                    let before = original.get_or_insert_with(|| super::parse::parse_scene(text, "scene.yaml").ok().map(|(s, _)| value_map(&s)));
+                    let unchanged = before.as_ref().is_some_and(|m| m.get(&e.yaml_path) == values.get(&e.yaml_path));
+                    if !unchanged && inserted.insert(key.clone()) {
+                        patches.push((at, at, new_line, key));
+                    }
+                }
+                None => skipped.push(format!("{}: not written in the file (uses its default) - add it by hand", e.yaml_path)),
+            },
         }
     }
     // Apply from the end so earlier offsets stay valid. Two patches that
@@ -449,6 +470,55 @@ pub fn save_edits<'a>(text: &str, scene: &Scene, edits: impl Iterator<Item = &'a
         limit = start;
     }
     Ok((out.into_iter().collect(), skipped))
+}
+
+/// A field the file leaves out (it used its default): add it as a new
+/// `key: value` line at the end of its parent block map, indented like the
+/// parent's first key. For `key[i]` the whole list is written (`scroll:
+/// [0.5, 0]`). Returns (where, text to insert, `parent.key`), or None if
+/// the parent isn't a block map in the file (then it is reported instead).
+fn insert_missing(root: &SNode, chars: &[char], values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<(usize, String, String)> {
+    let (parent_path, last) = match path.rsplit_once('.') {
+        Some((p, l)) => (Some(p), l),
+        None => (None, path),
+    };
+    let parent = match parent_path {
+        Some(p) => find(root, p)?,
+        None => root,
+    };
+    let SKind::Map(m) = &parent.kind else { return None };
+    let (first_key, first) = m.first()?;
+    if chars.get(parent.start) == Some(&'{') {
+        return None; // flow map `{ ... }`: leave to the musician
+    }
+    let (key, indexed) = match last.split_once('[') {
+        Some((k, _)) => (k, true),
+        None => (last, false),
+    };
+    if m.iter().any(|(k, _)| k == key) {
+        return None;
+    }
+    let full = |k: &str| parent_path.map_or(k.to_string(), |p| format!("{p}.{k}"));
+    let new = if indexed {
+        let items: Vec<Y> = (0..).map_while(|i| new_value(values, scene, &format!("{}[{i}]", full(key)))).collect();
+        Y::Seq(items)
+    } else {
+        new_value(values, scene, path)?
+    };
+    // Column of the first key: scan back from its value to `first_key:`.
+    let klen = first_key.chars().count();
+    let key_at = (0..first.start.saturating_sub(klen) + 1)
+        .rev()
+        .find(|&i| chars[i..].starts_with(&first_key.chars().collect::<Vec<_>>()[..]) && chars.get(i + klen) == Some(&':'))?;
+    let line_start = chars[..key_at].iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1);
+    let indent = " ".repeat(key_at - line_start);
+    let line = format!("{indent}{key}: {}", new.to_flow());
+    // After the line the parent ends on, so a trailing comment stays put.
+    let end = collection_end(parent, chars);
+    Some(match chars[end..].iter().position(|&c| c == '\n') {
+        Some(nl) => (end + nl + 1, format!("{line}\n"), full(key)),
+        None => (chars.len(), format!("\n{line}"), full(key)),
+    })
 }
 
 /// Check that `text` still loads as a scene, then write it to `path`

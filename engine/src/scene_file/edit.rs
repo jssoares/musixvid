@@ -78,6 +78,8 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
         value(&mut l.wave_speed, "lattice.wave.speed", f);
         value(&mut l.wavelength, "lattice.wave.wavelength", f);
         value(&mut l.wells, "lattice.wells", f);
+        value(&mut l.scroll[0], "lattice.scroll[0]", f);
+        value(&mut l.scroll[1], "lattice.scroll[1]", f);
     }
 }
 

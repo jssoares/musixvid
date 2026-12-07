@@ -41,9 +41,9 @@ pub struct LatticeParams {
     pub center: [f32; 4],
     /// x, y = half width / height, z = time in seconds, w = wells.
     pub half: [f32; 4],
-    /// rgb = colour * intensity.
+    /// rgb = colour * intensity, a = scroll x (lines, 0..1).
     pub color: [f32; 4],
-    /// x = amplitude, y = speed (rad/s), z = 2*pi / wavelength.
+    /// x = amplitude, y = speed (rad/s), z = 2*pi / wavelength, w = scroll y (lines).
     pub wave: [f32; 4],
     pub lines_x: u32,
     pub lines_y: u32,
@@ -74,8 +74,9 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
     let mut params = LatticeParams {
         center: [l.pos.x, l.pos.y, l.pos.z, spacing],
         half: [half_w, half_h, time, l.wells],
-        color: [l.color[0], l.color[1], l.color[2], 0.0],
-        wave: [l.wave_amplitude, l.wave_speed, k, 0.0],
+        // The spare `w`s carry the scroll (in lines) for x and y.
+        color: [l.color[0], l.color[1], l.color[2], l.scroll[0]],
+        wave: [l.wave_amplitude, l.wave_speed, k, l.scroll[1]],
         lines_x: lines(half_w),
         lines_y: lines(half_h),
         segments: SEGMENTS,
