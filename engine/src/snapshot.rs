@@ -1,14 +1,22 @@
-//! Snapshot mode (`--snapshot 30,1:45,end-10 --out dir`): render chosen song
-//! times to PNG files, with no window, no audio and no overlay.
+//! Offline rendering, with no window and no overlay:
 //!
-//! It runs the same fixed simulation steps as live playback (see
-//! sim_clock.rs) from the start of the track up to the last requested time,
-//! as fast as the GPU allows, and draws the scene only at the requested
-//! times. The sinks' mass readback is ignored (as `--deterministic` does), so
-//! the same scene and bundle always give the same pictures. Uses the
-//! scene's own camera: there is no user steering here.
+//! - `--snapshot 30,1:45,end-10 --out dir`: chosen song times as PNGs.
+//! - `--video out.mp4 [--fps 60]`: the whole song as a video with its audio
+//!   (frames piped to `ffmpeg`, which must be installed).
+//!
+//! Both run the same fixed simulation steps as live playback (see
+//! sim_clock.rs) from the start of the track, as fast as the GPU allows,
+//! and draw the scene's own camera (no user steering).
+//!
+//! WHY a "frame" every `STEPS_PER_FRAME` steps even for snapshots: live, the
+//! sinks' mass is read back from the GPU once a frame and arrives a frame
+//! or two late. Here it is read back at the same cadence but waited for, so
+//! wells grow just as they do live and the result is still exactly
+//! repeatable (same scene + bundle = same pictures).
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
@@ -17,33 +25,40 @@ use crate::analysis::Analysis;
 use crate::app::{output_aspect, tonemap_params};
 use crate::bodies::Bodies;
 use crate::camera::ViewUniform;
-use crate::frame::FrameBuilder;
+use crate::frame::{FrameBuilder, FrameContext};
 use crate::gpu::Gpu;
 use crate::lattice::{self, Lattice};
+use crate::mass::MassReadback;
 use crate::particles::Particles;
 use crate::post::{Bloom, SceneTarget, Tonemap};
 use crate::quality::{PRESETS, REFERENCE_PARTICLES};
 use crate::scene::{ScenePacker, camera_from_state, depth_from_state};
-use crate::scene_file::{Names, SceneRuntime, SceneWatcher};
+use crate::scene_file::{Names, SceneRuntime, SceneState, SceneWatcher};
 use crate::shaders::Shaders;
 use crate::sim_clock::SUBSTEP;
 
-/// The PNG format: plain 8-bit, so the tonemap shader applies the sRGB curve
-/// itself, exactly as it does for the (non-sRGB) swapchain.
+/// 8-bit RGBA: the tonemap shader applies the sRGB curve itself, exactly as
+/// it does for the (non-sRGB) swapchain.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// Bodies wobble by the time between draws; live they are written once a
-/// frame. Here once every this many steps (= 30 fps), drawn or not.
-const BODY_EVERY: u64 = 4;
+/// Snapshot mode's frame cadence: 2 steps = 60 fps (see the module notes).
+const SNAPSHOT_STEPS_PER_FRAME: u64 = 2;
 
-pub struct SnapshotOptions {
+pub enum Output {
+    /// Song times as given (`30`, `1:45`, `end-10`) and the folder for PNGs.
+    Snapshots { times: Vec<String>, out: PathBuf },
+    /// The whole song as a video file.
+    Video { out: PathBuf, fps: u32 },
+}
+
+pub struct RenderOptions {
     pub bundle: PathBuf,
     pub scene: PathBuf,
-    /// Times as given (`30`, `1:45`, `end-10`); resolved against the track.
-    pub times: Vec<String>,
-    pub out: PathBuf,
+    /// `--audio`; otherwise the bundle's own audio (video only).
+    pub audio: Option<PathBuf>,
     pub size: (u32, u32),
     pub preset: usize,
+    pub output: Output,
 }
 
 /// One time from the command line, in seconds: `90`, `90.5`, `1:30`,
@@ -72,12 +87,27 @@ pub fn file_name(t: f64) -> String {
     format!("{t:07.2}s.png")
 }
 
-pub fn run(options: &SnapshotOptions) -> Result<()> {
+/// `95.5` -> `1:35.5`.
+fn clock(t: f64) -> String {
+    format!("{}:{:04.1}", (t / 60.0).floor() as u32, t % 60.0)
+}
+
+pub fn run(options: &RenderOptions) -> Result<()> {
     let started = Instant::now();
     let analysis = Analysis::load(&options.bundle)?;
+    let mut r = Renderer::new(options, &analysis)?;
+    match &options.output {
+        Output::Snapshots { times, out } => snapshots(&mut r, &analysis, times, out)?,
+        Output::Video { out, fps } => video(&mut r, &analysis, options, out, *fps)?,
+    }
+    println!("done in {:.1} s", started.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn snapshots(r: &mut Renderer, analysis: &Analysis, texts: &[String], out: &Path) -> Result<()> {
     let duration = analysis.duration_s();
     let mut times = Vec::new();
-    for text in &options.times {
+    for text in texts {
         let Some(t) = parse_time(text, duration) else {
             bail!("--snapshot: can't read '{text}' (seconds, m:ss, end or end-N)")
         };
@@ -85,101 +115,221 @@ pub fn run(options: &SnapshotOptions) -> Result<()> {
     }
     times.sort_by(f64::total_cmp);
     times.dedup();
-    let Some(&last) = times.last() else { bail!("--snapshot wants at least one time") };
-    std::fs::create_dir_all(&options.out).with_context(|| format!("creating {}", options.out.display()))?;
-
-    let names = Names::from_manifest(&analysis.manifest);
-    let watcher = SceneWatcher::new(&options.scene, names)
-        .with_context(|| format!("loading scene {}", options.scene.display()))?;
-    for w in watcher.warnings() {
-        println!("scene warning: {w}");
+    if times.is_empty() {
+        bail!("--snapshot wants at least one time");
     }
-    let mut runtime = SceneRuntime::new(watcher.scene().clone(), &analysis)
-        .with_context(|| format!("scene {}", watcher.path().display()))?;
-
-    let gpu = Gpu::headless()?;
-    let (device, queue) = (&gpu.device, &gpu.queue);
-    let shaders = Shaders::new();
-    let quality = &PRESETS[options.preset];
-    let (w, h) = options.size;
-    let scale = quality.render_scale;
-    let scene = SceneTarget::new(device, ((w as f32 * scale).round() as u32).max(16), ((h as f32 * scale).round() as u32).max(16));
-    let bloom = Bloom::new(device, &shaders, &scene, quality.bloom_levels);
-    let particles = Particles::new(device, &shaders, quality.particle_count);
-    let mut lattice_gpu = Lattice::new(device, &shaders);
-    let mut bodies = Bodies::new(device, &shaders);
-    let tonemap = Tonemap::new(device, &shaders, FORMAT, &scene.view, bloom.output());
-    let target = Target::new(device, w, h);
-    println!(
-        "snapshot: {} on {} at {w}x{h} ({}, {} particles), {} picture(s) up to {last:.2} s",
-        watcher.path().display(),
-        gpu.adapter.get_info().name,
-        quality.name,
-        particles.count,
-        times.len()
-    );
-
-    let (aspect, _) = output_aspect(scene.width, scene.height);
-    let mut frames = FrameBuilder::default();
-    let mut packer = ScenePacker::default();
-    let mut pending = times.iter().copied().peekable();
-    // Step 0 is never simulated live either (the clock starts there).
-    let mut step: u64 = 0;
-    while let Some(&want) = pending.peek() {
-        step += 1;
-        let t = step as f64 * SUBSTEP;
-        let ctx = frames.build(&analysis, t, SUBSTEP as f32, true);
-        let state = runtime.evaluate(&ctx, aspect);
-        let (mut params, _) = packer.pack(&state, SUBSTEP as f32, aspect, step as u32, particles.count);
-        params.gravity[3] = 0.05 * REFERENCE_PARTICLES / particles.count as f32;
-        params.resolution = [scene.width as f32, scene.height as f32];
-        particles.write_params(queue, &params);
-        particles.reset_counters(queue);
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("step") });
-        particles.encode_update(&mut encoder);
-        queue.submit([encoder.finish()]);
-
-        // The first step at or past the wanted time (the grid is 1/120 s).
-        let draw = t + 1e-9 >= want;
-        if step.is_multiple_of(BODY_EVERY) || draw {
-            let camera = camera_from_state(&state);
-            let view = ViewUniform::new(&camera, &depth_from_state(&state), aspect);
-            bodies.write(queue, &state.bodies, &view, aspect, t as f32);
-            if draw {
-                particles.write_view(queue, &view);
-                let packed = state.lattice.as_ref().map(|l| lattice::pack(l, &state.sinks, &camera, aspect, t as f32));
-                lattice_gpu.write(queue, packed.as_ref(), &view);
-                bloom.set_threshold(queue, state.render.bloom_threshold);
-                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("snapshot") });
-                particles.encode_draw(&mut encoder, &scene.view, state.render.background, &lattice_gpu, &bodies);
-                bloom.encode(&mut encoder);
-                tonemap.encode(queue, &mut encoder, &target.view, tonemap_params(&state, 1.0, 1.0, t as f32, aspect), None);
-                target.copy(&mut encoder);
-                queue.submit([encoder.finish()]);
-                let path = options.out.join(file_name(want));
-                target.save(device, &path)?;
-                println!("  {} [{}] -> {}", clock(want), ctx.section_label, path.display());
-                pending.next();
-                // Two times on the same grid step: one draw each, same picture.
-                while pending.peek().is_some_and(|&next| t + 1e-9 >= next) {
-                    let next = pending.next().unwrap_or(want);
-                    let copy = options.out.join(file_name(next));
-                    std::fs::copy(&path, &copy).with_context(|| format!("writing {}", copy.display()))?;
-                }
-            }
-        }
-        // Don't let thousands of steps queue up ahead of the GPU.
-        if step.is_multiple_of(240) {
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        }
+    std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
+    println!("snapshot: {} picture(s) up to {:.2} s", times.len(), times[times.len() - 1]);
+    for want in times {
+        // The first grid step at or past the wanted time.
+        let step = ((want / SUBSTEP) - 1e-6).ceil().max(1.0) as u64;
+        r.advance_to(analysis, step, SNAPSHOT_STEPS_PER_FRAME);
+        let rgba = r.draw();
+        let path = out.join(file_name(want));
+        write_png(&path, r.width, r.height, &rgba)?;
+        println!("  {} [{}] -> {}", clock(want), r.ctx.section_label, path.display());
     }
-    println!("snapshot: done in {:.1} s", started.elapsed().as_secs_f64());
     Ok(())
 }
 
-/// `95.5` -> `1:35.5`.
-fn clock(t: f64) -> String {
-    format!("{}:{:04.1}", (t / 60.0).floor() as u32, t % 60.0)
+fn video(r: &mut Renderer, analysis: &Analysis, options: &RenderOptions, out: &Path, fps: u32) -> Result<()> {
+    if fps == 0 || 120 % fps != 0 {
+        bail!("--fps must divide 120 (e.g. 24, 30, 60, 120)");
+    }
+    let steps_per_frame = 120 / fps as u64;
+    let duration = analysis.duration_s();
+    let frames = (duration * fps as f64).ceil() as u64;
+    let audio = options.audio.clone().or_else(|| {
+        let a = analysis.manifest.audio.as_ref()?;
+        Some(analysis.dir.join(&a.file)).filter(|p| p.is_file())
+    });
+    match &audio {
+        Some(a) => println!("video: {frames} frames at {fps} fps, audio {}", a.display()),
+        None => println!("video: {frames} frames at {fps} fps, NO audio (none in the bundle; pass --audio)"),
+    }
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+
+    let mut ffmpeg = Command::new("ffmpeg");
+    ffmpeg.args(["-hide_banner", "-loglevel", "error", "-y"]);
+    ffmpeg.args(["-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{}x{}", r.width, r.height), "-r", &fps.to_string(), "-i", "-"]);
+    if let Some(a) = &audio {
+        ffmpeg.arg("-i").arg(a);
+    }
+    // H.264 High, 4:2:0, BT.709 tags, a key frame every half second, the
+    // index at the front (YouTube's recommended upload settings).
+    ffmpeg.args(["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"]);
+    ffmpeg.args(["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-profile:v", "high", "-bf", "2"]);
+    ffmpeg.args(["-g", &(fps / 2).max(1).to_string()]);
+    ffmpeg.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]);
+    if audio.is_some() {
+        ffmpeg.args(["-c:a", "aac", "-b:a", "320k", "-ar", "48000"]);
+    }
+    ffmpeg.args(["-movflags", "+faststart", "-shortest"]).arg(out);
+    let mut child = ffmpeg.stdin(Stdio::piped()).spawn().context("starting ffmpeg (is it installed?)")?;
+    let mut stdin = child.stdin.take().context("ffmpeg stdin")?;
+
+    let started = Instant::now();
+    let mut last_report = 0.0;
+    for n in 0..frames {
+        // Frame n shows the music at n / fps (step 0 is never simulated).
+        r.advance_to(analysis, (n * steps_per_frame).max(1), steps_per_frame);
+        let rgba = r.draw();
+        if stdin.write_all(&rgba).is_err() {
+            break; // ffmpeg died: its exit status below says why
+        }
+        let t = n as f64 / fps as f64;
+        if t - last_report >= 10.0 || n + 1 == frames {
+            last_report = t;
+            let rate = (n + 1) as f64 / started.elapsed().as_secs_f64();
+            let left = (frames - n - 1) as f64 / rate;
+            println!("  {} / {} [{}]  {rate:.1} fps, ~{:.0} s left", clock(t), clock(duration), r.ctx.section_label, left);
+        }
+    }
+    drop(stdin);
+    let status = child.wait().context("waiting for ffmpeg")?;
+    if !status.success() {
+        bail!("ffmpeg failed ({status})");
+    }
+    println!("video: {}", out.display());
+    Ok(())
+}
+
+/// The simulation and GPU passes of the live engine, minus window and audio.
+struct Renderer {
+    gpu: Gpu,
+    runtime: SceneRuntime,
+    frames: FrameBuilder,
+    packer: ScenePacker,
+    particles: Particles,
+    mass: MassReadback,
+    lattice: Lattice,
+    bodies: Bodies,
+    scene: SceneTarget,
+    bloom: Bloom,
+    tonemap: Tonemap,
+    target: Target,
+    aspect: f32,
+    width: u32,
+    height: u32,
+    /// Last simulated step and its context / state.
+    step: u64,
+    ctx: FrameContext,
+    state: SceneState,
+}
+
+impl Renderer {
+    fn new(options: &RenderOptions, analysis: &Analysis) -> Result<Renderer> {
+        let names = Names::from_manifest(&analysis.manifest);
+        let watcher = SceneWatcher::new(&options.scene, names)
+            .with_context(|| format!("loading scene {}", options.scene.display()))?;
+        for w in watcher.warnings() {
+            println!("scene warning: {w}");
+        }
+        let runtime = SceneRuntime::new(watcher.scene().clone(), analysis)
+            .with_context(|| format!("scene {}", watcher.path().display()))?;
+
+        let gpu = Gpu::headless()?;
+        let device = &gpu.device;
+        let shaders = Shaders::new();
+        let quality = &PRESETS[options.preset];
+        let (w, h) = options.size;
+        let scale = quality.render_scale;
+        let scene = SceneTarget::new(device, ((w as f32 * scale).round() as u32).max(16), ((h as f32 * scale).round() as u32).max(16));
+        let bloom = Bloom::new(device, &shaders, &scene, quality.bloom_levels);
+        let particles = Particles::new(device, &shaders, quality.particle_count);
+        let tonemap = Tonemap::new(device, &shaders, FORMAT, &scene.view, bloom.output());
+        println!(
+            "render: {} on {} at {w}x{h} ({}, {} particles)",
+            watcher.path().display(),
+            gpu.adapter.get_info().name,
+            quality.name,
+            particles.count
+        );
+        let (aspect, _) = output_aspect(scene.width, scene.height);
+        // Replaced by the first step before anything is drawn; a throwaway
+        // runtime so the real one starts untouched (as the live engine does).
+        let state = SceneRuntime::new(watcher.scene().clone(), analysis)
+            .with_context(|| format!("scene {}", watcher.path().display()))?
+            .evaluate(&FrameContext::default(), aspect);
+        Ok(Renderer {
+            runtime,
+            frames: FrameBuilder::default(),
+            packer: ScenePacker::default(),
+            mass: MassReadback::new(device),
+            lattice: Lattice::new(device, &shaders),
+            bodies: Bodies::new(device, &shaders),
+            target: Target::new(device, w, h),
+            particles,
+            scene,
+            bloom,
+            tonemap,
+            aspect,
+            width: w,
+            height: h,
+            step: 0,
+            ctx: FrameContext::default(),
+            state,
+            gpu,
+        })
+    }
+
+    /// Simulate up to grid step `to`. Every `per_frame` steps is a "frame"
+    /// boundary: the sinks' mass is read back (and waited for) and the
+    /// bodies' wobble advances, as the live engine does once a frame.
+    fn advance_to(&mut self, analysis: &Analysis, to: u64, per_frame: u64) {
+        let (device, queue) = (&self.gpu.device, &self.gpu.queue);
+        while self.step < to {
+            self.step += 1;
+            let t = self.step as f64 * SUBSTEP;
+            let ctx = self.frames.build(analysis, t, SUBSTEP as f32, true);
+            let state = self.runtime.evaluate(&ctx, self.aspect);
+            let (mut params, _) = self.packer.pack(&state, SUBSTEP as f32, self.aspect, self.step as u32, self.particles.count);
+            params.gravity[3] = 0.05 * REFERENCE_PARTICLES / self.particles.count as f32;
+            params.resolution = [self.scene.width as f32, self.scene.height as f32];
+            self.particles.write_params(queue, &params);
+            self.particles.reset_counters(queue);
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("step") });
+            self.particles.encode_update(&mut encoder);
+            let frame_end = self.step.is_multiple_of(per_frame) || self.step == to;
+            if frame_end {
+                self.particles.copy_mass(&mut encoder, &mut self.mass, self.packer.slot_keys());
+            }
+            queue.submit([encoder.finish()]);
+            if frame_end {
+                self.mass.after_submit();
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                if let Some(weights) = self.mass.poll(device) {
+                    self.runtime.set_sink_weights(&weights);
+                }
+                let view = ViewUniform::new(&camera_from_state(&state), &depth_from_state(&state), self.aspect);
+                self.bodies.write(queue, &state.bodies, &view, self.aspect, t as f32);
+            }
+            self.ctx = ctx;
+            self.state = state;
+        }
+    }
+
+    /// Draw the last simulated state; returns the picture as tight RGBA rows.
+    fn draw(&mut self) -> Vec<u8> {
+        let (device, queue) = (&self.gpu.device, &self.gpu.queue);
+        let state = &self.state;
+        let t = self.ctx.t as f32;
+        let camera = camera_from_state(state);
+        let view = ViewUniform::new(&camera, &depth_from_state(state), self.aspect);
+        self.particles.write_view(queue, &view);
+        let packed = state.lattice.as_ref().map(|l| lattice::pack(l, &state.sinks, &camera, self.aspect, t));
+        self.lattice.write(queue, packed.as_ref(), &view);
+        self.bloom.set_threshold(queue, state.render.bloom_threshold);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("offline frame") });
+        self.particles.encode_draw(&mut encoder, &self.scene.view, state.render.background, &self.lattice, &self.bodies);
+        self.bloom.encode(&mut encoder);
+        self.tonemap.encode(queue, &mut encoder, &self.target.view, tonemap_params(state, 1.0, 1.0, t, self.aspect), None);
+        self.target.copy(&mut encoder);
+        queue.submit([encoder.finish()]);
+        self.target.read(device)
+    }
 }
 
 /// The offscreen picture and the buffer it is copied into for reading.
@@ -196,7 +346,7 @@ struct Target {
 impl Target {
     fn new(device: &wgpu::Device, width: u32, height: u32) -> Target {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("snapshot"),
+            label: Some("offline target"),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
@@ -208,7 +358,7 @@ impl Target {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let padded_row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("snapshot readback"),
+            label: Some("offline readback"),
             size: padded_row as u64 * height as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -232,36 +382,32 @@ impl Target {
         );
     }
 
-    /// Wait for the copy, then write it out as an RGB PNG.
-    fn save(&self, device: &wgpu::Device, path: &Path) -> Result<()> {
+    /// Wait for the copy and return tight RGBA rows (no padding).
+    fn read(&self, device: &wgpu::Device) -> Vec<u8> {
         let slice = self.buffer.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        device.poll(wgpu::PollType::wait_indefinitely()).context("waiting for the GPU")?;
-        rx.recv().context("snapshot readback")?.context("mapping the snapshot")?;
-        let mut rgb = Vec::with_capacity((self.width * self.height * 3) as usize);
-        {
-            let data = slice.get_mapped_range().context("reading the snapshot")?;
-            for row in data.chunks_exact(self.padded_row as usize) {
-                for px in row[..(self.width * 4) as usize].as_chunks::<4>().0 {
-                    rgb.extend_from_slice(&px[..3]);
-                }
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let row = (self.width * 4) as usize;
+        let mut rgba = Vec::with_capacity(row * self.height as usize);
+        if let Ok(data) = slice.get_mapped_range() {
+            for padded in data.chunks_exact(self.padded_row as usize) {
+                rgba.extend_from_slice(&padded[..row]);
             }
         }
         self.buffer.unmap();
-        write_png(path, self.width, self.height, &rgb)
+        // A failed map leaves it short: black, rather than a torn stream.
+        rgba.resize(row * self.height as usize, 0);
+        rgba
     }
 }
 
-fn write_png(path: &Path, width: u32, height: u32, rgb: &[u8]) -> Result<()> {
+fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
     let file = std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header()?;
-    writer.write_image_data(rgb)?;
+    writer.write_image_data(rgba)?;
     writer.finish()?;
     Ok(())
 }

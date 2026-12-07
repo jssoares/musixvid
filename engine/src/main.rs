@@ -4,11 +4,13 @@
 //! cargo run --release -- <bundle-dir> [--audio <file>] [--preset 0-3] [--fullscreen] [--paused] [--deterministic] [--bench <secs>]
 //!     [--size WxH | --portrait] [--scene <dir|file>]
 //! cargo run --release -- <bundle-dir> --snapshot 30,1:45,end-10 [--out <dir>] [--size WxH] [--preset 0-3] [--scene <dir|file>]
+//! cargo run --release -- <bundle-dir> --video <file.mp4> [--fps 60] [--audio <file>] [--size WxH] [--preset 0-3] [--scene <dir|file>]
 //! ```
 //!
-//! `--snapshot` renders those song times to PNGs (no window, no audio) and
-//! exits; `--out` defaults to `snapshots`, `--size` to 1920x1080 and
-//! `--preset` to 2 (High).
+//! `--snapshot` renders those song times to PNGs, `--video` the whole song
+//! to a video with its audio (needs ffmpeg); both with no window, and exit.
+//! `--out` defaults to `snapshots`, `--size` to 1920x1080, `--preset` to 2
+//! (High), `--fps` to 60.
 //!
 //! `--scene` defaults to the repository's `scenes/default`.
 
@@ -17,14 +19,14 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use musixvid_engine::app::{App, Options, default_scene_dir};
 use musixvid_engine::quality::PRESETS;
-use musixvid_engine::snapshot::{self, SnapshotOptions};
+use musixvid_engine::snapshot::{self, Output, RenderOptions};
 use winit::event_loop::EventLoop;
 
-const USAGE: &str = "usage: musixvid-engine <bundle-dir> [--audio <file>] [--preset 0-3] [--fullscreen] [--paused] [--deterministic] [--bench <secs-per-preset>] [--size WxH | --portrait] [--scene <dir|file>] [--snapshot <t,t,..> [--out <dir>]]";
+const USAGE: &str = "usage: musixvid-engine <bundle-dir> [--audio <file>] [--preset 0-3] [--fullscreen] [--paused] [--deterministic] [--bench <secs-per-preset>] [--size WxH | --portrait] [--scene <dir|file>] [--snapshot <t,t,..> [--out <dir>] | --video <file.mp4> [--fps N]]";
 
 enum Mode {
     Live(Options),
-    Snapshot(SnapshotOptions),
+    Offline(RenderOptions),
 }
 
 fn parse_args() -> Result<Mode> {
@@ -34,6 +36,8 @@ fn parse_args() -> Result<Mode> {
     let mut preset = None;
     let mut snapshot_times = None;
     let mut out = None;
+    let mut video = None;
+    let mut fps = None;
     let mut bench_secs = None;
     let mut fullscreen = false;
     let mut paused = false;
@@ -54,6 +58,11 @@ fn parse_args() -> Result<Mode> {
                 Some(list) => snapshot_times = Some(list.split(',').map(str::to_string).collect::<Vec<_>>()),
                 None => bail!("--snapshot wants song times, e.g. 30,1:45,end-10\n{USAGE}"),
             },
+            "--video" => match args.next() {
+                Some(path) => video = Some(PathBuf::from(path)),
+                None => bail!("--video wants an output file, e.g. odin.mp4\n{USAGE}"),
+            },
+            "--fps" => fps = Some(args.next().and_then(|v| v.parse().ok()).unwrap_or(0)),
             "--out" => match args.next() {
                 Some(path) => out = Some(PathBuf::from(path)),
                 None => bail!("--out wants a directory\n{USAGE}"),
@@ -80,18 +89,24 @@ fn parse_args() -> Result<Mode> {
     }
     let Some(bundle) = bundle else { bail!("{USAGE}") };
     let scene = scene.unwrap_or_else(default_scene_dir);
-    if let Some(times) = snapshot_times {
-        return Ok(Mode::Snapshot(SnapshotOptions {
+    let output = match (snapshot_times, video) {
+        (Some(_), Some(_)) => bail!("--snapshot or --video, not both\n{USAGE}"),
+        (Some(times), None) => Some(Output::Snapshots { times, out: out.take().unwrap_or_else(|| PathBuf::from("snapshots")) }),
+        (None, Some(file)) => Some(Output::Video { out: file, fps: fps.take().unwrap_or(60) }),
+        (None, None) => None,
+    };
+    if out.is_some() || fps.is_some() {
+        bail!("--out goes with --snapshot, --fps with --video\n{USAGE}");
+    }
+    if let Some(output) = output {
+        return Ok(Mode::Offline(RenderOptions {
             bundle,
             scene,
-            times,
-            out: out.unwrap_or_else(|| PathBuf::from("snapshots")),
+            audio,
             size: output_size.unwrap_or((1920, 1080)),
             preset: preset.unwrap_or(2),
+            output,
         }));
-    }
-    if out.is_some() {
-        bail!("--out only goes with --snapshot\n{USAGE}");
     }
     let preset = preset.unwrap_or(0);
     Ok(Mode::Live(Options { bundle, audio, preset, bench_secs, fullscreen, paused, deterministic, output_size, scene }))
@@ -106,7 +121,7 @@ fn parse_size(text: &str) -> Option<(u32, u32)> {
 
 fn main() -> Result<()> {
     let options = match parse_args()? {
-        Mode::Snapshot(options) => return snapshot::run(&options),
+        Mode::Offline(options) => return snapshot::run(&options),
         Mode::Live(options) => options,
     };
     let event_loop = EventLoop::new()?;
