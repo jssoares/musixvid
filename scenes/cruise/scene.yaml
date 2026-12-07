@@ -18,16 +18,16 @@ camera:
   # Stereo centred: head-on and flat, the core with its four elements in the
   # middle, like the original visualiser. Stereo leaning left/right: cut to the
   # banked cruise view over the grid, swung towards that side.
-  pos: { around: [0, 0.3, 0], radius: 2.8, angle: { from: lane, scale: 25 }, elevation: { from: side, range: [0, -35] } }
-  target: [{ from: lane, scale: 0.9 }, 0.3, 0]
+  pos: { around: [0, 0.3, 0], radius: 2.8, angle: { from: swing, scale: 25 }, elevation: { from: away, scale: -35 } }
+  target: [{ from: swing, scale: 0.9 }, 0.3, 0]
   fov: 55
   # Bank hard with the stereo, so the stream sweeps in FROM that side: stereo
   # right -> it comes in from the right edge, left -> from the left edge.
-  roll: { sum: [{ from: lane, scale: -70 }, { from: bass, smooth: 0.6, range: [0, 2] }] }
+  roll: { sum: [{ from: swing, scale: -70 }, { from: bass, smooth: 0.6, range: [0, 2] }] }
   # Drift gently towards wells as they form, and pull back between them.
   # Kept mild (amount 0.35, zoom no closer than 0.75) so it never feels seasick.
   follow:
-    amount: { from: side, scale: 0.35 }   # centred view stays dead still, like the original
+    amount: { from: away, scale: 0.35 }   # centred view stays dead still, like the original
     zoom: [0.75, 1.0]
     smooth: 2.5
 
@@ -45,14 +45,20 @@ signals:
   # right with the stereo. Stereo is measured RELATIVE to the track's recent
   # average (0.5 s vs 4 s), so even an off-centre, near-mono mix flips both
   # ways about evenly (measured: Odin 41/24/35 % L/M/R, KO2REC12 33/36/31 %)
-  # Flips land on the beat (at most once per 2 beats) as a near-instant cut.
+  # Changes start on a bar line (at most once per bar) and swing round over ~2.5 s.
   pan-now:  { from: mix.pan, smooth: 0.5 }
   pan-avg:  { from: mix.pan, smooth: 4 }
   lean:     { sum: [{ from: pan-now }, { from: pan-avg, scale: -1 }] }
-  lane:     { sum: [{ from: lean, above: 0.008 }, { from: lean, below: -0.008, scale: -1 }], quantize: 2beats, smooth: 0.06 }   # a cut, it flashes past
-  side:     { sum: [{ from: lean, above: 0.008 }, { from: lean, below: -0.008 }], quantize: 2beats, smooth: 0.06 }       # 0 = centred, 1 = to a side
+  lane:     { sum: [{ from: lean, above: 0.008 }, { from: lean, below: -0.008, scale: -1 }], quantize: 1bar, smooth: 2.5 }   # a slow swing round to the new side
+  side:     { sum: [{ from: lean, above: 0.008 }, { from: lean, below: -0.008 }], quantize: 1bar, smooth: 2.5 }       # 0 = centred, 1 = to a side
   # How much is playing: drives the core's growth and its burst when it drops.
   energy:   { sum: [{ from: bass.rms }, { from: drums.rms }, { from: vocals.rms }, { from: other.rms }], scale: 0.4, curve: 1.5, smooth: 0.8 }
+  # The feeling of the track: energy averaged over a few seconds. Calm -> the
+  # view only tilts gently and settles towards top-down; intense -> hard banks
+  # that sweep the stream in from the sides.
+  feel:     { from: energy, smooth: 3, range: [0.2, 1.0] }
+  swing:    { mul: [{ from: lane }, { from: feel }] }
+  away:     { mul: [{ from: side }, { from: feel }] }
 
 emitters:
   # The ship is only implied: a faint engine trail streaming back towards
