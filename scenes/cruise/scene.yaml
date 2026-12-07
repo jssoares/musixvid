@@ -19,7 +19,7 @@ camera:
   pos: { around: [0, 0.3, 0], radius: 2.8, elevation: 0 }
   target: [0, 0.3, 0]
   fov: 55
-  roll: 180                       # turned half round so the grid flows from the centre to the RIGHT on screen
+  roll: 90                        # quarter turn: aiming for the grid to flow from the centre to the RIGHT
   # Stereo leaning (relative to the last 4 s): visit that side, then come
   # home. Banked or straight across; home is top-down or a flat edge-on line.
   moves:
