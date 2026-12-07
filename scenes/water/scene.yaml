@@ -11,17 +11,19 @@
 #             the same pace, a quarter of a unit per beat
 #   other  -> wind: the breeze (flow field) and how much the plants sway
 #   vocals -> a slow whirlwind ahead; a bird drifts across on vocal phrases
-#   drums  -> a glint on the sea and on the lakes on each hit
+#   drums  -> a glint on the sea and on the river on each hit
 #   song position -> the sun rises at the start, arcs across the sky and
-#             sets at the end, turning orange and warming the sky
+#             sets at the end; sky and haze glow orange at sunrise / sunset
 #   quiet passages -> mist gathers in the valleys
 #
 # Geometry (different from the space scenes!):
 #   x = left / right, y = AHEAD (into the distance), z = UP (altitude).
 #   The sea is the flat grid at z = 0. The camera sits a little above the
 #   sea, behind the action, looking ahead and slightly down. Everything
-#   glides towards the camera, which only slides sideways (with the valley): that is what sells
-#   "flying forwards". The mountains are the grid itself (lattice.terrain),
+#   glides towards the camera, which only slides sideways and turns (with
+#   the valley): that is what sells "flying forwards". The grid itself stays
+#   still (no swell): all the bending and turning is the camera's, and the
+#   horizon stays level (camera `up: [0, 0, 1]`). The mountains are the grid itself (lattice.terrain),
 #   either side of a winding valley; the sea fills the valley floor
 #   (|x| < 0.5 from its centre line). The camera follows the valley, and
 #   things written with `valley:` (x from the valley's centre) and
@@ -30,14 +32,20 @@
 # Speed bookkeeping: everything travels 0.25 units per beat.
 #   sea grid: lines 0.125 apart, scrolling 2 lines per beat = 0.25 / beat
 #   clouds: 10 units in 10 bars (40 beats); the land (mountains) moves
-#   with the grid; plants, lakes, moss: 6 units in 6 bars
-#   loose particles (moss, rivers, coast...): carried by the headwind
+#   with the grid; plants and the river's source: 7 units in 7 bars, so
+#   they ride WITH the land and never slide against it
+#   loose particles (moss, river, coast...): carried by the headwind
 #   (fields.gravity / drag = 0.5 units a second). That equals 0.25 / beat
 #   only at 120 bpm (this track): at other tempos the ground particles
 #   slide a little against the plants.
 #
-# Engine limits used: 27 of 32 emitters, 8 of 8 sinks, 1 of 8 vortices,
-# 17 of 48 bodies.
+# Where things grow: the valley floor (|valley| < 0.5) is SEA, so nothing
+# grows there. Moss lines the shore (0.6 .. 1.0 out), trees stand on the
+# lower slopes (0.65 .. 1.35), cacti on the drier ground further up (1.45 .. 2.2).
+#
+# Engine limits used: 31 of 32 emitters, 8 of 8 sinks, 7 of 8 vortices
+# (cacti are zero-strength vortices: a body without using an emitter),
+# 30 of 48 bodies.
 
 camera:
   projection: perspective
@@ -49,11 +57,16 @@ camera:
   target: [0, 2.0, 0.25]    # looking ahead, tilted gently down
   fov: 60
   roll: 0
+  # Height is z in this world, so z is "up": the horizon stays level while
+  # the camera turns into the bends. (Camera card: "Up is: Z".)
+  up: [0, 0, 1]
   # No `moves` and no `follow`: a steady, level glide. No wobble, no banking.
 
 depth:
-  # A pale haze: far-away things fade into it, giving a sense of horizon.
-  fog: { density: 0.18, color: "#a8cbe6" }
+  # A light haze: far-away things fade into it, giving a sense of horizon.
+  # Kept thin so the plants nearby keep their green; it warms at sunrise /
+  # sunset with the sky.
+  fog: { density: 0.09, color: { mix: ["#a8cbe6", "#f0b48a"], by: { from: low_sun, range: [0, 0.8] } } }
   size_attenuation: true
 
 # Clouds swallow vapour; 400 held drops of vapour = a "full" cloud (mass 1.0).
@@ -87,11 +100,11 @@ signals:
 
 # ---------------------------------------------------------------------------
 emitters:
-  # EVAPORATION: three patches of sea near the camera breathe out small pale
+  # EVAPORATION: three patches of sea (the valley floor) near the camera breathe out small pale
   # particles, more when the music is louder ("the sun is hotter"). They rise
   # and drift towards us with the flight until a cloud catches them.
   - id: vapour-left
-    pos: { valley: -0.9, y: 0.8, ground: 0.02 }
+    pos: { valley: -0.3, y: 0.8, ground: 0.02 }
     rate: { from: level, curve: 0.8, range: [30, 450] }
     direction: [0, 0, 1]          # straight up
     spread: 35
@@ -113,7 +126,7 @@ emitters:
     weight: 1
     color: { hue: 0.55, sat: 0.15, value: 1.0, intensity: 0.6 }
   - id: vapour-right
-    pos: { valley: 0.9, y: 0.8, ground: 0.02 }
+    pos: { valley: 0.3, y: 0.8, ground: 0.02 }
     rate: { from: level, curve: 0.8, range: [30, 450] }
     direction: [0, 0, 1]
     spread: 35
@@ -267,6 +280,42 @@ emitters:
     weight: 0
     color: { hue: 0.11, sat: 0.35, value: 1.0, intensity: { sum: [0.3, { from: low_sun, range: [0, 0.15] }] } }
 
+  # MOSS along the shore: a band of small green dots lying on the land just
+  # beyond the water's edge, on both sides. Each dot rides with the land
+  # (the headwind carries it at flying speed), so the band traces the shore.
+  # The band gets thicker AND wider as the rain adds up over the song
+  # (`rainfall`), and fills in for a while after each shower (`wet`).
+  # WHY yellow-green and bright: the engine adds light, and plain green
+  # dots on the blue sky would turn teal.
+  - id: moss-left
+    pos:
+      valley: { sum: [-0.6, { mul: [{ lfo: noise, period: 0.05 }, { from: rainfall, range: [-0.12, -0.4] }] }] }
+      y: 5.5
+      ground: 0.01
+    rate: { sum: [{ from: rainfall, range: [60, 280] }, { from: wet, range: [0, 120] }] }
+    direction: [0, -1, 0]         # at the land's speed: the dot stays where it fell
+    spread: 0
+    speed: 0.5
+    life: [11, 14]                # long enough to reach the camera
+    size: 0.5
+    shape: dot
+    weight: 0
+    color: { hue: { from: rainfall, range: [0.22, 0.28] }, sat: 0.95, value: 1.0, intensity: { from: rainfall, range: [0.45, 0.75] } }
+  - id: moss-right
+    pos:
+      valley: { sum: [0.6, { mul: [{ lfo: noise, period: 0.05, phase: 0.5 }, { from: rainfall, range: [0.12, 0.4] }] }] }
+      y: 5.5
+      ground: 0.01
+    rate: { sum: [{ from: rainfall, range: [60, 280] }, { from: wet, range: [0, 120] }] }
+    direction: [0, -1, 0]
+    spread: 0
+    speed: 0.5
+    life: [11, 14]
+    size: 0.5
+    shape: dot
+    weight: 0
+    color: { hue: { from: rainfall, range: [0.22, 0.28] }, sat: 0.95, value: 1.0, intensity: { from: rainfall, range: [0.45, 0.75] } }
+
 # ---------------------------------------------------------------------------
 # CLOUDS (condensation): four clouds that catch the rising vapour, swell and
 # darken to grey as they fill, and let go on bass hits (then they're pale
@@ -362,214 +411,157 @@ spawners:
         wobble: 0.3
         wobble_speed: 0.08
 
-  # TREES along the shores, between the sea and the mountains. Some are
-  # pines (the ones further out, towards the mountains), the rest round
-  # leafy trees. They GROW:
+  # TREES on the lower slopes either side, never on the sea (the valley
+  # floor reaches 0.5 out; trees start at 0.65). A new tree on every bar on
+  # each side, 7 alive per side, so the shores are wooded. Every kind of
+  # tree, every size, every shade of green. They GROW:
   #   - the land as a whole: the more rain and sound so far in the song
-  #     (`growth`), the bigger and greener every new tree is
-  #   - each tree itself: it grows a little more with each bass hit (rain)
-  #     while it passes us
+  #     (`growth`), the bigger every new tree is
+  #   - each tree itself: a little more with each bass hit (rain)
   # They sway with the wind (other) and look fresher just after rain.
-  # Around their roots they spread MOSS: small green dots lying on the
-  # ground, many more after rain.
+  # Around their roots they spread MOSS (green dots on the ground), more as
+  # the rain adds up.
+  # Colours: a solid green crown (fill + shade hide the blue sky behind it,
+  # otherwise the green would turn teal) on a brown trunk.
   - id: trees-left
     on: bar
-    cooldown: 3bars
-    max: 2
+    cooldown: 1bar
+    max: 7
     when_full: replace
-    life: 6bars
+    life: 7bars
     make: emitter
     template:
-      pos: { valley: { from: seed, range: [-1.25, -0.6] }, y: { from: age, range: [3.6, -2.4] }, ground: 0 }   # base on the ground
-      rate: { sum: [{ from: growth, range: [2, 12] }, { from: wet, range: [0, 30] }] }
+      # 7 units in 7 bars = the land's speed: the tree rides with its hill.
+      pos: { valley: { from: seed, range: [-1.35, -0.65] }, y: { from: age, range: [5.6, -1.4] }, ground: 0 }
+      rate: { sum: [{ from: rainfall, range: [4, 40] }, { from: wet, range: [0, 40] }] }
       direction: [0, -1, 0]       # keep pace with the ground...
-      spread: 8                   # ...spreading out a little around the roots
+      spread: { from: rainfall, range: [3, 10] }   # ...spreading wider round the roots as rain adds up
       speed: 0.5
-      life: [2.5, 4.0]
-      size: 0.35
+      life: [2.5, 4.5]
+      size: 0.45
       shape: dot
       weight: 0
-      color: { hue: 0.3, sat: 0.7, value: 0.7, intensity: 0.4 }
-      body:
+      color: { hue: 0.26, sat: 0.9, value: 1.0, intensity: 0.55 }
+      body: &tree
         shape: tree
         # Every kind of tree, picked at random per tree: 0 round, 1 pine,
         # 2 palm, 3 bush, 4 willow, 5 poplar (see Bodies > variant in the docs).
         variant: { from: seed, scale: 60 }   # x60 then wrap: the kind does not follow the position
         size: { mul: [
-          { from: seed2, range: [0.05, 0.09] },
-          { sum: [0.45, { from: growth, scale: 0.4 }, { accumulate: { hits: bass }, scale: 0.025, clamp: [0, 0.15] }] },
+          { from: seed2, range: [0.04, 0.11] },                  # small bushes .. big trees
+          { sum: [0.5, { from: growth, scale: 0.35 }, { accumulate: { hits: bass }, scale: 0.025, clamp: [0, 0.15] }] },
           { from: age, range: [0, 20], clamp: [0, 1] } ] }       # grows in from nothing at first
-        color: &leaf
-          hue: { from: seed2, range: [0.28, 0.38] }             # yellow-green .. deep green
-          sat: { from: growth, range: [0.35, 0.7] }
-          value: { from: wet, range: [0.5, 0.85] }
-          intensity: { from: wet, range: [0.5, 0.8] }
-        fill: 0.35
+        color:
+          hue: { from: seed, range: [0.25, 0.4] }               # yellow-green .. blue-green, per tree
+          sat: { from: growth, range: [0.65, 0.9] }
+          value: { from: seed2, range: [0.75, 0.45] }           # big trees darker
+          intensity: { from: wet, range: [0.75, 0.95] }         # fresher after rain
+        trunk_color:
+          hue: { from: seed2, range: [0.06, 0.1] }              # shades of brown
+          sat: 0.65
+          value: { from: seed, range: [0.25, 0.45] }
+          intensity: 0.9
+        fill: 0.7                 # a solid crown...
         line_width: 0.12
-        shade: 0.4
+        shade: 0.9                # ...that blocks the sky behind it
         wobble: { from: wind, range: [0.06, 0.2] }               # sway: more in wind
         wobble_speed: { from: wind, range: [0.2, 0.4] }
   - id: trees-right
     on: bar
-    cooldown: 3bars
-    lead: 1bar                    # a bar out of step with the left trees
-    max: 2
+    cooldown: 1bar
+    lead: 2beats                  # half a bar out of step with the left trees
+    max: 7
     when_full: replace
-    life: 6bars
+    life: 7bars
     make: emitter
     template:
       # mirror of trees-left
-      pos: { valley: { from: seed, range: [0.6, 1.25] }, y: { from: age, range: [3.6, -2.4] }, ground: 0 }
-      rate: { sum: [{ from: growth, range: [2, 12] }, { from: wet, range: [0, 30] }] }
+      pos: { valley: { from: seed, range: [0.65, 1.35] }, y: { from: age, range: [5.6, -1.4] }, ground: 0 }
+      rate: { sum: [{ from: rainfall, range: [4, 40] }, { from: wet, range: [0, 40] }] }
       direction: [0, -1, 0]
-      spread: 8
+      spread: { from: rainfall, range: [3, 10] }
       speed: 0.5
-      life: [2.5, 4.0]
-      size: 0.35
+      life: [2.5, 4.5]
+      size: 0.45
       shape: dot
       weight: 0
-      color: { hue: 0.3, sat: 0.7, value: 0.7, intensity: 0.4 }
-      body:
-        shape: tree
-        variant: { from: seed, scale: 60 }  # every kind of tree, at random (x60 then wrap: not tied to position)
-        size: { mul: [
-          { from: seed2, range: [0.05, 0.09] },
-          { sum: [0.45, { from: growth, scale: 0.4 }, { accumulate: { hits: bass }, scale: 0.025, clamp: [0, 0.15] }] },
-          { from: age, range: [0, 20], clamp: [0, 1] } ] }
-        color: *leaf
-        fill: 0.35
-        line_width: 0.12
-        shade: 0.4
-        wobble: { from: wind, range: [0.06, 0.2] }
-        wobble_speed: { from: wind, range: [0.2, 0.4] }
+      color: { hue: 0.26, sat: 0.9, value: 1.0, intensity: 0.55 }
+      body: *tree
 
-  # CACTI in the dry ground far out, beyond the rivers and behind the
-  # trees. They grow slowly with the sunshine (sound), not with rain, and
-  # barely sway. 0, 1 or 2 arms.
+  # CACTI on the dry ground further up the slopes, behind the trees. They
+  # grow slowly with the sunshine (sound), not with rain, and barely sway.
+  # Every kind of cactus. WHY vortices: a plant only needs a body, and the
+  # emitter slots are all taken; a vortex with strength 0 stirs nothing.
   - id: cacti-left
     on: bar
-    cooldown: 6bars
-    lead: 2bars
-    max: 1
+    cooldown: 3bars
+    lead: 1bar
+    max: 3
     when_full: replace
-    life: 6bars
-    make: emitter
+    life: 7bars
+    make: vortex
     template:
-      pos: { valley: { from: seed, range: [-1.9, -1.45] }, y: { from: age, range: [3.6, -2.4] }, ground: 0 }
-      rate: 0
+      pos: { valley: { from: seed, range: [-2.2, -1.45] }, y: { from: age, range: [5.6, -1.4] }, ground: 0 }
+      strength: 0                 # just a plant: no wind
+      radius: 0.1
       body: &cactus
         shape: cactus
-        # Every kind of cactus, at random: 0 saguaro, 1 barrel, 2 prickly
-        # pear, 3 organ pipe. Saguaros get 0-2 arms.
+        # 0 saguaro, 1 barrel, 2 prickly pear, 3 organ pipe. Saguaros get 0-2 arms.
         variant: { from: seed, scale: 40 }  # x40 then wrap: the kind does not follow the position
         sides: { from: seed2, range: [0, 2] }
         size: { mul: [
-          { from: seed2, range: [0.04, 0.06] },
+          { from: seed2, range: [0.035, 0.07] },
           { sum: [0.5, { from: sunshine, scale: 0.4 }, { accumulate: { from: mix.rms, curve: 2 }, scale: 0.02, clamp: [0, 0.1] }] },
           { from: age, range: [0, 20], clamp: [0, 1] } ] }
-        color: { hue: 0.27, sat: 0.4, value: 0.6, intensity: 0.55 }
-        fill: 0.3
+        color:
+          hue: { from: seed2, range: [0.3, 0.36] }              # grey-green
+          sat: 0.4
+          value: { from: seed, range: [0.5, 0.7] }
+          intensity: 0.85
+        fill: 0.65
         line_width: 0.12
-        shade: 0.4
+        shade: 0.9
         wobble: 0.03
         wobble_speed: 0.2
   - id: cacti-right
     on: bar
-    cooldown: 6bars
-    lead: 5bars
-    max: 1
-    when_full: replace
-    life: 6bars
-    make: emitter
-    template:
-      pos: { valley: { from: seed, range: [1.45, 1.9] }, y: { from: age, range: [3.6, -2.4] }, ground: 0 }
-      rate: 0
-      body: *cactus
-
-  # MOSS by the water: low patches of small green dots at the water's edge,
-  # spreading wider and thicker after rain and as the song gets greener.
-  - id: moss-left
-    on: bar
     cooldown: 3bars
     lead: 2bars
-    max: 2
+    max: 3
     when_full: replace
-    life: 6bars
-    make: emitter
+    life: 7bars
+    make: vortex
     template:
-      pos: { valley: { from: seed, range: [-0.9, -0.55] }, y: { from: age, range: [3.6, -2.4] }, ground: 0.005 }
-      rate: { sum: [{ from: growth, range: [4, 30] }, { from: wet, range: [0, 50] }] }
-      direction: [0, -1, 0]
-      spread: { from: wet, range: [6, 14] }      # spreads wider after rain
-      speed: 0.5
-      life: [3.0, 5.0]
-      size: 0.3
-      shape: dot
-      weight: 0
-      color: { hue: 0.31, sat: 0.75, value: 0.75, intensity: 0.4 }
-  - id: moss-right
-    on: bar
-    cooldown: 3bars
-    lead: 3bars
-    max: 2
-    when_full: replace
-    life: 6bars
-    make: emitter
-    template:
-      pos: { valley: { from: seed, range: [0.55, 0.9] }, y: { from: age, range: [3.6, -2.4] }, ground: 0.005 }
-      rate: { sum: [{ from: growth, range: [4, 30] }, { from: wet, range: [0, 50] }] }
-      direction: [0, -1, 0]
-      spread: { from: wet, range: [6, 14] }
-      speed: 0.5
-      life: [3.0, 5.0]
-      size: 0.3
-      shape: dot
-      weight: 0
-      color: { hue: 0.31, sat: 0.75, value: 0.75, intensity: 0.4 }
+      pos: { valley: { from: seed, range: [1.45, 2.2] }, y: { from: age, range: [5.6, -1.4] }, ground: 0 }
+      strength: 0
+      radius: 0.1
+      body: *cactus
 
-  # LAKES: still patches of pale cyan dots inland. On each drum hit a few
-  # bright dots appear: the lake glints. WHY pale and bright: the engine only
-  # adds light, so plain blue dots vanish against the blue sky.
-  - id: lake-left
+  # A RIVER coming down a side valley on the left into the sea: its source
+  # rides with the land high on the slope; the water runs downhill (towards
+  # the valley, and down) while the headwind keeps it moving with the land.
+  # Fuller as the rain adds up; it glints on drum hits. Pale and bright,
+  # like the sea's highlights: plain blue would vanish on the blue sky.
+  - id: river
     on: bar
-    cooldown: 3bars
-    lead: 4bars
-    max: 2
+    cooldown: 8bars
+    max: 1
     when_full: replace
-    life: 6bars
+    life: 7bars
     make: emitter
     template:
-      pos: { valley: { from: seed, range: [-1.3, -0.8] }, y: { from: age, range: [3.6, -2.4] }, ground: 0.005 }
-      rate: 180
-      bursts: { on: drums, count: { from: velocity, range: [0, 20] } }
-      direction: [0, -1, 0]
-      spread: 6
-      speed: 0.5
-      life: [1.5, 2.5]
-      size: 0.7
+      pos: { valley: -1.75, y: { from: age, range: [5.6, -1.4] }, ground: 0.02 }
+      rate: { sum: [90, { from: rainfall, range: [0, 160] }] }
+      bursts: { on: drums, count: { from: velocity, range: [0, 15] } }
+      # 0.4 towards the sea, 0.5 towards us (= the land's speed), a little down the slope
+      direction: [0.4, -0.5, -0.12]
+      spread: 4
+      speed: 0.65
+      life: [4.5, 6.0]            # about long enough to reach the shore
+      size: 0.55
       shape: dot
       weight: 0
-      color: { hue: 0.5, sat: 0.35, value: 1.0, intensity: { sum: [1.0, { hits: drums, envelope: [0.005, 0.1], range: [0, 1.6] }] } }
-  - id: lake-right
-    on: bar
-    cooldown: 3bars
-    lead: 1bar
-    max: 2
-    when_full: replace
-    life: 6bars
-    make: emitter
-    template:
-      pos: { valley: { from: seed, range: [0.8, 1.3] }, y: { from: age, range: [3.6, -2.4] }, ground: 0.005 }
-      rate: 180
-      bursts: { on: drums, count: { from: velocity, range: [0, 20] } }
-      direction: [0, -1, 0]
-      spread: 6
-      speed: 0.5
-      life: [1.5, 2.5]
-      size: 0.7
-      shape: dot
-      weight: 0
-      color: { hue: 0.5, sat: 0.35, value: 1.0, intensity: { sum: [1.0, { hits: drums, envelope: [0.005, 0.1], range: [0, 1.6] }] } }
+      color: { hue: 0.52, sat: 0.4, value: 1.0, intensity: { sum: [0.8, { hits: drums, envelope: [0.005, 0.1], range: [0, 1.4] }] } }
 
   # A BIRD drifting across the sky, left to right, on a vocal phrase:
   # a little pale chevron with a slight flap. (Light, not dark: the engine
@@ -604,12 +596,13 @@ fields:
   drag: 0.3
   # A steady headwind (-y) that, balanced by drag, carries everything loose
   # towards the camera at 0.5 units a second = our flying speed at 120 bpm.
-  # No downward pull: rain falls by its own speed, and moss, lakes and the
+  # No downward pull: rain falls by its own speed, and moss, the river and the
   # coast can lie on the ground without sinking through it.
   gravity: [0, -0.15, 0]
 
 # The sea surface: the grid, flattened under us, tinted teal, scrolling
-# towards the camera with the tempo, with a gentle swell.
+# towards the camera with the tempo. No swell: the grid stays still, only
+# the camera moves.
 lattice:
   spacing: 0.125
   color: "#2aa6b8"
@@ -617,10 +610,6 @@ lattice:
   pos: [0, 0, 0]
   scroll: [0, -2]                 # 2 lines per beat towards the camera
   size: [30, 40]
-  wave:
-    amplitude: { from: level, range: [0.005, 0.03] }
-    speed: { from: level, range: [0.4, 1.0] }
-    wavelength: 6
   wells: 0                        # clouds don't dent the sea
   # THE LAND: the grid rises into mountains either side of a winding valley
   # (the sea runs along its floor). The camera follows the valley round the
@@ -643,7 +632,9 @@ palette:
   default: ["#4f86b8", "#2aa6b8", "#ffffff"]
 
 render:
-  background: "#4a7fb0"           # daylight sky blue (flat: no gradient yet)
+  # Daylight sky blue, glowing orange while the sun is low (sunrise at the
+  # start, sunset at the end).
+  background: { mix: ["#4a7fb0", "#d98a55"], by: { from: low_sun, range: [0, 0.75] } }
   exposure: { from: mix.rms, smooth: 0.5, range: [0.9, 1.1] }
   bloom: { intensity: 0.5, threshold: 1.2 }
 
