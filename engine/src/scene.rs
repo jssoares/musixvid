@@ -302,6 +302,7 @@ pub fn camera_from_state(state: &SceneState) -> Camera {
         pos: c.pos,
         target: c.target,
         roll: c.roll,
+        up: c.up,
         fov: c.fov.clamp(1.0, 170.0),
         projection,
         far: (distance * 4.0).max(20.0),

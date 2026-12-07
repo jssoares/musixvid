@@ -352,6 +352,9 @@ pub struct Camera {
     pub target: Anchor,
     pub fov: Value,
     pub roll: Value,
+    /// `camera.up`: which world direction is "up" on screen, a unit vector.
+    /// [0, 1, 0] for flat scenes; [0, 0, 1] for landscapes whose height is z.
+    pub up: [f32; 3],
     /// `camera.follow`: drift towards and zoom in on the action. None = off.
     pub follow: Option<Follow>,
     /// `camera.moves`: turn towards the side the stereo leans. None = off.

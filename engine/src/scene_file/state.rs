@@ -144,6 +144,8 @@ pub struct CameraState {
     pub fov: f32,
     /// Degrees.
     pub roll: f32,
+    /// Which world direction is up on screen (`camera.up`).
+    pub up: Vec3,
     /// Orthographic view size multiplier from `camera.follow` (1 = authored).
     pub view_scale: f32,
 }

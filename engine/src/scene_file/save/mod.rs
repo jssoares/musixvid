@@ -465,6 +465,7 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
     // The few fields that aren't `Value`s.
     Some(match path {
         "camera.projection" => Y::Str(format!("{:?}", scene.camera.projection).to_lowercase()),
+        "camera.up" => Y::Seq(scene.camera.up.iter().map(|&x| Y::Num(x)).collect()),
         "depth.size_attenuation" => Y::Bool(scene.depth.size_attenuation),
         "depth.fog_color" => hex(&scene.depth.fog_color),
         "render.background" => hex(&scene.render.background),

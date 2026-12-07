@@ -334,3 +334,21 @@ fn land_position_saves_under_its_own_keys() {
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(out, text.replace("0.3", "-0.4"));
 }
+
+/// `camera.up` (the Camera card's "Up is" choice) is added when missing,
+/// changed in place when present, and loads back the same.
+#[test]
+fn camera_up_round_trips() {
+    let text = "camera:\n  fov: 60   # wide\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    assert_eq!(scene.camera.up, [0.0, 1.0, 0.0]);
+    scene.camera.up = [0.0, 0.0, 1.0];
+    let (out, skipped) = save_edits(text, &scene, [edit("camera.up")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(out, "camera:\n  fov: 60   # wide\n  up: [0, 0, 1]\n");
+    let (mut again, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(again.camera.up, [0.0, 0.0, 1.0]);
+    again.camera.up = [0.0, 1.0, 0.0];
+    let (back, _) = save_edits(&out, &again, [edit("camera.up")].iter()).unwrap();
+    assert_eq!(back, "camera:\n  fov: 60   # wide\n  up: [0, 1, 0]\n");
+}

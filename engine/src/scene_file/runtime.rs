@@ -489,6 +489,7 @@ impl SceneRuntime {
             target: anchor(&mut c.target, &cx, positions) + Vec3::X * turn[2],
             fov: eval(&mut c.fov, &cx),
             roll: eval(&mut c.roll, &cx) + turn[3],
+            up: Vec3::from(c.up),
             view_scale: 1.0,
         };
         // A plain-point camera has no orbit to add to: turn its offset instead.
@@ -1179,7 +1180,7 @@ mod tests {
     }
 
     fn cam(projection: Projection) -> CameraState {
-        CameraState { projection, pos: Vec3::new(0.0, 0.0, 4.0), target: Vec3::ZERO, fov: 45.0, roll: 0.0, view_scale: 1.0 }
+        CameraState { projection, pos: Vec3::new(0.0, 0.0, 4.0), target: Vec3::ZERO, fov: 45.0, roll: 0.0, up: Vec3::Y, view_scale: 1.0 }
     }
 
     #[test]

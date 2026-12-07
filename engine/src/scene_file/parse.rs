@@ -478,7 +478,7 @@ fn camera(p: &mut Parser, node: Option<&Node>) -> Camera {
     let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
     let node = node.unwrap_or(&empty);
     p.entries(node, "camera");
-    p.check_keys(node, "camera", &["projection", "pos", "target", "fov", "roll", "follow", "moves"]);
+    p.check_keys(node, "camera", &["projection", "pos", "target", "fov", "roll", "up", "follow", "moves"]);
     let projection = match get(node, "projection").map(|n| (n, n.as_str())) {
         None | Some((_, Some("orthographic"))) => Projection::Orthographic,
         Some((_, Some("perspective"))) => Projection::Perspective,
@@ -496,9 +496,25 @@ fn camera(p: &mut Parser, node: Option<&Node>) -> Camera {
         Some(t) => anchor(p, t, "camera.target"),
         None => Anchor::Point([Value::constant(0.0), Value::constant(0.0), Value::constant(0.0)]),
     };
+    let up = get(node, "up").map_or([0.0, 1.0, 0.0], |n| up(p, n));
     let follow = get(node, "follow").map(|n| follow(p, n));
     let moves = get(node, "moves").map(|n| moves(p, n));
-    Camera { projection, pos, target, fov: val(p, node, "fov", "camera", 45.0), roll: val(p, node, "roll", "camera", 0.0), follow, moves }
+    Camera { projection, pos, target, fov: val(p, node, "fov", "camera", 45.0), roll: val(p, node, "roll", "camera", 0.0), up, follow, moves }
+}
+
+/// `camera.up`: three plain numbers, not all zero, made unit length.
+/// WHY plain numbers: "up" is a fixed choice of world, not something to animate.
+fn up(p: &mut Parser, node: &Node) -> [f32; 3] {
+    let nums: Option<Vec<f32>> = match &node.kind {
+        Kind::Seq(s) if s.len() == 3 => s.iter().map(|n| n.as_f32()).collect(),
+        _ => None,
+    };
+    let v = nums.map(|n| glam::Vec3::new(n[0], n[1], n[2])).unwrap_or(glam::Vec3::ZERO);
+    if v.length() < 1e-6 {
+        p.error(node, "camera.up", "expected three numbers like [0, 1, 0] (y up) or [0, 0, 1] (z up)");
+        return [0.0, 1.0, 0.0];
+    }
+    v.normalize().to_array()
 }
 
 /// `camera.moves.spin`; every key is optional (see `Spin::default`).

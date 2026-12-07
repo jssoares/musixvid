@@ -110,6 +110,13 @@ pub(super) fn camera_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene, voices: &
         number(ui, ed, "Home view: top-down (0) … low cruise (-80)", elevation, -80.0..=0.0);
     }
     number(ui, ed, "Field of view", &mut c.fov, 20.0..=100.0);
+    // Which way is up: keeps the horizon level when the camera steers.
+    let ups = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let up_names = ["Y (flat 2D scenes)".to_string(), "Z (landscapes)".to_string()];
+    if let Some(i) = choices(ui, "Up is", &up_names, ups.iter().position(|u| *u == c.up)) {
+        c.up = ups[i];
+        ed.mark_field("camera.up".into());
+    }
     ui.separator();
     let Some(m) = &mut c.moves else {
         if ui.button("Turn on camera moves").on_hover_text("the camera visits the side the sound leans").clicked() {

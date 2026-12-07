@@ -35,6 +35,9 @@ camera:
   target: core                   # a point or an entity id
   fov: { from: energy, range: [45, 60] }   # degrees across the output's SHORT side, perspective only
   roll: 0
+  up: [0, 1, 0]                  # which world direction is up on screen: [0, 1, 0] (default, flat
+                                 # scenes) or [0, 0, 1] for landscapes whose height is z (keeps the
+                                 # horizon level while the camera steers). Camera card: "Up is".
 depth:                           # depth cues ("fake 3D" works with both projections)
   fog: { density: 0.25, color: "#000000" }   # color may be a mix, like render.background (see Look)
   size_attenuation: true         # far particles are smaller
@@ -576,6 +579,8 @@ The grid rises into mountains either side of a **winding valley**, and the camer
 the valley, round the peaks (never over them). It assumes the landscape layout of
 `scenes/water/`: **x = left/right, y = ahead, z = up**, the grid flat at `pos` z, and a
 forward `scroll` (e.g. `[0, -2]`) as the flying speed. Every number is a value (bindable).
+Give the camera `up: [0, 0, 1]` (see [Camera](#camera)) so the horizon stays level while it
+steers into the bends.
 
 ```yaml
 lattice:

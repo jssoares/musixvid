@@ -301,4 +301,18 @@ mod tests {
         let n = ndc(cam.view_proj(1.0), Vec3::new(0.0, 0.5, 0.0));
         assert!(n.y.abs() < 1e-5 && (n.x.abs() - 0.5).abs() < 1e-5);
     }
+
+    /// A landscape (height = z) seen from low down, target swung sideways
+    /// into a bend: with up = Z the horizon stays level (the camera's right
+    /// vector has no height); with the old fixed up = Y it would tilt.
+    #[test]
+    fn z_up_keeps_the_horizon_level_when_steering() {
+        let right_of = |up: Vec3| {
+            let cam = Camera { pos: Vec3::new(0.0, -2.0, 0.3), target: Vec3::new(1.5, 2.0, 0.0), up, ..Camera::default() };
+            // Row 0 of the view matrix = the camera's right vector in world space.
+            cam.view().row(0).truncate()
+        };
+        assert!(right_of(Vec3::Z).z.abs() < 1e-6, "level with up = Z");
+        assert!(right_of(Vec3::Y).z.abs() > 0.1, "up = Y tilts this view");
+    }
 }
