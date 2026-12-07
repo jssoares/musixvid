@@ -27,12 +27,12 @@ camera:
     views: [top_down, edge_on, banked, straight]
     every: 1bar          # changes start on a bar line
     turn_time: 8          # a slow, unhurried swing round
-    tilt: 35
-    swing: 25
-    roll: 70             # bank so the stream sweeps in from that side
+    tilt: 15
+    swing: 6
+    roll: 20             # a gentle bank towards that side
     flat: 0.6            # 60 % of the time at home
     calmness: 0.8        # calm passages only tilt gently
-    spin: { on: [sections, drums], threshold: 0.8, cooldown: 4bars, time: 2bars }
+    spin: { on: [sections], threshold: 0.8, cooldown: 8bars, time: 4bars }   # rare, slow full turns
   # Drift gently towards wells as they form; kept mild so it never feels seasick.
   follow:
     amount: { from: moves.side, scale: 0.35 }   # home view stays dead still
