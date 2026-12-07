@@ -73,9 +73,12 @@ spawners:
       hold: 4                     # swallowed matter fades out after 4 s
       strength: { sum: [{ from: strength, range: [0, 2.5] }, { from: mass, clamp: [0, 1], range: [0, 1.2] }] }
       radius: 0.45
+      # A dark hole with an odd-shaped, wobbling glowing rim. It grows in from
+      # nothing over the first tenth of its life (no popping up), then with its
+      # strike strength and the mass it swallows.
       body:
         shape: blob
-        size: { sum: [{ from: strength, curve: 0.7, range: [0.04, 0.14] }, { from: mass, clamp: [0, 1], curve: 0.7, range: [0, 0.07] }] }
+        size: { mul: [{ sum: [{ from: strength, curve: 0.7, range: [0.04, 0.14] }, { from: mass, clamp: [0, 1], curve: 0.7, range: [0, 0.07] }] }, { from: age, range: [0, 10], clamp: [0, 1] }] }
         color: { hue: 0.6, sat: 0.35, value: 1.0, intensity: { sum: [{ from: strength, range: [0.5, 3.0] }, { from: mass, clamp: [0, 1], range: [0, 1.5] }] } }
         shade: 0.9
         line_width: 0.08
@@ -114,12 +117,15 @@ spawners:
       pos: [{ from: seed, range: [-0.6, 0.6] }, { from: age, range: [2.0, -0.5] }, 0]
       strength: { from: age, invert: true, range: [0, 1.2] }
       radius: 0.6
+      # An odd-shaped ring that opens out as the swirl lives, fading as it ends.
       body:
-        shape: circle
+        shape: blob
         fill: 0
         size: { from: age, range: [0.05, 0.3] }
-        color: { hue: 0.85, sat: 0.5, value: 1.0, intensity: { from: age, invert: true, range: [0, 2.0] } }
+        color: { hue: 0.85, sat: 0.5, value: 1.0, intensity: { mul: [{ from: age, invert: true, range: [0, 2.0] }, { from: age, range: [0, 10], clamp: [0, 1] }] } }
         line_width: 0.05
+        wobble: 0.2
+        wobble_speed: 0.3
 
 fields:
   flow: { scale: 2.0, speed: 0.1, strength: 0.1 }

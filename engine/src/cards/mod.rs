@@ -140,17 +140,24 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         painter.circle_stroke(Pos2::from(markers[i].pos), 22.0, Stroke::new(2.0, Color32::from_white_alpha(140)));
     }
     if ctx.input(|i| i.pointer.primary_clicked()) && !over_ui {
-        cards.open = hovered.map(|i| markers[i].thing);
+        cards.open = match hovered {
+            Some(i) => Some(markers[i].thing),
+            // The grid fills the whole background, so a click on "nothing"
+            // is a click on the grid. A second click on nothing closes it.
+            None if cards.open.is_none() && scene.lattice.is_some() => Some(Thing::Grid),
+            None => None,
+        };
     }
     let Some(open) = cards.open else { return };
     let screen = ctx.content_rect();
-    // A spawner with nothing alive right now, or the Scene card: top right.
+    // A spawner with nothing alive right now, the Scene card, or a grid whose
+    // centre is off screen: top right.
     let pos = match markers.iter().find(|m| m.thing == open) {
         Some(m) => {
             painter.circle_stroke(Pos2::from(m.pos), 22.0, Stroke::new(2.5, crate::overlay::ACCENT));
             m.pos
         }
-        None if matches!(open, Thing::Spawner(_) | Thing::Scene) => [screen.max.x - 360.0, screen.min.y + 80.0],
+        None if matches!(open, Thing::Spawner(_) | Thing::Scene | Thing::Grid) => [screen.max.x - 360.0, screen.min.y + 80.0],
         None => return,
     };
 
