@@ -334,7 +334,7 @@ pub fn template_values(t: &Template, f: &mut dyn FnMut(&Value, bool)) {
 
 fn pos_values(p: &Position, f: &mut dyn FnMut(&Value, bool)) {
     match p {
-        Position::Cartesian(xyz) => xyz.iter().for_each(|v| f(v, false)),
+        Position::Cartesian(xyz) | Position::Land { xyz, .. } => xyz.iter().for_each(|v| f(v, false)),
         Position::Orbit { around, radius, angle, elevation, axis } => {
             if let Anchor::Point(xyz) = around {
                 xyz.iter().for_each(|v| f(v, false));
@@ -424,12 +424,16 @@ fn for_each_value(s: &Scene, f: &mut dyn FnMut(&Value, bool)) {
             .chain(&l.size)
             .chain(&l.scroll)
             .for_each(|v| f(v, false));
+        if let Some(t) = &l.terrain {
+            let mut t = t.clone(); // `values_mut` wants `&mut`; checked once per load
+            t.values_mut().iter().for_each(|(_, v)| f(v, false));
+        }
     }
 }
 
 fn pos_line(p: &Position) -> usize {
     match p {
-        Position::Cartesian(xyz) => xyz[0].line,
+        Position::Cartesian(xyz) | Position::Land { xyz, .. } => xyz[0].line,
         Position::Orbit { radius, angle, .. } => radius.line.max(angle.line),
     }
 }

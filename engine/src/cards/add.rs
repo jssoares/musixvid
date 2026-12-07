@@ -93,7 +93,7 @@ pub(super) fn list_and_id(scene: &Scene, t: Thing) -> Option<(&'static str, Stri
         Thing::Emitter(i) => ("emitters", scene.emitters.get(i)?.id.clone()),
         Thing::Swirl(i) => ("vortices", scene.vortices.get(i)?.id.clone()),
         Thing::Spawner(i) => ("spawners", scene.spawners.get(i)?.id.clone()),
-        Thing::Grid | Thing::Scene | Thing::Camera => ("lattice", String::new()),
+        Thing::Grid | Thing::Scene | Thing::Camera | Thing::Terrain => ("lattice", String::new()),
     })
 }
 
@@ -126,14 +126,14 @@ pub(super) fn duplicate(scene: &mut Scene, insp: &mut Inspector, t: Thing) -> Op
             scene.spawners.push(c);
             Thing::Spawner(scene.spawners.len() - 1)
         }
-        Thing::Grid | Thing::Scene | Thing::Camera => return None,
+        Thing::Grid | Thing::Scene | Thing::Camera | Thing::Terrain => return None,
     };
     insp.mark_list(ListEdit::Duplicate { list: list.to_string(), from, id });
     Some(thing)
 }
 
 pub(super) fn remove(scene: &mut Scene, insp: &mut Inspector, t: Thing) {
-    if matches!(t, Thing::Scene | Thing::Camera) {
+    if matches!(t, Thing::Scene | Thing::Camera | Thing::Terrain) {
         return;
     }
     let Some((list, id)) = list_and_id(scene, t) else { return };
@@ -143,7 +143,7 @@ pub(super) fn remove(scene: &mut Scene, insp: &mut Inspector, t: Thing) {
         Thing::Swirl(i) => drop(scene.vortices.remove(i)),
         Thing::Spawner(i) => drop(scene.spawners.remove(i)),
         Thing::Grid => scene.lattice = None,
-        Thing::Scene | Thing::Camera => {}
+        Thing::Scene | Thing::Camera | Thing::Terrain => {}
     }
     insp.mark_list(ListEdit::Remove { list: list.to_string(), id });
 }

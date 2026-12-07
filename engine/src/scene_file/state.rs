@@ -197,6 +197,20 @@ pub struct LatticeState {
     /// How far the lines have scrolled, in lines (0..1, x and y): the
     /// shader shifts every line by this much of a spacing.
     pub scroll: [f32; 2],
+    /// Mountains and valley, if `lattice.terrain` is set.
+    pub terrain: Option<TerrainState>,
+}
+
+/// The land for this frame (see `model::Terrain`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerrainState {
+    /// Shape and where it has scrolled to.
+    pub land: crate::terrain::Land,
+    pub snow_line: f32,
+    /// Linear RGB, already multiplied by the grid's intensity.
+    pub low: [f32; 3],
+    pub high: [f32; 3],
+    pub snow: [f32; 3],
 }
 
 /// One visible body for this frame (see `model::Body`).

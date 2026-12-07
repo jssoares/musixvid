@@ -170,6 +170,11 @@ pub enum Position {
     Cartesian([Value; 3]),
     /// `{ around, radius, angle, elevation, axis }` (angles in degrees).
     Orbit { around: Anchor, radius: Value, angle: Value, elevation: Value, axis: [Value; 3] },
+    /// `{ x | valley, y, z | ground }`: placed on the land of
+    /// `lattice.terrain`. With `valley` the x is measured from the valley's
+    /// centre line (at this y); with `ground` the z is height above the
+    /// ground there. Without terrain both act like plain `x` / `z`.
+    Land { xyz: [Value; 3], valley: bool, ground: bool },
 }
 
 impl Position {
@@ -541,6 +546,86 @@ pub struct Lattice {
     pub wells: Value,
     /// Endless drift: lines per beat sideways (x) and forwards (y).
     pub scroll: [Value; 2],
+    /// Mountains and a winding valley (`terrain:`); None = a flat grid.
+    pub terrain: Option<Terrain>,
+}
+
+/// `lattice.terrain`: lifts the grid into mountains around a winding valley
+/// that the camera follows. Lengths in scene units.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Terrain {
+    /// How tall the mountains get.
+    pub height: Value,
+    /// 0 = smooth hills, 1 = jagged.
+    pub roughness: Value,
+    /// Width of the flat valley floor (where the sea / river is).
+    pub valley_width: Value,
+    /// How far the valley swings left and right.
+    pub wind: Value,
+    /// Typical distance between two bends.
+    pub bend_every: Value,
+    /// Picks a different landscape (whole numbers).
+    pub seed: Value,
+    /// Lines higher than this are snow (0 = no snow).
+    pub snow_line: Value,
+    /// Linear RGB of low land, high land and snow.
+    pub low_color: [f32; 3],
+    pub high_color: [f32; 3],
+    pub snow_color: [f32; 3],
+    /// How strongly the camera turns into the bends (0 = only slides sideways).
+    pub steer: Value,
+    /// How far ahead the camera looks to see where the valley goes.
+    pub look_ahead: Value,
+}
+
+impl Default for Terrain {
+    fn default() -> Terrain {
+        // WHY a path on each default: a card edit can then be saved into the file.
+        let v = |x: f32, key: &str| Value { path: format!("lattice.terrain.{key}"), ..Value::constant(x) };
+        Terrain {
+            height: v(1.0, "height"),
+            roughness: v(0.5, "roughness"),
+            valley_width: v(1.0, "valley_width"),
+            wind: v(1.0, "wind"),
+            bend_every: v(6.0, "bend_every"),
+            seed: v(1.0, "seed"),
+            snow_line: v(0.8, "snow_line"),
+            // Linear RGB: a grassy green, a brown-grey rock, snow white.
+            low_color: [0.05, 0.25, 0.04],
+            high_color: [0.25, 0.18, 0.12],
+            snow_color: [1.0, 1.0, 1.0],
+            steer: v(0.7, "steer"),
+            look_ahead: v(3.0, "look_ahead"),
+        }
+    }
+}
+
+impl Terrain {
+    /// The settings that are numbers, with their YAML keys (in file order).
+    pub fn values_mut(&mut self) -> [(&'static str, &mut Value); 9] {
+        [
+            ("height", &mut self.height),
+            ("roughness", &mut self.roughness),
+            ("valley_width", &mut self.valley_width),
+            ("wind", &mut self.wind),
+            ("bend_every", &mut self.bend_every),
+            ("seed", &mut self.seed),
+            ("snow_line", &mut self.snow_line),
+            ("steer", &mut self.steer),
+            ("look_ahead", &mut self.look_ahead),
+        ]
+    }
+
+    pub const COLORS: [&'static str; 3] = ["low_color", "high_color", "snow_color"];
+
+    pub fn color_mut(&mut self, key: &str) -> Option<&mut [f32; 3]> {
+        match key {
+            "low_color" => Some(&mut self.low_color),
+            "high_color" => Some(&mut self.high_color),
+            "snow_color" => Some(&mut self.snow_color),
+            _ => None,
+        }
+    }
 }
 
 /// The outline a body draws. Fixed per scene (not bindable).

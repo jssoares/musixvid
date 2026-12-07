@@ -22,6 +22,9 @@ pub struct Ctx<'a> {
     pub inst: Option<Inst>,
     /// Normalised mass per fixed sink id (read by `mass: <sink-id>`).
     pub masses: &'a HashMap<String, f32>,
+    /// The land (`lattice.terrain`) this frame, for `valley:` / `ground:`
+    /// positions. None while the land itself is being worked out.
+    pub land: Option<&'a crate::terrain::Land>,
 }
 
 /// Per-instance values read by `age`, `age_s`, `strength`, `seed`, `seed2`,

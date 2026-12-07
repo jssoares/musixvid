@@ -92,6 +92,11 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
         value(&mut l.wells, "lattice.wells", f);
         value(&mut l.scroll[0], "lattice.scroll[0]", f);
         value(&mut l.scroll[1], "lattice.scroll[1]", f);
+        if let Some(t) = &mut l.terrain {
+            for (key, v) in t.values_mut() {
+                value(v, &format!("lattice.terrain.{key}"), f);
+            }
+        }
     }
 }
 
@@ -213,6 +218,12 @@ fn anchor(a: &mut Anchor, path: &str, f: &mut dyn FnMut(&str, &mut Value)) {
 fn position(p: &mut Position, path: &str, f: &mut dyn FnMut(&str, &mut Value)) {
     match p {
         Position::Cartesian(xyz) => vec3(xyz, path, f),
+        Position::Land { xyz, valley, ground } => {
+            let [x, y, z] = xyz;
+            value(x, &format!("{path}.{}", if *valley { "valley" } else { "x" }), f);
+            value(y, &format!("{path}.y"), f);
+            value(z, &format!("{path}.{}", if *ground { "ground" } else { "z" }), f);
+        }
         Position::Orbit { around, radius, angle, elevation, axis } => {
             anchor(around, &format!("{path}.around"), f);
             value(radius, &format!("{path}.radius"), f);

@@ -131,7 +131,7 @@ pub(super) fn anchor(ui: &mut Ui, ed: &mut Ed, path: &str, a: &mut Anchor) {
 
 pub(super) fn position(ui: &mut Ui, ed: &mut Ed, path: &str, p: &mut Position) {
     match p {
-        Position::Cartesian(xyz) => vec3(ui, ed, path, xyz),
+        Position::Cartesian(xyz) | Position::Land { xyz, .. } => vec3(ui, ed, path, xyz),
         Position::Orbit { around, radius, angle, elevation, axis } => {
             anchor(ui, ed, &format!("{path}.around"), around);
             value(ui, ed, "radius", &format!("{path}.radius"), radius);

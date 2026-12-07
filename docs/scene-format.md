@@ -43,6 +43,9 @@ depth:                           # depth cues ("fake 3D" works with both project
 
 Additive particle blending is order-independent, so 3D particles need no depth sorting.
 
+With [`lattice.terrain`](#terrain-mountains-and-a-winding-valley-latticeterrain) the camera also
+follows the winding valley (slides onto its floor and steers into the bends, `terrain.steer`).
+
 ### Following the action (`camera.follow`)
 
 ```yaml
@@ -262,6 +265,18 @@ pos: { around: core, radius: 0.6, angle: 90, elevation: 30 }                    
 
 `around` is a point `[x, y]`, `[x, y, z]` or another entity's id: it follows that entity as it moves.
 An optional `axis: [x, y, z]` tilts the orbit plane (default `[0, 0, 1]`).
+
+**On the land** (with [`lattice.terrain`](#terrain-mountains-and-a-winding-valley-latticeterrain)):
+in the map form, write `valley:` instead of `x:` to measure x from the valley's centre line (at
+this y), and/or `ground:` instead of `z:` for the height above the ground there. Both are
+worked out every frame, so something gliding along y stays in the valley and on the slope.
+Without terrain they act like plain `x` / `z`.
+
+```yaml
+pos: { valley: 0, y: 3, ground: 0.02 }                  # on the valley floor, 3 ahead
+pos: { valley: -1.2, y: { from: age, range: [4, -2] }, ground: 0 }   # a tree on the left slope, gliding past
+pos: { x: 0.5, y: 6, ground: 0.3 }                      # fixed x, 0.3 above the land there
+```
 
 ## Entities
 
@@ -554,6 +569,55 @@ lattice:
   for an `lfo: saw` on `pos`). Bindable, e.g. `scroll: [{ from: mix.rms, range: [0, 1] }, 0]`
   scrolls faster when it's loud. Pauses with playback.
 - Lines are 1 pixel wide. See `scenes/lattice-demo/` for a full scene.
+
+### Terrain: mountains and a winding valley (`lattice.terrain`)
+
+The grid rises into mountains either side of a **winding valley**, and the camera flies along
+the valley, round the peaks (never over them). It assumes the landscape layout of
+`scenes/water/`: **x = left/right, y = ahead, z = up**, the grid flat at `pos` z, and a
+forward `scroll` (e.g. `[0, -2]`) as the flying speed. Every number is a value (bindable).
+
+```yaml
+lattice:
+  spacing: 0.125
+  scroll: [0, -2]            # flying speed: the land glides past with the lines
+  size: [30, 40]
+  terrain:
+    height: 1.1              # mountain height (0 = flat; default 1)
+    roughness: 0.5           # 0 smooth hills .. 1 jagged (0.5)
+    valley_width: 1.0        # width of the flat valley floor (1)
+    wind: 1.0                # how far the valley swings left / right (1)
+    bend_every: 7            # typical distance between bends (6)
+    seed: 3                  # another whole number = another landscape (1)
+    snow_line: 0.85          # lines above this height are snow; 0 = no snow (0.8)
+    low_color: "#2f7a33"     # low slopes (default green)
+    high_color: "#7a6a58"    # high slopes (default brown-grey)
+    snow_color: "#ffffff"
+    steer: 0.8               # how strongly the camera turns into the bends (0.7)
+    look_ahead: 3            # how far ahead it looks to see where the valley goes (3)
+```
+
+- **The land.** The valley's centre line is two slow sines (bends every `bend_every`, swinging
+  up to `wind` sideways). The floor (`valley_width`) is exactly flat at the grid's height: the
+  grid's own `color` shows there (the sea / river). Outside it the land rises over a shoulder
+  into mountains, lumpy with smooth noise (`roughness`), and **taller on the inside of each
+  bend**, so the valley visibly curves round a peak. Lines are coloured by height: `low_color`
+  → `high_color` up to the snow line, `snow_color` above it (all times the grid's
+  `intensity`). Sinks still dent the land (`wells`).
+- **The path.** The camera (and what it looks at) slides sideways onto the valley floor under
+  it, and turns towards the valley `look_ahead` further on (`steer` 0 = only slide, looking
+  straight ahead; 1 = look along the valley). The world itself is not moved: only the view is,
+  so the grid, particles and bodies all stay in step. A camera `follow` or `moves` adds on top.
+- **Seek-safe.** The land scrolls `scroll × spacing` units per beat. With a steady scroll and
+  spacing its position depends only on the playhead (seeking lands on the right spot). A scroll
+  speed that follows the music is summed frame by frame, so after a seek it is close, not exact.
+- The same height function exists twice: `engine/src/terrain.rs` (places things, steers the
+  camera) and `engine/shaders/lattice.wgsl` (draws the grid). A test checks they still match.
+- **Cards**: the **⛰ Land** toolbar button (or *Mountains and valley…* on the Grid card) opens
+  the Land card: *Turn on mountains and a valley*, then mountain height, roughness, snow line,
+  the three colours, landscape number, valley floor width, how far it winds, distance between
+  bends, and the Path: steer into the bends, look ahead. Save writes the `terrain:` block.
+- Place things on the land with `valley:` / `ground:` positions (see [Positions](#positions)).
 
 ## Bodies
 

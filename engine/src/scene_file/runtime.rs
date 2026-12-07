@@ -14,6 +14,7 @@ use super::model::*;
 use super::moves::{MovesNow, MovesState, turn_offset};
 use super::spawn::{SpawnerRun, instance_key};
 use super::state::*;
+use crate::terrain::Land;
 use super::validate::{EntityRef, Names, Plan, validate};
 use super::wells::{self, Well};
 use crate::analysis::Analysis;
@@ -62,6 +63,9 @@ pub struct SceneRuntime {
     /// The lattice's scroll so far (lines, 0..1) and the beat position it
     /// was last advanced at.
     scroll: ([f32; 2], Option<f64>),
+    /// The same scroll unwrapped, in scene units (x, y): how far the land
+    /// (`lattice.terrain`) has glided past. None until the first frame.
+    travel: Option<[f64; 2]>,
     /// Drift offset of each authored sink from wells pulling on each other
     /// (spawned wells keep theirs in their `Instance`).
     well_drift: Vec<Vec3>,
@@ -104,6 +108,7 @@ impl SceneRuntime {
             moves_state: MovesState::default(),
             masses: HashMap::new(),
             scroll: ([0.0; 2], None),
+            travel: None,
             well_drift: Vec::new(),
             wells_t: f64::NEG_INFINITY,
         };
@@ -238,7 +243,7 @@ impl SceneRuntime {
     /// Evaluate every binding for this frame. `aspect` is output width / height.
     pub fn evaluate(&mut self, frame: &FrameContext, aspect: f32) -> SceneState {
         let SceneRuntime {
-            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, masses, scroll, voice_events, well_drift, wells_t, ..
+            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, masses, scroll, travel, voice_events, well_drift, wells_t, ..
         } = self;
         let masses = &*masses;
         // Authored wells start from their own place again after a backwards
@@ -272,12 +277,49 @@ impl SceneRuntime {
 
         // Scene signals, dependencies first; each sees the ones before it.
         for &i in &plan.signal_order {
-            let cx = Ctx { frame, grid, scene_signals: signal_values, notes, velocity: 0.0, aspect, inst: None, masses };
+            let cx = Ctx { frame, grid, scene_signals: signal_values, notes, velocity: 0.0, aspect, inst: None, masses, land: None };
             let (name, value) = &mut scene.signals[i];
             let x = eval(value, &cx);
             signal_values.insert(name.clone(), x);
         }
-        let cx = Ctx { frame, grid, scene_signals: signal_values, notes, velocity: 0.0, aspect, inst: None, masses };
+        let cx = Ctx { frame, grid, scene_signals: signal_values, notes, velocity: 0.0, aspect, inst: None, masses, land: None };
+
+        // The grid's scroll and the land, before anything is placed (so
+        // `valley:` / `ground:` positions and the camera can use the land).
+        // Beats since last frame drive the lattice scroll. Clamped, so a
+        // seek doesn't make the grid jump many lines (it wraps anyway).
+        let beat_now = grid.beat_pos(frame.t);
+        let beats = scroll.1.map_or(0.0, |was| (beat_now - was).clamp(-1.0, 1.0)) as f32;
+        let beats_unclamped = scroll.1.map(|was| beat_now - was);
+        scroll.1 = Some(beat_now);
+        let mut spacing = 0.0;
+        let mut lattice_pos = Vec3::ZERO;
+        let mut land = None;
+        if let Some(l) = scene.lattice.as_mut() {
+            spacing = eval(&mut l.spacing, &cx);
+            lattice_pos = vec3(&mut l.pos, &cx);
+            let rates = [eval(&mut l.scroll[0], &cx), eval(&mut l.scroll[1], &cx)];
+            for (axis, phase) in scroll.0.iter_mut().enumerate() {
+                *phase = scroll_step(*phase, rates[axis], beats);
+            }
+            *travel = Some(travel_step(*travel, rates, spacing, beat_now, beats_unclamped));
+            if let Some(t) = &mut l.terrain {
+                let offset = travel.unwrap_or_default();
+                land = Some(Land {
+                    terrain: crate::terrain::Terrain {
+                        height: eval(&mut t.height, &cx).max(0.0),
+                        roughness: eval(&mut t.roughness, &cx).max(0.0),
+                        valley_width: eval(&mut t.valley_width, &cx).max(0.0),
+                        wind: eval(&mut t.wind, &cx),
+                        bend_every: eval(&mut t.bend_every, &cx),
+                        seed: eval(&mut t.seed, &cx),
+                    },
+                    offset: [offset[0] as f32, offset[1] as f32],
+                    base_z: lattice_pos.z,
+                });
+            }
+        }
+        let cx = Ctx { land: land.as_ref(), ..cx };
 
         // Entity positions, `around` targets first.
         for r in &plan.entity_order {
@@ -453,6 +495,15 @@ impl SceneRuntime {
         if matches!(c.pos, Position::Cartesian(_)) && (turn[0] != 0.0 || turn[1] != 0.0) {
             camera.pos = camera.target + turn_offset(camera.pos - camera.target, turn[0], turn[1]);
         }
+        // The path follows the valley: the camera slides sideways onto the
+        // valley floor and turns towards where the valley goes next. Moving
+        // the camera (not the world) keeps the grid, particles and bodies
+        // all in step: they never move, only the view does.
+        if let (Some(land), Some(t)) = (&land, scene.lattice.as_mut().and_then(|l| l.terrain.as_mut())) {
+            let steer = eval(&mut t.steer, &cx).clamp(0.0, 2.0);
+            let ahead = eval(&mut t.look_ahead, &cx).max(0.1);
+            follow_valley(&mut camera.pos, &mut camera.target, land, steer, ahead);
+        }
         // `follow` adjusts the authored ("home") shot; without it, nothing changes.
         match &mut c.follow {
             Some(fo) => {
@@ -495,26 +546,29 @@ impl SceneRuntime {
             shake: eval(&mut p.shake, &cx),
         };
 
-        // Beats since last frame drive the lattice scroll. Clamped, so a
-        // seek doesn't make the grid jump many lines (it wraps anyway).
-        let beat_now = grid.beat_pos(frame.t);
-        let beats = scroll.1.map_or(0.0, |was| (beat_now - was).clamp(-1.0, 1.0)) as f32;
-        scroll.1 = Some(beat_now);
         let lattice = scene.lattice.as_mut().map(|l| {
             let intensity = eval(&mut l.intensity, &cx).max(0.0);
-            for (axis, phase) in scroll.0.iter_mut().enumerate() {
-                *phase = scroll_step(*phase, eval(&mut l.scroll[axis], &cx), beats);
-            }
+            let terrain = match (&land, &mut l.terrain) {
+                (Some(land), Some(t)) => Some(TerrainState {
+                    land: *land,
+                    snow_line: eval(&mut t.snow_line, &cx),
+                    low: t.low_color.map(|c| c * intensity),
+                    high: t.high_color.map(|c| c * intensity),
+                    snow: t.snow_color.map(|c| c * intensity),
+                }),
+                _ => None,
+            };
             LatticeState {
-                spacing: eval(&mut l.spacing, &cx),
+                spacing,
                 color: l.color.map(|c| c * intensity),
-                pos: vec3(&mut l.pos, &cx),
+                pos: lattice_pos,
                 size: [eval(&mut l.size[0], &cx).max(0.0), eval(&mut l.size[1], &cx).max(0.0)],
                 wave_amplitude: eval(&mut l.wave_amplitude, &cx),
                 wave_speed: eval(&mut l.wave_speed, &cx),
                 wavelength: eval(&mut l.wavelength, &cx),
                 wells: eval(&mut l.wells, &cx),
                 scroll: scroll.0,
+                terrain,
             }
         });
 
@@ -618,6 +672,7 @@ pub(crate) fn accumulate_table(input: &Value, decay: f32, analysis: &Analysis, g
             aspect: 16.0 / 9.0,
             inst: None,
             masses: &masses,
+            land: None,
         };
         let x = eval(&mut input, &cx);
         total = total * keep + if per_hit { x } else { x * ACC_STEP as f32 };
@@ -843,6 +898,34 @@ fn scroll_step(phase: f32, lines_per_beat: f32, beats: f32) -> f32 {
     (phase + lines_per_beat * beats).rem_euclid(1.0)
 }
 
+/// The land's offset (scene units) after this frame. `beats` is None on the
+/// first frame. WHY not clamped like the line scroll: with a steady scroll
+/// speed and spacing this stays exactly `speed * spacing * beat position`,
+/// so the land depends only on the playhead (a seek lands on the right
+/// spot). A scroll speed that follows the music is summed frame by frame,
+/// so after a seek it is only approximately where a straight play would be.
+fn travel_step(was: Option<[f64; 2]>, lines_per_beat: [f32; 2], spacing: f32, beat_now: f64, beats: Option<f64>) -> [f64; 2] {
+    let per_beat = lines_per_beat.map(|r| r as f64 * spacing.max(0.005) as f64);
+    match (was, beats) {
+        (Some(w), Some(b)) => [w[0] + per_beat[0] * b, w[1] + per_beat[1] * b],
+        _ => per_beat.map(|p| p * beat_now),
+    }
+}
+
+/// Put the camera on the valley floor and turn it into the bends: slide it
+/// (and what it looks at) sideways to the valley's centre under it, then
+/// swing the look towards the valley `ahead` units further on. `steer` 0 =
+/// slide only (looks straight ahead), 1 = looks along the valley.
+fn follow_valley(pos: &mut Vec3, target: &mut Vec3, land: &Land, steer: f32, ahead: f32) {
+    let here = land.valley_x(pos.y);
+    let there = land.valley_x(pos.y + ahead);
+    // Sideways per unit forwards that the valley heads in.
+    let slope = (there - here) / ahead * steer;
+    let forwards = target.y - pos.y;
+    pos.x += here;
+    target.x += here + slope * forwards;
+}
+
 fn add_pull_sinks(sinks: &mut Vec<SinkState>, emitters: &[EmitterState]) -> usize {
     let mut pulls: Vec<&EmitterState> = emitters.iter().filter(|e| e.pull != 0.0).collect();
     // Strongest first (a push, negative pull, counts by its size too).
@@ -965,6 +1048,18 @@ fn position(p: &mut Position, cx: &Ctx, positions: &HashMap<String, Vec3>) -> Ve
 fn position_turned(p: &mut Position, cx: &Ctx, positions: &HashMap<String, Vec3>, d_angle: f32, d_elevation: f32) -> Vec3 {
     match p {
         Position::Cartesian(xyz) => vec3(xyz, cx),
+        Position::Land { xyz, valley, ground } => {
+            let mut p = vec3(xyz, cx);
+            if let Some(land) = cx.land {
+                if *valley {
+                    p.x += land.valley_x(p.y);
+                }
+                if *ground {
+                    p.z += land.ground(p.x, p.y);
+                }
+            }
+            p
+        }
         Position::Orbit { around, radius, angle, elevation, axis } => {
             let centre = anchor(around, cx, positions);
             let r = eval(radius, cx);
@@ -983,6 +1078,40 @@ mod tests {
 
     /// The lattice scroll advances by lines per beat and wraps at one line
     /// (both ways), so it looks endless and the number stays small.
+    /// The land's offset depends only on the playhead for a steady scroll:
+    /// stepping frame by frame or seeking straight there agree.
+    #[test]
+    fn travel_is_seek_safe_for_a_steady_scroll() {
+        let (rate, spacing) = ([0.0, -2.0], 0.125);
+        let mut t = travel_step(None, rate, spacing, 0.0, None);
+        let mut was = 0.0;
+        for i in 1..=500 {
+            let now = i as f64 * 0.037;
+            t = travel_step(Some(t), rate, spacing, now, Some(now - was));
+            was = now;
+        }
+        let jumped = travel_step(None, rate, spacing, was, None);
+        assert!((t[1] - jumped[1]).abs() < 1e-9 && (jumped[1] + 0.25 * was).abs() < 1e-9);
+        // A seek back while playing lands in the same place too.
+        let back = travel_step(Some(t), rate, spacing, 3.0, Some(3.0 - was));
+        assert!((back[1] + 0.75).abs() < 1e-9);
+    }
+
+    /// The camera sits on the valley's centre and looks into the bend.
+    #[test]
+    fn camera_follows_the_valley() {
+        let land = Land { terrain: crate::terrain::Terrain::default(), offset: [0.0, -7.0], base_z: 0.0 };
+        let start = || (Vec3::new(0.0, -2.4, 0.6), Vec3::new(0.0, 2.0, 0.25));
+        let (mut pos, mut target) = start();
+        follow_valley(&mut pos, &mut target, &land, 1.0, 4.4);
+        assert!((pos.x - land.valley_x(-2.4)).abs() < 1e-6);
+        // Looking straight at the valley 4.4 ahead (the target is 4.4 ahead).
+        assert!((target.x - land.valley_x(2.0)).abs() < 1e-5);
+        let (mut pos, mut target) = start();
+        follow_valley(&mut pos, &mut target, &land, 0.0, 4.4);
+        assert_eq!(target.x, pos.x); // no steer: slides, looks straight ahead
+    }
+
     #[test]
     fn scroll_wraps_by_one_line() {
         assert!((scroll_step(0.0, 0.5, 1.0) - 0.5).abs() < 1e-6);

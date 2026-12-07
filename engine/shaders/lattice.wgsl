@@ -16,6 +16,12 @@ struct LatticeParams {
     half: vec4f,         // x, y = half width / height, z = time (s), w = wells
     color: vec4f,        // rgb = colour * intensity, a = scroll x (lines, 0..1)
     wave: vec4f,         // x = amplitude, y = speed (rad/s), z = 2*pi / wavelength, w = scroll y (lines)
+    terrain: vec4f,      // x = height, y = roughness, z = valley width, w = wind
+    terrain2: vec4f,     // x = bend every, y = seed, z = snow line, w = 1 if terrain is on
+    land_offset: vec4f,  // xy = scroll so far (scene units): land point = world xy - this
+    low: vec4f,          // rgb = low land colour * intensity
+    high: vec4f,         // rgb = high land colour * intensity
+    snow: vec4f,         // rgb = snow colour * intensity
     lines_x: u32,        // vertical lines either side of the centre one
     lines_y: u32,        // horizontal lines either side of the centre one
     segments: u32,       // segments per line
@@ -37,6 +43,93 @@ struct View {
 
 @group(0) @binding(0) var<uniform> L: LatticeParams;
 @group(0) @binding(1) var<uniform> V: View;
+
+// ---------------------------------------------------------------------------
+// Terrain: a winding valley with mountains either side.
+// A COPY of engine/src/terrain.rs (the CPU uses it to put things on the
+// ground and steer the camera). Change both the same way; a Rust test
+// checks the magic numbers still match.
+
+const PI: f32 = 3.14159265;
+const TAU: f32 = 6.28318531;
+
+struct Terrain {
+    height: f32,
+    roughness: f32,
+    valley_width: f32,
+    wind: f32,
+    bend_every: f32,
+    seed: f32,
+}
+
+fn wrap_angle(a: f32) -> f32 {
+    return a - TAU * floor(a / TAU);
+}
+
+fn seed_bits(seed: f32) -> u32 {
+    return bitcast<u32>(i32(floor(seed)));
+}
+
+// A repeatable random number 0..1 for a grid cell (integer maths: the same
+// on every GPU and on the CPU).
+fn hash(ix: i32, iy: i32, seed: u32) -> f32 {
+    var h: u32 = bitcast<u32>(ix) * 0x8da6b343u;
+    h = h ^ (bitcast<u32>(iy) * 0xd8163841u);
+    h = h ^ (seed * 0xcb1ab31fu);
+    h = h ^ (h >> 16u);
+    h = h * 0x7feb352du;
+    h = h ^ (h >> 15u);
+    h = h * 0x846ca68bu;
+    h = h ^ (h >> 16u);
+    return f32(h >> 8u) / 16777216.0;
+}
+
+fn noise(x: f32, y: f32, seed: u32) -> f32 {
+    let fx = floor(x);
+    let fy = floor(y);
+    var u = x - fx;
+    var v = y - fy;
+    u = u * u * (3.0 - 2.0 * u);
+    v = v * v * (3.0 - 2.0 * v);
+    let ix = i32(fx);
+    let iy = i32(fy);
+    let a = hash(ix, iy, seed);
+    let b = hash(ix + 1, iy, seed);
+    let c = hash(ix, iy + 1, seed);
+    let d = hash(ix + 1, iy + 1, seed);
+    return mix(mix(a, b, u), mix(c, d, u), v);
+}
+
+fn valley_angles(t: Terrain, ty: f32) -> vec2f {
+    let w = PI / max(t.bend_every, 0.1);
+    let seed = seed_bits(t.seed);
+    let p1 = hash(1, 2, seed) * TAU;
+    let p2 = hash(3, 4, seed) * TAU;
+    return vec2f(wrap_angle(ty * w + p1), wrap_angle(ty * w * 1.618 + p2));
+}
+
+fn terrain_height(t: Terrain, tx: f32, ty: f32) -> f32 {
+    if (t.height <= 0.0) {
+        return 0.0;
+    }
+    let a = valley_angles(t, ty);
+    let xc = t.wind * (0.7 * sin(a.x) + 0.3 * sin(a.y));
+    // The mountain on the inside of a bend is taller (see terrain.rs).
+    let bend = -(0.7 * sin(a.x) + 0.785 * sin(a.y)) / 1.485;
+    let side = tx - xc;
+    let d = abs(side);
+    let half = max(t.valley_width, 0.0) * 0.5;
+    let shoulder = 0.3 + 0.6 * max(t.valley_width, 0.1);
+    let rise = smoothstep(half, half + shoulder, d);
+    let inside = clamp(side * bend / max(d, 1e-4), 0.0, 1.0);
+    let seed = seed_bits(t.seed);
+    let n1 = noise(tx * 0.3, ty * 0.3, seed);
+    let n2 = noise(tx * 0.8 + 17.0, ty * 0.8 + 5.0, seed);
+    let mass = 0.45 + 0.35 * n1 + 0.6 * inside;
+    let detail = t.roughness * (n2 - 0.5) * 0.8;
+    return t.height * rise * max(mass + detail, 0.0);
+}
+// ---------------------------------------------------------------------------
 
 struct VOut {
     @builtin(position) clip: vec4f,
@@ -63,17 +156,27 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     // Local grid position (relative to the centre) before any bending.
     // The sway follows the original: each line slides sideways as a whole,
     // its phase set by where the line sits, so neighbours ripple in turn.
+    // With terrain, slide the points ALONG each line with the land too
+    // (by less than one segment, so the line itself doesn't move): then each
+    // point stays on the same spot of the land and mountains don't shimmer
+    // as they glide past. The edge fade hides the ends.
+    var along = vec2f(0.0);
+    if (L.terrain2.w > 0.5) {
+        let seg = vec2f(2.0 * L.half.x, 2.0 * L.half.y) / f32(L.segments);
+        along = L.land_offset.xy - seg * floor(L.land_offset.xy / seg);
+    }
+
     var p: vec2f;
     if (line < nx) {
         // Vertical line.
         // `+ L.color.a` slides every line by the scroll (a fraction of a
         // spacing); the edge fade hides lines coming and going.
         let base = (f32(line) - f32(L.lines_x) + L.color.a) * spacing;
-        p = vec2f(base + sin(time * speed + base * k) * amp, mix(-L.half.y, L.half.y, t));
+        p = vec2f(base + sin(time * speed + base * k) * amp, mix(-L.half.y, L.half.y, t) + along.y);
     } else {
         // Horizontal line.
         let base = (f32(line - nx) - f32(L.lines_y) + L.wave.w) * spacing;
-        p = vec2f(mix(-L.half.x, L.half.x, t), base + sin(time * speed + base * k) * amp);
+        p = vec2f(mix(-L.half.x, L.half.x, t) + along.x, base + sin(time * speed + base * k) * amp);
     }
 
     // Fade towards the edges so the grid has no hard border.
@@ -84,6 +187,16 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     // the grid's plane) and sinks them away from the viewer. The pull is a
     // fraction of the distance (< 1), so lines bunch up but never cross.
     var world = L.center.xyz + vec3f(p, 0.0);
+    // Land: lift the grid into mountains around a winding valley. The land
+    // glides past with the scroll (land point = world xy - offset).
+    var h = 0.0;
+    let terrain_on = L.terrain2.w > 0.5;
+    if (terrain_on) {
+        let t = Terrain(L.terrain.x, L.terrain.y, L.terrain.z, L.terrain.w, L.terrain2.x, L.terrain2.y);
+        let land = world.xy - L.land_offset.xy;
+        h = terrain_height(t, land.x, land.y);
+        world.z += h;
+    }
     var offset = vec3f(0.0);
     var glow = 0.0;
     for (var i = 0u; i < min(L.sink_count, 8u); i++) {
@@ -107,7 +220,19 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     let depth = dot(world - V.cam_pos.xyz, V.cam_forward.xyz);
     let fog = exp(-V.fog_density * max(depth - V.cam_forward.w, 0.0));
     // Lines brighten a little inside a well, so the dent reads at a glance.
-    out.color = L.color.rgb * edge_fade * (1.0 + glow) * fog;
+    var color = L.color.rgb;
+    if (terrain_on) {
+        // Sea colour on the valley floor, then low -> high colour up the
+        // slopes, white above the snow line (if there is one).
+        let snow_line = L.terrain2.z;
+        let up = smoothstep(0.0, select(L.terrain.x, snow_line, snow_line > 0.0), h);
+        let land_color = mix(L.low.rgb, L.high.rgb, up);
+        color = mix(color, land_color, smoothstep(0.0, 0.03, h));
+        if (snow_line > 0.0) {
+            color = mix(color, L.snow.rgb, smoothstep(snow_line * 0.92, snow_line, h));
+        }
+    }
+    out.color = color * edge_fade * (1.0 + glow) * fog;
     return out;
 }
 

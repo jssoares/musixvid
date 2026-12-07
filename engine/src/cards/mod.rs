@@ -18,6 +18,7 @@ use crate::scene_file::kinds::{self, CardSlider};
 mod add;
 mod camera;
 mod pick;
+mod terrain;
 mod widgets;
 use add::*;
 use widgets::*;
@@ -41,6 +42,8 @@ pub enum Thing {
     Scene,
     /// The camera (opened from the toolbar).
     Camera,
+    /// The grid's mountains and valley (toolbar, or from the Grid card).
+    Terrain,
 }
 
 /// A thing and where it is drawn on screen (in egui points).
@@ -97,6 +100,9 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
                 }
                 if ui.selectable_label(cards.open == Some(Thing::Camera), "🎥 Camera").on_hover_text("home view, moves with the stereo, full turns").clicked() {
                     cards.open = if cards.open == Some(Thing::Camera) { None } else { Some(Thing::Camera) };
+                }
+                if ui.selectable_label(cards.open == Some(Thing::Terrain), "⛰ Land").on_hover_text("mountains on the grid and the winding valley the camera follows").clicked() {
+                    cards.open = if cards.open == Some(Thing::Terrain) { None } else { Some(Thing::Terrain) };
                 }
                 ui.toggle_value(&mut cards.advanced, "⚙ Advanced");
             });
@@ -169,7 +175,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             painter.circle_stroke(Pos2::from(m.pos), 22.0, Stroke::new(2.5, crate::overlay::ACCENT));
             m.pos
         }
-        None if matches!(open, Thing::Spawner(_) | Thing::Scene | Thing::Camera | Thing::Grid) => [screen.max.x - 360.0, screen.min.y + 80.0],
+        None if matches!(open, Thing::Spawner(_) | Thing::Scene | Thing::Camera | Thing::Grid | Thing::Terrain) => [screen.max.x - 360.0, screen.min.y + 80.0],
         None => return,
     };
 
@@ -178,6 +184,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
     let title = match (open, list_and_id(scene, open)) {
         (Thing::Scene, _) => "Scene".into(),
         (Thing::Camera, _) => "Camera".into(),
+        (Thing::Terrain, _) => "Land".into(),
         (Thing::Spawner(_), Some((_, id))) => format!("{id} (appears on a sound)"),
         (_, Some((_, id))) if !id.is_empty() => id,
         _ => "Grid".into(),
@@ -190,6 +197,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             Thing::Spawner(i) => spawner_card(ui, &mut ed, &d.sounds, i, &mut scene.spawners[i]),
             Thing::Scene => scene_card(ui, &mut ed, scene),
             Thing::Camera => camera::camera_card(ui, &mut ed, scene, &d.voices),
+            Thing::Terrain => terrain::terrain_card(ui, &mut ed, scene),
             Thing::Well(i) => {
                 let s = &mut scene.sinks[i];
                 sliders(ui, &mut ed, s, Sink::DESC.card);
@@ -246,14 +254,18 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 let [sx, sy] = &mut l.scroll;
                 number(ui, &mut ed, "scroll speed sideways (lines/beat)", sx, -2.0..=2.0);
                 number(ui, &mut ed, "scroll speed forwards (lines/beat)", sy, -2.0..=2.0);
+                let label = if l.terrain.is_some() { "⛰ Mountains and valley…" } else { "⛰ Add mountains…" };
+                if ui.button(label).clicked() {
+                    action = Some("land");
+                }
             }
         }
         ui.separator();
         ui.horizontal(|ui| {
-            if !matches!(open, Thing::Grid | Thing::Scene | Thing::Camera) && ui.button("Duplicate").clicked() {
+            if !matches!(open, Thing::Grid | Thing::Scene | Thing::Camera | Thing::Terrain) && ui.button("Duplicate").clicked() {
                 action = Some("dup");
             }
-            if !matches!(open, Thing::Scene | Thing::Camera) && ui.button("Remove").clicked() {
+            if !matches!(open, Thing::Scene | Thing::Camera | Thing::Terrain) && ui.button("Remove").clicked() {
                 action = Some("remove");
             }
             if ui.button("Close").clicked() {
@@ -271,6 +283,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             cards.open = None;
             ed.changed = true;
         }
+        Some("land") => cards.open = Some(Thing::Terrain),
         Some(_) => cards.open = None,
         None => {}
     }

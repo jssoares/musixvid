@@ -296,3 +296,41 @@ fn accumulate_saves_back_as_written() {
     let flow = crate::scene_file::with_value(&mut scene, "render.exposure", |v| value_y(v).to_flow()).unwrap();
     assert_eq!(flow, "{ accumulate: { hits: bass }, decay: 0.2, scale: 0.1 }");
 }
+
+/// The Land card: "Turn on" writes the whole `terrain:` block (with any
+/// sliders moved since), and a later slider edit changes just its number.
+#[test]
+fn terrain_block_round_trip() {
+    let text = "lattice:\n  spacing: 0.2   # grid\n  scroll: [0, -2]\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    scene.lattice.as_mut().unwrap().terrain = Some(Terrain::default());
+    set_number(&mut scene, "lattice.terrain.height", 2.0).unwrap();
+    scene.lattice.as_mut().unwrap().terrain.as_mut().unwrap().low_color = [0.0, 1.0, 0.0];
+    let edits = [edit("lattice.terrain"), edit("lattice.terrain.height"), edit("lattice.terrain.low_color")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}\n{out}");
+    assert!(out.contains("# grid") && out.contains("  terrain: { height: 2,"), "{out}");
+    let (mut again, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let t = again.lattice.as_ref().unwrap().terrain.clone().unwrap();
+    assert_eq!(t.low_color, [0.0, 1.0, 0.0]);
+    assert_eq!(t.height.source, Source::Const(2.0));
+    assert_eq!(t.steer.source, Source::Const(0.7));
+
+    // A second save: one slider, only its number changes.
+    set_number(&mut again, "lattice.terrain.wind", 2.5).unwrap();
+    let (out2, skipped) = save_edits(&out, &again, [edit("lattice.terrain.wind")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(out2, out.replace("wind: 1,", "wind: 2.5,"));
+}
+
+/// `valley:` / `ground:` positions keep their own keys when saved.
+#[test]
+fn land_position_saves_under_its_own_keys() {
+    let text = "emitters:\n  - id: e\n    pos: { valley: 0.3, y: 2, ground: 0.1 }\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    assert!(matches!(scene.emitters[0].pos, Position::Land { valley: true, ground: true, .. }));
+    set_number(&mut scene, "emitters[e].pos.valley", -0.4).unwrap();
+    let (out, skipped) = save_edits(text, &scene, [edit("emitters[0].pos.valley")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(out, text.replace("0.3", "-0.4"));
+}

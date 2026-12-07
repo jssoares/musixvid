@@ -603,3 +603,27 @@ fn wells_attract_and_never_overlap() {
     assert!(close(last.bodies[0].pos.x, last.sinks[0].pos.x));
     assert!(last.merges.is_empty());
 }
+
+/// `valley:` / `ground:` put an emitter on the land, the camera sits on the
+/// valley floor, and the land has scrolled by speed * spacing * beats.
+#[test]
+fn things_sit_on_the_land_and_the_camera_in_the_valley() {
+    let mut rt = runtime(
+        "camera: { projection: perspective, pos: [0, -2, 0.5], target: [0, 2, 0.2] }
+lattice:
+  spacing: 0.125
+  scroll: [0, -2]
+  terrain: { height: 1.5, wind: 1.2 }
+emitters:
+  - { id: e, pos: { valley: 2, y: 3, ground: 0.1 }, rate: 0 }
+",
+    );
+    let s = rt.evaluate(&frame(1.0, 0.0), 1.0); // beat 2 (120 bpm)
+    let t = s.lattice.as_ref().unwrap().terrain.as_ref().unwrap();
+    let land = t.land;
+    assert!(close(land.offset[1], -0.5), "{:?}", land.offset);
+    let e = s.emitters[0].pos;
+    assert!(close(e.x, land.valley_x(3.0) + 2.0));
+    assert!(close(e.z, land.ground(e.x, 3.0) + 0.1) && e.z > 0.2, "{e}");
+    assert!(close(s.camera.pos.x, land.valley_x(-2.0)));
+}

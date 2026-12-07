@@ -28,3 +28,4 @@ pub mod scene;
 pub mod scene_file;
 pub mod shaders;
 pub mod sim_clock;
+pub mod terrain;

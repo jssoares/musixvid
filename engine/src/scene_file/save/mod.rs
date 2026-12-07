@@ -439,6 +439,24 @@ fn moves_y(m: &Moves, path: &str) -> Option<Y> {
     }
 }
 
+/// `lattice.terrain`'s colours, or the whole block (for "lattice.terrain",
+/// when the card has just turned the land on).
+fn terrain_y(t: &Terrain, values: &HashMap<String, Y>, path: &str) -> Option<Y> {
+    let mut t = t.clone(); // `values_mut` / `color_mut` want `&mut`
+    match path.strip_prefix("lattice.terrain")? {
+        "" => {
+            let numbers = t.values_mut().map(|(k, _)| k);
+            let mut keys: Vec<(String, Y)> =
+                numbers.iter().filter_map(|k| Some((k.to_string(), values.get(&format!("lattice.terrain.{k}"))?.clone()))).collect();
+            for k in Terrain::COLORS {
+                keys.push((k.to_string(), hex(t.color_mut(k)?)));
+            }
+            Some(Y::Map(keys))
+        }
+        rest => Some(hex(t.color_mut(rest.strip_prefix('.')?)?)),
+    }
+}
+
 /// The new YAML for an edited field, looked up by its index path.
 fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y> {
     if let Some(y) = values.get(path) {
@@ -452,6 +470,7 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
         "render.background" => hex(&scene.render.background),
         "lattice.color" => hex(&scene.lattice.as_ref()?.color),
         _ if path.starts_with("camera.moves") => moves_y(scene.camera.moves.as_ref()?, path)?,
+        _ if path.starts_with("lattice.terrain") => terrain_y(scene.lattice.as_ref()?.terrain.as_ref()?, values, path)?,
         _ if path.starts_with("palette.") => {
             let (name, i, _) = split_entity(path.strip_prefix("palette.")?)?;
             hex(scene.palette.iter().find(|(n, _)| n == name)?.1.get(i)?)
@@ -497,7 +516,11 @@ pub fn save_edits<'a>(text: &str, scene: &Scene, edits: impl Iterator<Item = &'a
     // Keys added as new lines, and the file's own values (parsed only if needed).
     let mut inserted = HashSet::new();
     let mut original: Option<Option<HashMap<String, Y>>> = None;
-    for e in edits {
+    let edits: Vec<&EditOrigin> = edits.collect();
+    // A field inside a block that is itself being added (e.g. a terrain
+    // slider moved right after "Turn on") is written with that block.
+    let in_new_block = |path: &str| edits.iter().any(|e| !e.yaml_path.is_empty() && path.starts_with(&format!("{}.", e.yaml_path)));
+    for e in edits.iter().copied() {
         if e.yaml_path.is_empty() || !seen.insert(e.yaml_path.clone()) {
             continue;
         }
@@ -517,11 +540,13 @@ pub fn save_edits<'a>(text: &str, scene: &Scene, edits: impl Iterator<Item = &'a
                     // The file's own value for it (its default): unchanged
                     // means nothing to write.
                     let before = original.get_or_insert_with(|| super::parse::parse_scene(text, "scene.yaml").ok().map(|(s, _)| value_map(&s)));
-                    let unchanged = before.as_ref().is_some_and(|m| m.get(&e.yaml_path) == values.get(&e.yaml_path));
+                    // (Only numbers can be compared; a whole new block is always written.)
+                    let unchanged = values.contains_key(&e.yaml_path) && before.as_ref().is_some_and(|m| m.get(&e.yaml_path) == values.get(&e.yaml_path));
                     if !unchanged && inserted.insert(key.clone()) {
                         patches.push((at, at, new_line, key));
                     }
                 }
+                None if in_new_block(&e.yaml_path) => {}
                 None => skipped.push(format!("{}: not written in the file (uses its default) - add it by hand", e.yaml_path)),
             },
         }

@@ -202,8 +202,22 @@ fn position(p: &mut Parser, node: Option<&Node>, path: &str) -> Position {
             axis,
         };
     }
-    p.check_keys(node, path, &["x", "y", "z"]);
-    Position::Cartesian([val(p, node, "x", path, 0.0), val(p, node, "y", path, 0.0), val(p, node, "z", path, 0.0)])
+    p.check_keys(node, path, &["x", "y", "z", "valley", "ground"]);
+    // `valley` replaces `x` and `ground` replaces `z` (placed on the land).
+    let valley = get(node, "valley").is_some();
+    let ground = get(node, "ground").is_some();
+    if valley && get(node, "x").is_some() {
+        p.error(node, path, "give either `x` or `valley`, not both");
+    }
+    if ground && get(node, "z").is_some() {
+        p.error(node, path, "give either `z` or `ground`, not both");
+    }
+    let xyz = [
+        val(p, node, if valley { "valley" } else { "x" }, path, 0.0),
+        val(p, node, "y", path, 0.0),
+        val(p, node, if ground { "ground" } else { "z" }, path, 0.0),
+    ];
+    if valley || ground { Position::Land { xyz, valley, ground } } else { Position::Cartesian(xyz) }
 }
 
 /// `[min, max]` of values, or one value used for both.
@@ -724,7 +738,7 @@ fn post(p: &mut Parser, node: Option<&Node>) -> Post {
 fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     let path = "lattice";
     p.entries(node, path);
-    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll"]);
+    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain"]);
     let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
     let wave = get(node, "wave").unwrap_or(&empty);
     p.check_keys(wave, "lattice.wave", &["amplitude", "speed", "wavelength"]);
@@ -752,5 +766,28 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
         wavelength: val(p, wave, "wavelength", "lattice.wave", 8.0),
         wells: val(p, node, "wells", path, 0.0),
         scroll: min_max(p, node, "scroll", path, [0.0, 0.0]),
+        terrain: get(node, "terrain").map(|n| terrain(p, n)),
     }
+}
+
+fn terrain(p: &mut Parser, node: &Node) -> Terrain {
+    let path = "lattice.terrain";
+    p.entries(node, path);
+    let mut t = Terrain::default();
+    let mut keys: Vec<&str> = Terrain::COLORS.to_vec();
+    for (key, v) in t.values_mut() {
+        keys.push(key);
+        // Left out: keep the default, which already knows its path.
+        if let Some(n) = get(node, key) {
+            *v = p.value(n, &join(path, key));
+        }
+    }
+    p.check_keys(node, path, &keys);
+    for key in Terrain::COLORS {
+        if let Some(n) = get(node, key) {
+            let c = p.color(n, &join(path, key));
+            *t.color_mut(key).expect("a colour key") = c;
+        }
+    }
+    t
 }

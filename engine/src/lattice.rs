@@ -45,6 +45,16 @@ pub struct LatticeParams {
     pub color: [f32; 4],
     /// x = amplitude, y = speed (rad/s), z = 2*pi / wavelength, w = scroll y (lines).
     pub wave: [f32; 4],
+    /// x = mountain height, y = roughness, z = valley width, w = wind.
+    pub terrain: [f32; 4],
+    /// x = bend every, y = seed, z = snow line, w = 1 if terrain is on.
+    pub terrain2: [f32; 4],
+    /// xy = how far the land has scrolled (scene units).
+    pub land_offset: [f32; 4],
+    /// rgb = low land / high land / snow colour * intensity.
+    pub low: [f32; 4],
+    pub high: [f32; 4],
+    pub snow: [f32; 4],
     pub lines_x: u32,
     pub lines_y: u32,
     pub segments: u32,
@@ -83,6 +93,18 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
         sink_count: sinks.len().min(MAX_SINKS) as u32,
         ..LatticeParams::default()
     };
+    // No terrain: all zero, and terrain2.w = 0 tells the shader to skip it.
+    if let Some(t) = &l.terrain {
+        // Mountains need finer lines than a flat grid's gentle dents.
+        params.segments = SEGMENTS * 2;
+        let (shape, rgb) = (&t.land.terrain, |c: [f32; 3]| [c[0], c[1], c[2], 0.0]);
+        params.terrain = [shape.height, shape.roughness, shape.valley_width, shape.wind];
+        params.terrain2 = [shape.bend_every, shape.seed, t.snow_line, 1.0];
+        params.land_offset = [t.land.offset[0], t.land.offset[1], 0.0, 0.0];
+        params.low = rgb(t.low);
+        params.high = rgb(t.high);
+        params.snow = rgb(t.snow);
+    }
     for (slot, s) in params.sinks.iter_mut().zip(sinks) {
         slot.pos_strength = [s.pos.x, s.pos.y, s.pos.z, s.strength];
         slot.radius = [s.radius, 0.0, 0.0, 0.0];
@@ -252,6 +274,12 @@ pub(crate) fn lattice_params_fields() -> Vec<(&'static str, usize)> {
         ("half", offset_of!(LatticeParams, half)),
         ("color", offset_of!(LatticeParams, color)),
         ("wave", offset_of!(LatticeParams, wave)),
+        ("terrain", offset_of!(LatticeParams, terrain)),
+        ("terrain2", offset_of!(LatticeParams, terrain2)),
+        ("land_offset", offset_of!(LatticeParams, land_offset)),
+        ("low", offset_of!(LatticeParams, low)),
+        ("high", offset_of!(LatticeParams, high)),
+        ("snow", offset_of!(LatticeParams, snow)),
         ("lines_x", offset_of!(LatticeParams, lines_x)),
         ("lines_y", offset_of!(LatticeParams, lines_y)),
         ("segments", offset_of!(LatticeParams, segments)),
@@ -292,6 +320,18 @@ mod tests {
         l.spacing = 0.0; // a bound spacing can reach 0: clamped, then capped
         let p = pack(&l, &[], &Camera::default(), 1.78, 0.0);
         assert!(p.center[3] > 0.0 && p.lines_x == MAX_LINES_PER_SIDE);
+    }
+
+    #[test]
+    fn packs_the_terrain_only_when_there_is_one() {
+        let p = pack(&state(), &[], &Camera::default(), 1.0, 0.0);
+        assert_eq!(p.terrain2[3], 0.0); // flat: the shader skips the land
+        let land = crate::terrain::Land { terrain: crate::terrain::Terrain::default(), offset: [0.0, -3.0], base_z: 0.0 };
+        let t = crate::scene_file::TerrainState { land, snow_line: 0.8, low: [0.1; 3], high: [0.2; 3], snow: [1.0; 3] };
+        let p = pack(&LatticeState { terrain: Some(t), ..state() }, &[], &Camera::default(), 1.0, 0.0);
+        assert_eq!(p.terrain2, [6.0, 1.0, 0.8, 1.0]);
+        assert_eq!(p.land_offset[1], -3.0);
+        assert_eq!(p.snow[..3], [1.0; 3]);
     }
 
     #[test]
