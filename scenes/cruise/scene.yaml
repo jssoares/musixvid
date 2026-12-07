@@ -32,7 +32,6 @@ camera:
     roll: 20             # a gentle bank towards that side
     flat: 0.6            # 60 % of the time at home
     calmness: 0.8        # calm passages only tilt gently
-    spin: { on: [sections], threshold: 0.8, cooldown: 8bars, time: 4bars }   # rare, slow full turns
   # Drift gently towards wells as they form; kept mild so it never feels seasick.
   follow:
     amount: { from: moves.side, scale: 0.35 }   # home view stays dead still
