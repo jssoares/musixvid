@@ -215,6 +215,10 @@ pub(super) fn resting(v: &Value) -> f32 {
     if let Some((_, base)) = read_oscillate(v) {
         return base;
     }
+    // Steps: the slider shows (and moves) the first position.
+    if let Some(st) = read_steps(v) {
+        return st.values.first().copied().unwrap_or(0.0);
+    }
     match v.source {
         Source::Const(c) => c,
         _ => v
@@ -237,6 +241,13 @@ pub(super) fn set_resting(v: &mut Value, x: f32) {
     }
     if let Some((o, _)) = read_oscillate(v) {
         *v = Value { path: v.path.clone(), line: v.line, ..oscillate_value(x, &o) };
+        return;
+    }
+    // Steps: shift every position by the same amount, keeping their shape.
+    if let Some(mut st) = read_steps(v) {
+        let d = x - st.values.first().copied().unwrap_or(0.0);
+        st.values.iter_mut().for_each(|p| *p += d);
+        *v = Value { path: v.path.clone(), line: v.line, ..steps_value(&st) };
         return;
     }
     for op in &mut v.ops {
@@ -263,6 +274,8 @@ pub(super) struct Ed<'a> {
     pub(super) changed: bool,
     /// What a ♪ "follows" menu offers (see `follow_choices`).
     pub(super) choices: Vec<(String, String)>,
+    /// (voice id, label) of every sound, for "move on [sound ▾]".
+    pub(super) sounds: Vec<(String, String)>,
 }
 
 impl Ed<'_> {
@@ -300,7 +313,7 @@ pub(super) fn number_with(
     let following = !matches!(v.source, Source::Const(_));
     let mut toggle = false;
     ui.horizontal(|ui| {
-        if ui.add(egui::Slider::new(&mut x, range).text(label)).changed() {
+        if ui.add(egui::Slider::new(&mut x, range.clone()).text(label)).changed() {
             set_resting(v, x);
             ed.mark_value(v);
         }
@@ -320,6 +333,10 @@ pub(super) fn number_with(
         oscillate_controls(ui, ed, label, v, &choices, o, base, width);
         return;
     }
+    if let Some(st) = read_steps(v) {
+        steps_controls(ui, ed, label, v, &choices, st, range.clone());
+        return;
+    }
     let Some(mut f) = read_follow(v, width) else {
         ui.small(format!("custom: {} (edit in Advanced)", summary(v)));
         return;
@@ -334,6 +351,7 @@ pub(super) fn number_with(
                     ui.selectable_value(&mut f.signal, sig.clone(), l);
                 }
                 ui.selectable_value(&mut f.signal, OSCILLATE.to_string(), "Oscillate");
+                ui.selectable_value(&mut f.signal, STEPS.to_string(), "Steps");
             });
         });
         ui.add(egui::Slider::new(&mut f.amount, -1.0..=1.0).text("how much"));
@@ -342,6 +360,12 @@ pub(super) fn number_with(
     if f.signal == OSCILLATE {
         // Switch to oscillating around the same resting number.
         *v = Value { path: v.path.clone(), line: v.line, ..oscillate_value(resting(v), &Oscillate::default_for(width)) };
+        ed.mark_value(v);
+        return;
+    }
+    if f.signal == STEPS {
+        let st = StepsCard::default_for(resting(v), width);
+        *v = Value { path: v.path.clone(), line: v.line, ..steps_value(&st) };
         ed.mark_value(v);
         return;
     }
@@ -381,6 +405,7 @@ fn oscillate_controls(
                     ui.selectable_value(&mut mode, sig.clone(), l);
                 }
                 ui.selectable_value(&mut mode, OSCILLATE.to_string(), "Oscillate");
+                ui.selectable_value(&mut mode, STEPS.to_string(), "Steps");
             });
         });
         ui.horizontal(|ui| {
@@ -424,6 +449,12 @@ fn oscillate_controls(
             ui.label("is loud");
         });
     });
+    if mode == STEPS {
+        let st = StepsCard::default_for(base, width);
+        *v = Value { path: v.path.clone(), line: v.line, ..steps_value(&st) };
+        ed.mark_value(v);
+        return;
+    }
     if mode != OSCILLATE {
         // Back to following a sound, around the same resting number.
         let f = Follow { signal: mode, amount: 0.5, smooth: 0.15 };
@@ -433,6 +464,164 @@ fn oscillate_controls(
     }
     if o != before {
         *v = Value { path: v.path.clone(), line: v.line, ..oscillate_value(base, &o) };
+        ed.mark_value(v);
+    }
+    ui.small(summary(v));
+}
+
+/// What the ♪ menu calls stepping (a sentinel, never a real signal).
+pub const STEPS: &str = "~steps";
+
+/// A card slider's "steps" settings: the value hops through a list of
+/// positions, one hop per musical event (the `steps:` source).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepsCard {
+    /// The positions, in the slider's own units.
+    pub values: Vec<f32>,
+    pub on: SpawnOn,
+    /// Voice events weaker than this don't count.
+    pub threshold: f32,
+    /// Move on every n-th event.
+    pub every: u32,
+    /// Seconds to ease between positions (0 = jump).
+    pub glide: f32,
+}
+
+impl StepsCard {
+    /// What the ♪ menu starts with: low, middle, high, middle around `base`,
+    /// moving on every bar.
+    pub fn default_for(base: f32, width: f32) -> StepsCard {
+        let d = width * 0.5;
+        StepsCard { values: vec![base - d, base, base + d, base], on: SpawnOn::Bar, threshold: 0.0, every: 1, glide: 0.25 }
+    }
+}
+
+/// Build `{ steps: [..], on, threshold, every, glide }` (plain numbers, no ops).
+pub fn steps_value(st: &StepsCard) -> Value {
+    let values = st.values.iter().map(|&x| Value::constant(x)).collect();
+    let src = Steps { values, on: st.on.clone(), threshold: st.threshold, every: st.every.max(1), glide: st.glide, times: Vec::new() };
+    make(Source::Steps(Box::new(src)), Vec::new(), st.values.first().copied().unwrap_or(0.0))
+}
+
+/// Read a value back as card steps (None unless it is a list of plain numbers).
+pub fn read_steps(v: &Value) -> Option<StepsCard> {
+    let Source::Steps(st) = &v.source else { return None };
+    if !v.ops.is_empty() {
+        return None;
+    }
+    let values = st.values.iter().map(const_of).collect::<Option<Vec<f32>>>()?;
+    Some(StepsCard { values, on: st.on.clone(), threshold: st.threshold, every: st.every, glide: st.glide })
+}
+
+/// One readable line, e.g. "steps −0.8 → 0 → 0.8 → 0 · on strong bass hits · glide 0.25 s".
+pub fn steps_summary(st: &StepsCard) -> String {
+    use crate::inspector_words::short;
+    // A real minus sign reads better than a hyphen.
+    let list: Vec<String> = st.values.iter().map(|&x| short(x).replace('-', "−")).collect();
+    let mut on = match &st.on {
+        SpawnOn::Voice(v) if st.threshold > 0.0 => format!("on strong {v} hits"),
+        SpawnOn::Voice(v) => format!("on {v} hits"),
+        SpawnOn::Beat => "on beats".into(),
+        SpawnOn::Bar => "on bars".into(),
+        SpawnOn::Section => "on section changes".into(),
+    };
+    if st.every > 1 {
+        on += &format!(" (every {})", st.every);
+    }
+    let mut s = format!("steps {} · {on}", list.join(" → "));
+    if st.glide > 0.0 {
+        s += &format!(" · glide {} s", short(st.glide));
+    }
+    s
+}
+
+/// The ♪ controls of a stepping slider: the positions (+ / − / ↑ / ↓),
+/// "move on", "only hits stronger than", "every" and "glide".
+fn steps_controls(
+    ui: &mut Ui,
+    ed: &mut Ed,
+    label: &str,
+    v: &mut Value,
+    choices: &[(String, String)],
+    mut st: StepsCard,
+    range: std::ops::RangeInclusive<f32>,
+) {
+    let before = st.clone();
+    let mut mode = STEPS.to_string();
+    let base = st.values.first().copied().unwrap_or(0.0);
+    let width = (range.end() - range.start()) * 0.5;
+    ui.push_id(label, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("   follows");
+            egui::ComboBox::from_id_salt("follows").selected_text("Steps").show_ui(ui, |ui| {
+                for (l, sig) in choices {
+                    ui.selectable_value(&mut mode, sig.clone(), l);
+                }
+                ui.selectable_value(&mut mode, OSCILLATE.to_string(), "Oscillate");
+                ui.selectable_value(&mut mode, STEPS.to_string(), "Steps");
+            });
+        });
+        // WHY collect the click first: we can't change the list while looping over it.
+        let mut action: Option<(usize, i32)> = None; // (index, -1 up / +1 down / 0 remove)
+        let n = st.values.len();
+        for (i, x) in st.values.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(x, range.clone()).text(format!("position {}", i + 1)));
+                if ui.small_button("↑").clicked() && i > 0 {
+                    action = Some((i, -1));
+                }
+                if ui.small_button("↓").clicked() && i + 1 < n {
+                    action = Some((i, 1));
+                }
+                if ui.small_button("−").clicked() && n > 1 {
+                    action = Some((i, 0));
+                }
+            });
+        }
+        match action {
+            Some((i, 0)) => _ = st.values.remove(i),
+            Some((i, d)) => st.values.swap(i, (i as i32 + d) as usize),
+            None => {}
+        }
+        if ui.small_button("+ position").clicked() {
+            st.values.push(st.values.last().copied().unwrap_or(0.0));
+        }
+        ui.horizontal(|ui| {
+            ui.label("   move on");
+            let mut word = on_to_word(&st.on).to_string();
+            let list = appears_choices(&ed.sounds);
+            let list: Vec<(String, String)> =
+                list.into_iter().map(|(l, w)| if w == "section" { ("Section change".into(), w) } else { (l, w) }).collect();
+            let text = list.iter().find(|(_, w)| *w == word).map_or(word.clone(), |(l, _)| l.clone());
+            egui::ComboBox::from_id_salt("steps_on").selected_text(text).show_ui(ui, |ui| {
+                for (l, w) in &list {
+                    ui.selectable_value(&mut word, w.clone(), l);
+                }
+            });
+            st.on = on_from_word(&word);
+        });
+        if matches!(st.on, SpawnOn::Voice(_)) {
+            ui.add(egui::Slider::new(&mut st.threshold, 0.0..=1.0).text("only hits stronger than"));
+        }
+        let mut every = st.every as f32;
+        if ui.add(egui::Slider::new(&mut every, 1.0..=16.0).step_by(1.0).text("every N")).changed() {
+            st.every = every as u32;
+        }
+        ui.add(egui::Slider::new(&mut st.glide, 0.0..=2.0).text("glide (s)"));
+    });
+    if mode == OSCILLATE {
+        *v = Value { path: v.path.clone(), line: v.line, ..oscillate_value(base, &Oscillate::default_for(width)) };
+        ed.mark_value(v);
+        return;
+    }
+    if mode != STEPS {
+        let f = Follow { signal: mode, amount: 0.5, smooth: 0.15 };
+        *v = Value { path: v.path.clone(), line: v.line, ..follow_value(base, &f, width) };
+        ed.mark_value(v);
+        return;
+    }
+    if st != before {
+        *v = Value { path: v.path.clone(), line: v.line, ..steps_value(&st) };
         ed.mark_value(v);
     }
     ui.small(summary(v));

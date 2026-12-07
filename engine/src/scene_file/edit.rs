@@ -157,6 +157,11 @@ fn value(v: &mut Value, path: &str, f: &mut dyn FnMut(&str, &mut Value)) {
             value(item, &format!("{path}.{name}[{i}]"), f);
         }
     }
+    if let Source::Steps(st) = &mut v.source {
+        for (i, item) in st.values.iter_mut().enumerate() {
+            value(item, &format!("{path}.steps[{i}]"), f);
+        }
+    }
     for op in &mut v.ops {
         match op {
             Op::Scale(inner) => value(inner, &format!("{path}.scale"), f),

@@ -12,7 +12,10 @@ pub struct Parser {
 }
 
 /// Keys that choose a value's source (everything else in the map is an operator).
-const SOURCE_KEYS: [&str; 10] = ["from", "hits", "pitch", "note", "mass", "lfo", "sum", "mul", "max", "min"];
+const SOURCE_KEYS: [&str; 11] = ["from", "hits", "pitch", "note", "mass", "lfo", "steps", "sum", "mul", "max", "min"];
+
+/// Settings read beside `steps:` (not operators).
+const STEPS_KEYS: [&str; 4] = ["on", "threshold", "every", "glide"];
 
 impl Parser {
     pub fn error(&mut self, node: &Node, path: &str, msg: impl Into<String>) {
@@ -121,7 +124,7 @@ impl Parser {
 
     fn value_map(&mut self, node: &Node, m: &[(String, Node)], path: &str) -> (Source, Vec<Op>) {
         let Some((key, src)) = m.iter().find(|(k, _)| SOURCE_KEYS.contains(&k.as_str())) else {
-            self.error(node, path, "missing a source (from, hits, pitch, note, lfo, sum, mul, max or min)");
+            self.error(node, path, "missing a source (from, hits, pitch, note, lfo, steps, sum, mul, max or min)");
             return (Source::Const(0.0), Vec::new());
         };
         let spath = join(path, key);
@@ -140,6 +143,7 @@ impl Parser {
             }
             "mass" => Source::Mass(self.text(src, &spath)),
             "lfo" => self.lfo(node, src, m, path),
+            "steps" => self.steps(node, src, m, path),
             _ => {
                 let op = match key.as_str() {
                     "sum" => Combine::Sum,
@@ -158,10 +162,11 @@ impl Parser {
             }
         };
         let is_lfo = matches!(source, Source::Lfo { .. });
+        let is_steps = matches!(source, Source::Steps(_));
         let mut ops = Vec::new();
         for (k, v) in m {
             let opath = join(path, k);
-            if k == key || (is_lfo && (k == "period" || k == "phase")) {
+            if k == key || (is_lfo && (k == "period" || k == "phase")) || (is_steps && STEPS_KEYS.contains(&k.as_str())) {
                 continue;
             }
             if SOURCE_KEYS.contains(&k.as_str()) {
@@ -173,6 +178,36 @@ impl Parser {
             }
         }
         (source, ops)
+    }
+
+    /// `steps: [..]` with its `on`, `threshold`, `every` and `glide`.
+    fn steps(&mut self, node: &Node, list: &Node, m: &[(String, Node)], path: &str) -> Source {
+        let spath = join(path, "steps");
+        let values: Vec<Value> = match &list.kind {
+            Kind::Seq(s) => s.iter().enumerate().map(|(i, n)| self.value(n, &format!("{spath}[{i}]"))).collect(),
+            _ => {
+                self.error(list, &spath, "expected a list of values");
+                Vec::new()
+            }
+        };
+        if values.is_empty() {
+            self.error(list, &spath, "steps needs at least one value");
+        }
+        let get = |name: &str| m.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+        let on = match get("on").map(|n| self.text(n, &join(path, "on"))) {
+            Some(s) => on_from_word(&s),
+            None => {
+                self.error(node, path, "steps needs `on` (a voice, beat, bar or section)");
+                SpawnOn::Beat
+            }
+        };
+        let threshold = get("threshold").map_or(0.0, |n| self.number(n, &join(path, "threshold")));
+        let every = get("every").map_or(1.0, |n| self.number(n, &join(path, "every")));
+        if every < 1.0 {
+            self.error(list, &join(path, "every"), "every must be 1 or more");
+        }
+        let glide = get("glide").map_or(0.0, |n| self.number(n, &join(path, "glide"))).max(0.0);
+        Source::Steps(Box::new(Steps { values, on, threshold, every: every.max(1.0).round() as u32, glide, times: Vec::new() }))
     }
 
     fn lfo(&mut self, node: &Node, shape: &Node, m: &[(String, Node)], path: &str) -> Source {
@@ -302,4 +337,24 @@ pub fn parse_hex(s: &str) -> Option<[f32; 3]> {
         *c = if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
     }
     Some(out)
+}
+
+/// `beat`, `bar`, `section` or else a voice name (spawner `on:` and `steps`).
+pub fn on_from_word(s: &str) -> SpawnOn {
+    match s {
+        "beat" => SpawnOn::Beat,
+        "bar" => SpawnOn::Bar,
+        "section" => SpawnOn::Section,
+        v => SpawnOn::Voice(v.to_string()),
+    }
+}
+
+/// The word `on_from_word` reads back.
+pub fn on_to_word(on: &SpawnOn) -> &str {
+    match on {
+        SpawnOn::Voice(v) => v,
+        SpawnOn::Beat => "beat",
+        SpawnOn::Bar => "bar",
+        SpawnOn::Section => "section",
+    }
 }

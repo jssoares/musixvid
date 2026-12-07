@@ -55,6 +55,27 @@ impl Inst {
     }
 }
 
+/// The `steps` source at time `t`: count the events so far (binary search
+/// in the sorted `times`), pick `vals[k % len]`, and if `glide` > 0 ease
+/// from the previous step, measured from the time of the event that made
+/// this step. No state is kept, so any `t` gives the same answer.
+pub fn step_value(times: &[f64], every: u32, glide: f32, vals: &[f32], t: f64) -> f32 {
+    if vals.is_empty() {
+        return 0.0;
+    }
+    let every = every.max(1) as usize;
+    let k = times.partition_point(|&e| e <= t) / every;
+    let cur = vals[k % vals.len()];
+    if glide <= 0.0 || k == 0 {
+        return cur;
+    }
+    let prev = vals[(k - 1) % vals.len()];
+    let since = (t - times[k * every - 1]) as f32;
+    let p = (since / glide).clamp(0.0, 1.0);
+    // Smoothstep: starts and ends gently.
+    prev + (cur - prev) * p * p * (3.0 - 2.0 * p)
+}
+
 /// Evaluate `v`, updating its operator state (and remembering the result).
 pub fn eval(v: &mut Value, cx: &Ctx) -> f32 {
     let x = eval_inner(v, cx);
@@ -90,6 +111,11 @@ fn eval_inner(v: &mut Value, cx: &Ctx) -> f32 {
         Source::Section | Source::Orientation => 0.0,
         Source::Aspect => cx.aspect,
         Source::Velocity => cx.velocity,
+        Source::Steps(s) => {
+            // Evaluate every step (so their own smoothers keep ticking).
+            let vals: Vec<f32> = s.values.iter_mut().map(|i| eval(i, cx)).collect();
+            step_value(&s.times, s.every, s.glide, &vals, t)
+        }
         Source::Combine(op, items) => {
             let vals = items.iter_mut().map(|i| eval(i, cx));
             match op {

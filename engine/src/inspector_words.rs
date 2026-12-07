@@ -87,6 +87,9 @@ pub fn summary(v: &Value) -> String {
     if let Some((o, _)) = crate::cards::read_oscillate(v) {
         return crate::cards::oscillate_summary(&o);
     }
+    if let Some(st) = crate::cards::read_steps(v) {
+        return crate::cards::steps_summary(&st);
+    }
     let mut parts = vec![match &v.source {
         Source::Const(c) => format!("fixed at {}", short(*c)),
         Source::Signal(n) => format!("follows {}", lower(n)),
@@ -95,6 +98,7 @@ pub fn summary(v: &Value) -> String {
         Source::Note(voice) => format!("follows {voice} notes"),
         Source::Lfo { shape, period, .. } => format!("{} wave every {}", format!("{shape:?}").to_lowercase(), period_text(period)),
         Source::Combine(c, items) => format!("{} of {} values", combine_name(*c), items.len()),
+        Source::Steps(st) => format!("steps through {} values", st.values.len()),
         other => format!("follows {}", lower(&source_name(other).unwrap_or_default())),
     }];
     for op in &v.ops {

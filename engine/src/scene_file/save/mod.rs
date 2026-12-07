@@ -275,6 +275,19 @@ pub fn value_y(v: &Value) -> Y {
             }
         }
         Source::Combine(c, items) => m.push((super::edit::combine_name(*c).into(), Y::Seq(items.iter().map(value_y).collect()))),
+        Source::Steps(st) => {
+            m.push(("steps".into(), Y::Seq(st.values.iter().map(value_y).collect())));
+            m.push(("on".into(), Y::Str(super::parse_value::on_to_word(&st.on).to_string())));
+            if st.threshold != 0.0 {
+                m.push(("threshold".into(), Y::Num(st.threshold)));
+            }
+            if st.every != 1 {
+                m.push(("every".into(), Y::Num(st.every as f32)));
+            }
+            if st.glide != 0.0 {
+                m.push(("glide".into(), Y::Num(st.glide)));
+            }
+        }
         other => m.push(("from".into(), Y::Str(source_name(other).unwrap_or_default()))),
     }
     for op in &v.ops {

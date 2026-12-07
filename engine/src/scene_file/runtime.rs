@@ -91,6 +91,7 @@ impl SceneRuntime {
             scroll: ([0.0; 2], None),
         };
         rt.spawn_runs = rt.build_spawn_runs();
+        rt.fill_step_times();
         Ok(rt)
     }
 
@@ -112,6 +113,17 @@ impl SceneRuntime {
                 SpawnerRun::new(sp, triggers)
             })
             .collect()
+    }
+
+    /// Give every `steps` value the sorted times of its qualifying events
+    /// (done once per scene load/edit, so evaluating is a binary search).
+    fn fill_step_times(&mut self) {
+        let (g, dur, events) = (&self.grid, self.duration, &self.voice_events);
+        super::edit::for_each_value(&mut self.scene, &mut |_, v| {
+            if let Source::Steps(st) = &mut v.source {
+                st.times = step_times(g, dur, events, &st.on, st.threshold);
+            }
+        });
     }
 
     /// How many spawned things were dropped last frame because the GPU
@@ -178,6 +190,7 @@ impl SceneRuntime {
         self.positions.clear();
         self.generation += 1;
         self.spawn_runs = self.build_spawn_runs();
+        self.fill_step_times();
         Ok(())
     }
 
@@ -437,6 +450,19 @@ struct FollowSettings {
 }
 
 /// Move the authored camera towards the focus and zoom in on it.
+/// Sorted times of the events that advance a `steps` value.
+pub(crate) fn step_times(g: &Grid, duration: f64, events: &HashMap<String, Vec<(f64, f32)>>, on: &SpawnOn, threshold: f32) -> Vec<f64> {
+    let mut times: Vec<f64> = match on {
+        SpawnOn::Voice(v) => events.get(v).map_or_else(Vec::new, |evs| evs.iter().filter(|e| e.1 >= threshold).map(|e| e.0).collect()),
+        SpawnOn::Beat => g.beat_times(false, duration),
+        SpawnOn::Bar => g.beat_times(true, duration),
+        // A section *change*: the first section's start is not one.
+        SpawnOn::Section => g.section_starts().into_iter().filter(|&t| t > 0.0).collect(),
+    };
+    times.sort_by(f64::total_cmp);
+    times
+}
+
 fn apply_follow(camera: &mut CameraState, f: &FollowSettings, focus: &Focus, state: &mut Option<(Vec3, f32)>, dt: f32) {
     let home_target = camera.target;
     let offset = camera.pos - home_target;

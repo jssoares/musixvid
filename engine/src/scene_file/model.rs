@@ -56,6 +56,27 @@ pub enum Source {
     /// Matter held by the named fixed sink, 0..1-ish (`mass: <sink-id>`).
     Mass(String),
     Combine(Combine, Vec<Value>),
+    /// Steps through a list of values, one step per musical event (`steps:`).
+    Steps(Box<Steps>),
+}
+
+/// `{ steps: [..], on, threshold, every, glide }`: the value is
+/// `values[k % len]`, where k counts the qualifying events so far.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Steps {
+    pub values: Vec<Value>,
+    /// What advances it (a voice's events, beat, bar or section change).
+    pub on: SpawnOn,
+    /// Voice events weaker than this are ignored.
+    pub threshold: f32,
+    /// Advance on every n-th qualifying event (1 = every one).
+    pub every: u32,
+    /// Seconds to ease from the old step to the new one (0 = jump).
+    pub glide: f32,
+    /// Sorted times of the qualifying events, filled in by the runtime at
+    /// scene load. WHY stored here: k is then a binary search, a pure
+    /// function of time, so seeking and replaying give the same value.
+    pub times: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

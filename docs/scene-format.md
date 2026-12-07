@@ -124,6 +124,22 @@ make shows as "custom" and is edited in the Advanced inspector.
 | `from: focus.spread` | weighted radius (scene units) of the action around that centre |
 | `from: focus.activity` | 0..1, how much is happening overall: total weight over its recent peak (the peak relaxes over ~20 s), smoothed over 0.4 s |
 | `sum: [v, …]` / `mul: [v, …]` / `max: [v, …]` / `min: [v, …]` | combine values (each element is itself a value) |
+| `steps: [v, …]` + `on:` + optional `threshold:` / `every:` / `glide:` | step through a list of values in time with the music (see below). `on` is a voice (its events, ignoring those weaker than `threshold`, default 0), `beat`, `bar` or `section` (section changes). Moves on every `every`-th event (default 1); `glide` eases between steps over that many seconds (default 0 = jump) |
+
+**Steps.** The value is `steps[k % len]`, where k is how many qualifying events have
+happened so far (divided by `every`). Each step may itself be a value. Event times are
+worked out once when the scene loads, so k depends only on the playhead: seeking and
+replaying always give the same value, glide included (it eases with a smoothstep,
+timed from the event that made the step). Operators after it apply as usual.
+Errors: an empty list, a missing `on`, or an unknown voice. Cards offer it as **Steps**
+in a slider's ♪ menu (positions with + / − / ↑ / ↓, "move on", "only hits stronger
+than", "every N" and "glide").
+
+```yaml
+# A strip that moves left → middle → right → middle, one position per
+# second strong bass hit, easing over 0.3 s.
+lane: { steps: [-0.8, 0, 0.8, 0], on: bass, threshold: 0.6, every: 2, glide: 0.3 }
+```
 
 The `focus.*` sources are measured after the entities each frame, so they **lag one frame**
 (that way an entity can bind to `focus.x` without depending on itself).

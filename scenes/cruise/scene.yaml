@@ -15,8 +15,8 @@
 
 camera:
   projection: perspective
-  pos: { around: [0, 0, 0], radius: 2.8, angle: { lfo: sine, period: 32bars, range: [-6, 6] }, elevation: -35 }
-  target: [0, 0.3, 0]             # framed so a well's whole route fits: enters at the top edge, leaves at the bottom
+  pos: { around: [0, 0, 0], radius: 2.8, angle: 0, elevation: -35 }
+  target: [{ from: lane, scale: 0.9 }, 0.3, 0]   # looking ahead; the stereo swings the view (and the vanishing point) left/right
   fov: 55
   roll: { from: bass, smooth: 0.6, range: [0, 2] }   # a slight lean in heavy passages
   # Drift gently towards wells as they form, and pull back between them.
@@ -27,7 +27,7 @@ camera:
     smooth: 2.5
 
 depth:
-  fog: { density: 0.35, color: "#000000" }   # far wells emerge from the dark
+  fog: { density: 0.15, color: "#000000" }   # light: far wells still emerge from the dark, but the grid reaches the top
   size_attenuation: true
 
 # Wells swallow trail and spark particles; 150 held weight = mass 1.0.
@@ -36,6 +36,14 @@ absorb_scale: 150
 signals:
   level: { from: mix.rms, smooth: 0.25 }
   bass:  { from: bass.rms, envelope: [0.03, 0.4] }
+  # Where the ship looks: the single vanishing point FLIPS left / middle /
+  # right with the stereo. Stereo is measured RELATIVE to the track's recent
+  # average (2 s vs 32 s), so even an off-centre, near-mono mix flips both
+  # ways. Flips land on the beat (at most once per 2 beats) and glide.
+  pan-now:  { from: mix.pan, smooth: 2 }
+  pan-avg:  { from: mix.pan, smooth: 32 }
+  lean:     { sum: [{ from: pan-now }, { from: pan-avg, scale: -1 }] }
+  lane:     { sum: [{ from: lean, above: 0.015 }, { from: lean, below: -0.015, scale: -1 }], quantize: 2beats, smooth: 0.4 }
 
 emitters:
   # The ship is only implied: a faint engine trail streaming back towards
@@ -154,12 +162,11 @@ lattice:
   color: "#4a78d0"
   intensity: { sum: [{ from: level, range: [0.2, 0.5] }, { hits: drums, envelope: [0.005, 0.15], range: [0, 0.4] }] }   # flashes on drum hits
   # Slides one line towards the ship per beat, so the grid seems endless.
-  # Swings left and right once every 8 bars (locked to the beat grid), swinging
-  # wider when the track is fuller, nudged by the stereo balance; scrolls one
-  # line per beat towards the ship, so the cruising speed follows the tempo.
-  pos: [{ sum: [{ mul: [{ lfo: sine, period: 8bars, range: [-1, 1] }, { from: level, range: [0.12, 0.35] }] }, { from: mix.pan, smooth: 0.6, scale: 1.5, clamp: [-0.2, 0.2] }] }, 0, 0]
+  # The grid is the grid: it stays put; scrolls one line per beat
+  # towards the ship, so the cruising speed follows the tempo.
+  pos: [0, 0, 0]
   scroll: [0, -1]
-  size: [6, 8]
+  size: [30, 40]                 # reaches the top edge in landscape AND portrait (portrait sees ~17 units ahead)
   wave:
     amplitude: { from: level, range: [0, 0.03] }
     speed: { from: level, range: [1.5, 3.5] }

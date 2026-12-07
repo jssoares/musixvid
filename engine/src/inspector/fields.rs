@@ -205,6 +205,11 @@ pub(super) fn binding(ui: &mut Ui, ed: &mut Ed, path: &str, v: &mut Value, origi
             value(ui, ed, &format!("{name}[{i}]"), &format!("{path}.{name}[{i}]"), item);
         }
     }
+    if let Source::Steps(st) = &mut v.source {
+        for (i, item) in st.values.iter_mut().enumerate() {
+            value(ui, ed, &format!("steps[{i}]"), &format!("{path}.steps[{i}]"), item);
+        }
+    }
     for op in &mut v.ops {
         match op {
             Op::Scale(inner) => value(ui, ed, "scale", &format!("{path}.scale"), inner),
@@ -275,6 +280,7 @@ pub(super) fn kind(s: &Source) -> &'static str {
         Source::Aspect => "aspect",
         Source::Velocity => "velocity",
         Source::Combine(c, _) => combine_name(*c),
+        Source::Steps(_) => "steps",
     }
 }
 
@@ -303,7 +309,8 @@ pub(super) fn new_source(k: &str, ed: &Ed) -> Source {
 pub(super) fn source(ui: &mut Ui, ed: &Ed, path: &str, s: &mut Source) -> bool {
     let mut changed = false;
     let current = kind(s);
-    if matches!(s, Source::Combine(..)) {
+    // Lists of values are edited item by item (steps: in the card ♪ menu).
+    if matches!(s, Source::Combine(..) | Source::Steps(_)) {
         ui.label(current);
     } else {
         egui::ComboBox::from_id_salt(format!("{path}.kind")).selected_text(current).show_ui(ui, |ui| {

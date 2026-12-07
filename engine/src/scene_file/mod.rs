@@ -28,6 +28,7 @@ pub use error::{SceneError, SceneErrors};
 pub use kinds::Entity;
 pub use model::*;
 pub use parse::parse_scene;
+pub use parse_value::{on_from_word, on_to_word};
 pub use runtime::SceneRuntime;
 pub use save::{DiskChange, ListEdit, on_disk_change, save_edits, save_scene_text, source_name, write_checked};
 pub use state::*;

@@ -112,6 +112,11 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
                     Some(format!("unknown signal \"{s}\""))
                 }
                 Source::Hits(s) | Source::Pitch(s) | Source::Note(s) if !names.voices.contains(s) => Some(format!("unknown voice \"{s}\"")),
+                Source::Steps(st) => match &st.on {
+                    SpawnOn::Voice(s) if !names.voices.contains(s) => Some(format!("steps: unknown voice \"{s}\" in `on`")),
+                    _ if st.values.is_empty() => Some("steps: needs at least one value".into()),
+                    _ => None,
+                },
                 Source::Velocity if !in_burst => Some("`velocity` only works inside bursts.count".into()),
                 Source::Section | Source::Orientation if !matches!(v.ops.first(), Some(Op::Map { .. })) => {
                     Some("`section`/`orientation` are labels: follow with `map`".into())
@@ -271,6 +276,9 @@ pub fn walk(v: &Value, f: &mut dyn FnMut(&Value)) {
     f(v);
     if let Source::Combine(_, items) = &v.source {
         items.iter().for_each(|i| walk(i, f));
+    }
+    if let Source::Steps(st) = &v.source {
+        st.values.iter().for_each(|i| walk(i, f));
     }
     for op in &v.ops {
         if let Op::Scale(x) | Op::Offset(x) = op {

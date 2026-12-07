@@ -21,7 +21,10 @@ mod widgets;
 use add::*;
 use widgets::*;
 pub use pick::{nearest, spawner_of, thing_at};
-pub use widgets::{Follow, Oscillate, follow_value, oscillate_summary, oscillate_value, read_follow, read_oscillate, toggle_follow};
+pub use widgets::{
+    Follow, Oscillate, StepsCard, follow_value, oscillate_summary, oscillate_value, read_follow, read_oscillate, read_steps, steps_summary, steps_value,
+    toggle_follow,
+};
 
 /// Something in the scene that can be clicked. The number is its position
 /// in the scene's list (`sinks`, `emitters`, `vortices`).
@@ -161,7 +164,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         None => return,
     };
 
-    let mut ed = Ed { insp, changed: false, choices: follow_choices(&d.sounds, &d.signals) };
+    let mut ed = Ed { insp, changed: false, choices: follow_choices(&d.sounds, &d.signals), sounds: d.sounds.clone() };
     let mut action = None;
     let title = match (open, list_and_id(scene, open)) {
         (Thing::Scene, _) => "Scene".into(),
