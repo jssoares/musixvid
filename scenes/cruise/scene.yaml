@@ -25,8 +25,8 @@ camera:
   moves:
     steer_by: stereo
     views: [top_down, edge_on, banked, straight]
-    every: 1bar          # changes start on a bar line
-    turn_time: 2.5
+    every: 2bars         # changes start on a bar line, at most every 2 bars
+    turn_time: 4
     tilt: 35
     swing: 25
     roll: 70             # bank so the stream sweeps in from that side
@@ -243,7 +243,7 @@ lattice:
   size: [30, 40]                 # reaches the top edge in landscape AND portrait (portrait sees ~17 units ahead)
   wave:
     amplitude: { from: level, range: [0, 0.03] }
-    speed: { from: level, range: [1.5, 3.5] }
+    speed: { from: level, range: [0.7, 1.7] }   # slow ripple
     wavelength: 8
   wells: 0.5
 
