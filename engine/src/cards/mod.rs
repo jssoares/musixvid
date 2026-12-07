@@ -228,6 +228,9 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 });
                 hue(ui, &mut ed, &mut e.color);
                 sliders(ui, &mut ed, e, rest);
+                if ui.checkbox(&mut e.grounded, "Stays on the land").on_hover_text("wells, swirls and the wind don't move its particles: for rivers, moss, paths").changed() {
+                    ed.mark_field(format!("emitters[{i}].grounded"));
+                }
             }
             Thing::Swirl(i) => {
                 let v = &mut scene.vortices[i];

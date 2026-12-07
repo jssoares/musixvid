@@ -34,6 +34,8 @@ pub struct EmitterState {
     pub color: Hsvi,
     /// What each particle looks like (copied into particles at spawn).
     pub shape: super::model::ParticleShape,
+    /// Particles ignore wells, swirls and the wind (see `Emitter::grounded`).
+    pub grounded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

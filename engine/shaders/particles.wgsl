@@ -27,15 +27,20 @@ const MAX_VORTICES: u32 = 8u;
 const WEIGHT_STEPS: f32 = 256.0;
 
 // The particle struct is exactly 64 bytes with no spare field, so `shape`
-// carries two things: the look in its low 16 bits and the weight (mass it
-// adds to a sink, in 1/256 steps, 0..255.99) in its high 16 bits.
+// carries three things: the look in its low 15 bits, the grounded flag in
+// bit 15 and the weight (mass it adds to a sink, in 1/256 steps,
+// 0..255.99) in its high 16 bits.
 // These helpers are the only place that knows the layout.
-fn pack_shape(look: u32, weight: f32) -> u32 {
+fn pack_shape(look: u32, weight: f32, grounded: bool) -> u32 {
     let w = u32(clamp(weight, 0.0, 255.99) * WEIGHT_STEPS + 0.5);
-    return (look & 0xffffu) | (min(w, 65535u) << 16u);
+    return (look & 0x7fffu) | select(0u, 0x8000u, grounded) | (min(w, 65535u) << 16u);
 }
 fn shape_look(shape: u32) -> u32 {
-    return shape & 0xffffu;
+    return shape & 0x7fffu;
+}
+// Grounded: wells, swirls and the wind leave it alone (rivers, moss).
+fn shape_grounded(shape: u32) -> bool {
+    return (shape & 0x8000u) != 0u;
 }
 // Weight in 1/256 steps (an integer, so atomics can sum it exactly).
 fn shape_weight_steps(shape: u32) -> u32 {
@@ -49,7 +54,7 @@ struct Emitter {
     speed_life: vec4f,  // speed min/max, life min/max (seconds)
     color: vec4f,       // rgb * intensity, w = size
     burst: vec4f,       // x = burst particles this step, y = velocity, z = pitch (-1 none), w = total budget
-    extra: vec4f,       // x = particle weight (mass it adds to a sink), y = first ring slot
+    extra: vec4f,       // x = particle weight (mass it adds to a sink), y = first ring slot, z = 1 grounded
 }
 
 // Must match `GpuSink` in src/scene.rs.
@@ -257,7 +262,7 @@ fn try_spawn(i: u32, p: ptr<function, Particle>) -> bool {
         (*p).color_rg = pack2x16float(color.rg);
         (*p).color_b = pack2x16float(vec2f(color.b, size));
         (*p).sink = 0u;
-        (*p).shape = pack_shape(u32(e.pos.w + 0.5), e.extra.x);
+        (*p).shape = pack_shape(u32(e.pos.w + 0.5), e.extra.x, e.extra.z > 0.5);
         (*p).life = 1.0;
         return true;
     }
@@ -332,7 +337,10 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
         }
     } else {
         // Free: sinks pull (or push), vortices spin, then global fields.
-        for (var k = 0u; k < P.sink_count; k++) {
+        // Grounded particles skip the sinks and vortices (and the wind
+        // below): only gravity and drag move them, so they stay on the land.
+        let grounded = shape_grounded(p.shape);
+        for (var k = 0u; k < select(P.sink_count, 0u, grounded); k++) {
             let s = P.sinks[k];
             let to = s.pos.xyz - p.pos;
             let r = length(to) + 1e-4;
@@ -357,7 +365,7 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
                 }
             }
         }
-        for (var k = 0u; k < P.vortex_count; k++) {
+        for (var k = 0u; k < select(P.vortex_count, 0u, grounded); k++) {
             let v = P.vortices[k];
             let d = p.pos - v.pos.xyz;
             // Distance from the spin axis (not from the centre point).
@@ -371,7 +379,8 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
         p.vel *= exp(-P.flow.w * dt); // drag, frame-rate independent
     }
 
-    let flow = curl(p.pos * P.flow.x, P.flow_time, P.flow.z) * P.flow.y * select(1.0, 0.0, p.sink > 0u);
+    let calm = p.sink > 0u || shape_grounded(p.shape);
+    let flow = curl(p.pos * P.flow.x, P.flow_time, P.flow.z) * P.flow.y * select(1.0, 0.0, calm);
     p.motion = p.vel + flow;
     p.pos += p.motion * dt;
 

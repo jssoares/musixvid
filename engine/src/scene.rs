@@ -208,7 +208,8 @@ impl ScenePacker {
                 burst: [burst_count[k] as f32, burst_velocity[k], burst_pitch[k], budget[k] as f32],
                 // A plain f32 holds every whole number below 2^24 (16.7 M)
                 // exactly, far above our particle counts.
-                extra: [e.weight, first_slot as f32, 0.0, 0.0],
+                // z: 1 = grounded (wells, swirls and wind leave it alone).
+                extra: [e.weight, first_slot as f32, if e.grounded { 1.0 } else { 0.0 }, 0.0],
             };
         }
         // Emitters beyond those in the scene keep their carry at zero.

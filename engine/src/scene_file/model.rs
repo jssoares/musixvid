@@ -231,6 +231,10 @@ pub struct Emitter {
     pub shape: ParticleShape,
     /// Optional visible shape at the emitter (`None` = invisible).
     pub body: Option<Body>,
+    /// Its particles stay where they are put (`grounded: true`): wells,
+    /// swirls and the wind leave them alone; only `fields` gravity and drag
+    /// move them. For things painted on the land (rivers, moss).
+    pub grounded: bool,
 }
 
 /// The look of one particle. Fixed per scene (not bindable), because it is

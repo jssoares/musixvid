@@ -483,6 +483,7 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
                 ("emitters", "shape") => Y::Str(scene.emitters.get(i)?.shape.name().into()),
                 ("emitters", "bursts.on") => Y::Str(scene.emitters.get(i)?.bursts.as_ref()?.on.clone()),
                 ("sinks", "absorb") => Y::Bool(scene.sinks.get(i)?.absorb),
+                ("emitters", "grounded") => Y::Bool(scene.emitters.get(i)?.grounded),
                 ("emitters", "body.shape") => body(&scene.emitters.get(i)?.body)?,
                 ("sinks", "body.shape") => body(&scene.sinks.get(i)?.body)?,
                 ("vortices", "body.shape") => body(&scene.vortices.get(i)?.body)?,

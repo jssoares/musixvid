@@ -602,12 +602,16 @@ spawners:
   # painted ONTO the land: the emitter runs down the slope over and over
   # (from 1.75 out, high on the mountain, to 0.55 out, the shore just
   # beyond the sea) with `ground:` keeping it on the ground the whole way,
-  # and every drop it leaves rides with the land (like the moss), so the
-  # river can't float above or sink into the hill. Each run takes two beats:
-  # a bright head racing downhill, like water flowing. The course bows a
-  # little (y = s - s^2 of the run) so it isn't a ruler-straight line.
-  # Pale cyan-white and bright, so it stands out on both the green slope
-  # and the blue sky (the engine adds light: dark blue would vanish).
+  # and every drop it leaves rides with the land (like the moss).
+  # `grounded: true` is what keeps it there: without it the clouds (wells)
+  # pulled the drops up into the sky and the wind scattered them. No drum
+  # bursts either: burst drops fly faster than the land and slide off it.
+  # Each run takes two beats: a bright head racing downhill, like water
+  # flowing. The course bows a little (y = s - s^2 of the run) so it isn't
+  # a ruler-straight line, and it ends just in front of the camera (y 6.5
+  # -> -0.5 over its 7 bars: the land's own speed).
+  # Big, many, saturated blue and only moderately bright: tiny drops were
+  # invisible (about a pixel each), and very bright ones tonemap to white.
   # Wider and brighter as the rain adds up; it glints on drum hits.
   - id: river
     on: bar
@@ -620,18 +624,18 @@ spawners:
       pos:
         valley: { lfo: saw, period: 2beats, range: [-1.75, -0.55] }
         # rides with the land, plus the gentle bow of the course
-        y: { sum: [{ from: age, range: [5.6, -1.4] }, { mul: [{ lfo: saw, period: 2beats }, { lfo: saw, period: 2beats, range: [1, 0] }, 0.6] }] }
+        y: { sum: [{ from: age, range: [6.5, -0.5] }, { mul: [{ lfo: saw, period: 2beats }, { lfo: saw, period: 2beats, range: [1, 0] }, 0.6] }] }
         ground: 0.015
-      rate: { sum: [500, { from: rainfall, range: [0, 400] }] }
-      bursts: { on: drums, count: { from: velocity, range: [0, 40] } }
+      grounded: true              # clouds and wind leave the drops on the ground
+      rate: { sum: [2500, { from: rainfall, range: [0, 1500] }] }
       direction: [0, -1, 0]       # at the land's speed: each drop stays where it fell
       spread: { from: rainfall, range: [1, 3] }   # a touch wider as the rain adds up (kept small so drops stay on the ground)
       speed: 0.5
       life: [2.0, 3.0]            # a little longer than one run, so the course stays drawn
-      size: 0.9
+      size: 4.5
       shape: dot
       weight: 0
-      color: { hue: 0.52, sat: 0.25, value: 1.0, intensity: { sum: [1.1, { hits: drums, envelope: [0.005, 0.1], range: [0, 1.2] }] } }
+      color: { hue: 0.57, sat: 0.95, value: 1.0, intensity: { sum: [1.4, { hits: drums, envelope: [0.005, 0.1], range: [0, 1.2] }] } }
 
   # A BIRD drifting across the sky, left to right, on a vocal phrase:
   # a little pale chevron with a slight flap. (Light, not dark: the engine

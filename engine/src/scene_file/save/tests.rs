@@ -352,3 +352,21 @@ fn camera_up_round_trips() {
     let (back, _) = save_edits(&out, &again, [edit("camera.up")].iter()).unwrap();
     assert_eq!(back, "camera:\n  fov: 60   # wide\n  up: [0, 1, 0]\n");
 }
+
+/// The emitter's "Stays on the land" checkbox: added when the file leaves
+/// `grounded` out, flipped in place after that, and read back the same.
+#[test]
+fn grounded_checkbox_saves_and_loads() {
+    let text = "emitters:\n  - id: river\n    pos: [0, 0, 0]   # here\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    assert!(!scene.emitters[0].grounded);
+    scene.emitters[0].grounded = true;
+    let (out, skipped) = save_edits(text, &scene, [edit("emitters[0].grounded")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(out, "emitters:\n  - id: river\n    pos: [0, 0, 0]   # here\n    grounded: true\n");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert!(back.emitters[0].grounded);
+    back.emitters[0].grounded = false;
+    let (again, _) = save_edits(&out, &back, [edit("emitters[0].grounded")].iter()).unwrap();
+    assert_eq!(again, "emitters:\n  - id: river\n    pos: [0, 0, 0]   # here\n    grounded: false\n");
+}

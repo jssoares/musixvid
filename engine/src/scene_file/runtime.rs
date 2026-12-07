@@ -775,6 +775,7 @@ fn emitter_state(
         pull_radius: eval(&mut e.pull_radius, cx).max(0.0),
         color: hsvi(&mut e.color, cx),
         shape: e.shape,
+        grounded: e.grounded,
     }
 }
 
@@ -1146,6 +1147,7 @@ mod tests {
             pull_radius: 0.4,
             color: Hsvi::default(),
             shape: ParticleShape::default(),
+            grounded: false,
         }
     }
 

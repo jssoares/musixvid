@@ -301,6 +301,9 @@ emitters:
     weight: 1.0                           # mass each particle adds to a sink holding it (default 1; read at spawn, 0..255)
     pull: 0.8                             # also pulls like a well of this strength (default 0 = none; negative pushes)
     pull_radius: 0.4                      # how far that pull reaches (default 0.4)
+    grounded: false                       # true: wells, swirls and the wind leave its particles alone, only
+                                          # `fields` gravity + drag move them (things painted on the land:
+                                          # rivers, moss). Card: "Stays on the land".
 
 sinks:
   - id: core

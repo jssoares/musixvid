@@ -46,6 +46,9 @@ pub(super) fn emitter(ui: &mut Ui, ed: &mut Ed, p: &str, index: usize, e: &mut E
             ed.mark(&format!("{p}.shape"), &origin(format!("emitters[{index}].shape")));
         }
     });
+    if ui.checkbox(&mut e.grounded, "grounded").on_hover_text("wells, swirls and the wind leave its particles alone").changed() {
+        ed.mark(&format!("{p}.grounded"), &origin(format!("emitters[{index}].grounded")));
+    }
     body(ui, ed, p, &format!("emitters[{index}]"), &mut e.body);
 }
 

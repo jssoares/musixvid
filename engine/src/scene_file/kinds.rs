@@ -85,7 +85,7 @@ pub const EMITTER: KindDesc = KindDesc {
     stem: "emitter",
     menu_label: "Emitter",
     inspector_word: "emitter",
-    keys: &["id", "pos", "rate", "bursts", "direction", "spread", "speed", "life", "size", "weight", "pull", "pull_radius", "color", "shape", "body"],
+    keys: &["id", "pos", "rate", "bursts", "direction", "spread", "speed", "life", "size", "weight", "pull", "pull_radius", "color", "shape", "body", "grounded"],
     numbers: &[num("rate", 0.0, true), num("spread", 360.0, true), num("size", 1.0, true), num("weight", 1.0, true), num("pull", 0.0, true), num("pull_radius", 0.4, true)],
     // The card puts shape and colour pickers after the first slider.
     card: &[slider("rate", "amount", 0.0, 1000.0), slider("spread", "spread", 0.0, 360.0), slider("weight", "particle weight", 0.0, 5.0), slider("pull", "Pull", -3.0, 5.0), slider("pull_radius", "pull reach", 0.05, 1.5)],

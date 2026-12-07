@@ -285,6 +285,7 @@ fn emitter(p: &mut Parser, node: &Node, path: &str) -> Emitter {
         color,
         shape: particle_shape(p, node, path),
         body: body(p, node, path),
+        grounded: get(node, "grounded").map(|n| p.boolean(n, &join(path, "grounded"))).unwrap_or(false),
     };
     numbers(p, node, path, &mut e);
     e

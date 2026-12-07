@@ -383,21 +383,27 @@ fn build_pipelines(
 pub(crate) const WEIGHT_STEPS: f32 = 256.0;
 
 // The GPU particle is exactly 64 bytes with no spare field, so its `shape`
-// u32 holds two values: the look in the low 16 bits, the weight (in 1/256
-// steps, 0..255.99) in the high 16 bits. These mirror pack_shape /
+// u32 holds three values: the look in the low 15 bits, the grounded flag in
+// bit 15, the weight (in 1/256 steps, 0..255.99) in the high 16 bits. These mirror pack_shape /
 // shape_look / shape_weight_steps in particles.wgsl; keep them in step.
 
 /// Look + weight -> the packed `shape` value (same maths as the shader).
 #[allow(dead_code)] // the GPU does the packing; this copy is for tests
-pub(crate) fn pack_shape(look: u32, weight: f32) -> u32 {
+pub(crate) fn pack_shape(look: u32, weight: f32, grounded: bool) -> u32 {
     let steps = (weight.clamp(0.0, 255.99) * WEIGHT_STEPS + 0.5) as u32;
-    (look & 0xffff) | (steps.min(65535) << 16)
+    (look & 0x7fff) | if grounded { 0x8000 } else { 0 } | (steps.min(65535) << 16)
 }
 
 /// The look (dot, chevron, ...) from a packed `shape`.
 #[allow(dead_code)] // the GPU does the unpacking; this copy is for tests
 pub(crate) fn shape_look(shape: u32) -> u32 {
-    shape & 0xffff
+    shape & 0x7fff
+}
+
+/// Whether wells, swirls and the wind leave this particle alone.
+#[allow(dead_code)] // the GPU does the unpacking; this copy is for tests
+pub(crate) fn shape_grounded(shape: u32) -> bool {
+    shape & 0x8000 != 0
 }
 
 /// The weight from a packed `shape`.
@@ -442,15 +448,19 @@ mod tests {
     /// the same look and (to the nearest 1/256) the same weight.
     #[test]
     fn shape_weight_round_trip() {
-        for look in [0, 1, 6, 0xffff] {
+        for look in [0, 1, 6, 0x7fff] {
             for weight in [0.0, 0.25, 1.0, 3.7, 255.99] {
-                let packed = pack_shape(look, weight);
-                assert_eq!(shape_look(packed), look);
-                assert!((shape_weight(packed) - weight).abs() <= 0.5 / WEIGHT_STEPS, "{weight}");
+                for grounded in [false, true] {
+                    let packed = pack_shape(look, weight, grounded);
+                    assert_eq!(shape_look(packed), look);
+                    assert_eq!(shape_grounded(packed), grounded);
+                    assert!((shape_weight(packed) - weight).abs() <= 0.5 / WEIGHT_STEPS, "{weight}");
+                }
             }
         }
         // Out of range weights are clamped, never spill into the look bits.
-        assert_eq!(shape_look(pack_shape(2, 1000.0)), 2);
-        assert_eq!(shape_weight(pack_shape(2, -5.0)), 0.0);
+        assert_eq!(shape_look(pack_shape(2, 1000.0, false)), 2);
+        assert!(!shape_grounded(pack_shape(2, 1000.0, false)));
+        assert_eq!(shape_weight(pack_shape(2, -5.0, true)), 0.0);
     }
 }
