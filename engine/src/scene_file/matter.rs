@@ -456,7 +456,7 @@ pub struct MatterFrame {
 }
 
 pub(super) fn eval_fluid(f: &mut Fluid, cx: &Ctx) -> FluidFrame {
-    let mut e = |v: &mut Value| eval(v, cx);
+    let e = |v: &mut Value| eval(v, cx);
     FluidFrame {
         facing: f.facing,
         centre: [e(&mut f.centre[0]), e(&mut f.centre[1]), e(&mut f.centre[2])],
