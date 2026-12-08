@@ -52,7 +52,7 @@ impl Engine {
         let (sw, sh) = scene_size(base_w, base_h, quality.render_scale);
         let scene = SceneTarget::new(&gpu.device, sw, sh);
         let bloom = Bloom::new(&gpu.device, &shaders, &scene, quality.bloom_levels);
-        let particles = Particles::new(&gpu.device, &shaders, quality.particle_count);
+        let particles = Particles::new(&gpu.device, &shaders, quality.particle_count, quality.fluid_cells);
         let mass = MassReadback::new(&gpu.device);
         let lattice = Lattice::new(&gpu.device, &shaders);
         let bodies = Bodies::new(&gpu.device, &shaders);

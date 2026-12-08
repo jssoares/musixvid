@@ -33,7 +33,7 @@ pub struct GpuEmitter {
     /// frame's whole budget (burst + continuous).
     pub burst: [f32; 4],
     /// x = particle weight (mass it adds to a sink), y = first ring slot of
-    /// this step's spawns, zw spare.
+    /// this step's spawns, z = 1 grounded, w = starting matter state + 1.
     pub extra: [f32; 4],
 }
 
@@ -106,6 +106,11 @@ impl Default for SimParams {
             ..Zeroable::zeroed()
         }
     }
+}
+
+/// A matter state id -> its slot + 1 as the GPU wants it (0 = none).
+fn matter_slot(ids: &[String], id: &str) -> f32 {
+    ids.iter().position(|s| s == id).map_or(0.0, |i| (i + 1) as f32)
 }
 
 /// Per-emitter spawn count for this step. Each emitter gets a contiguous
@@ -209,7 +214,8 @@ impl ScenePacker {
                 // A plain f32 holds every whole number below 2^24 (16.7 M)
                 // exactly, far above our particle counts.
                 // z: 1 = grounded (wells, swirls and wind leave it alone).
-                extra: [e.weight, first_slot as f32, if e.grounded { 1.0 } else { 0.0 }, 0.0],
+                // w: starting matter state + 1 (0 = none).
+                extra: [e.weight, first_slot as f32, if e.grounded { 1.0 } else { 0.0 }, matter_slot(&state.matter.ids, &e.matter)],
             };
         }
         // Emitters beyond those in the scene keep their carry at zero.

@@ -53,10 +53,15 @@ impl Shaders {
         if self.embedded_only {
             return embedded(name).to_string();
         }
-        match std::fs::read_to_string(self.dir.join(name)) {
-            Ok(text) => text,
-            Err(_) => embedded(name).to_string(),
-        }
+        // fluid.wgsl is the second half of the particle shader (one module,
+        // so the flow and the particles share their structs and bindings).
+        let read = |file: &str| std::fs::read_to_string(self.dir.join(file));
+        let text = if name == "particles.wgsl" {
+            read(name).and_then(|a| Ok(format!("{a}\n{}", read("fluid.wgsl")?)))
+        } else {
+            read(name)
+        };
+        text.unwrap_or_else(|_| embedded(name).to_string())
     }
 
     /// True if any shader file changed since the last call.
@@ -79,7 +84,7 @@ impl Default for Shaders {
 
 fn embedded(name: &str) -> &'static str {
     match name {
-        "particles.wgsl" => include_str!("../shaders/particles.wgsl"),
+        "particles.wgsl" => concat!(include_str!("../shaders/particles.wgsl"), "\n", include_str!("../shaders/fluid.wgsl")),
         "bloom.wgsl" => include_str!("../shaders/bloom.wgsl"),
         "tonemap.wgsl" => include_str!("../shaders/tonemap.wgsl"),
         "lattice.wgsl" => include_str!("../shaders/lattice.wgsl"),

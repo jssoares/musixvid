@@ -6,14 +6,16 @@ use wgpu::util::DeviceExt;
 use crate::bodies::Bodies;
 use crate::lattice::Lattice;
 use crate::camera::{Camera, DepthParams, ViewUniform};
+use crate::fluid::{self, FluidBuffers, FluidPipelines, GpuFluid};
 use crate::gpu::HDR_FORMAT;
 use crate::mass::MassReadback;
 use crate::scene::{MAX_EMITTERS, MAX_SINKS, SimParams};
 use crate::shaders::{self, Shaders};
 
 /// Bytes per particle; must match `struct Particle` in particles.wgsl.
-/// (3 x vec3 + 1 float each, then packed colour/size, sink index, shape id: 64.)
-pub(crate) const PARTICLE_SIZE: u64 = 64;
+/// (3 x vec3 + 1 float each, then packed colour/size, sink index, shape id,
+/// then matter state, age and two spare floats: 80.)
+pub(crate) const PARTICLE_SIZE: u64 = 80;
 const WORKGROUP_SIZE: u32 = 256;
 /// Bytes of the shader's `budget` array: one i32 per emitter, then one per sink.
 const COUNTERS_SIZE: u64 = ((MAX_EMITTERS + MAX_SINKS) * 4) as u64;
@@ -32,10 +34,26 @@ pub struct Particles {
     render_group: wgpu::BindGroup,
     compute_pipeline: wgpu::ComputePipeline,
     render_pipeline: wgpu::RenderPipeline,
+    /// The flow field and the matter look (see fluid.rs).
+    fluid: FluidBuffers,
+    fluid_pipelines: FluidPipelines,
+    /// Draws soft matter as one mass on the fluid's plane.
+    plane_pipeline: wgpu::RenderPipeline,
+    /// The fluid packed last (its grid sizes, whether it runs).
+    fluid_params: GpuFluid,
+}
+
+/// Everything built from the particle shader module.
+struct Pipelines {
+    compute: wgpu::ComputePipeline,
+    render: wgpu::RenderPipeline,
+    fluid: FluidPipelines,
+    plane: wgpu::RenderPipeline,
 }
 
 impl Particles {
-    pub fn new(device: &wgpu::Device, shaders: &Shaders, count: u32) -> Particles {
+    /// `fluid_cells`: the quality's flow grid size (see `Quality::fluid_cells`).
+    pub fn new(device: &wgpu::Device, shaders: &Shaders, count: u32, fluid_cells: u32) -> Particles {
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("particle params"),
             contents: bytemuck::bytes_of(&SimParams::default()),
@@ -63,7 +81,16 @@ impl Particles {
         // at each binding slot; a bind group then plugs in actual resources.
         let compute_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle compute layout"),
-            entries: &[params_entry(wgpu::ShaderStages::COMPUTE), storage_entry(1, false), budget_entry()],
+            entries: &[
+                params_entry(wgpu::ShaderStages::COMPUTE),
+                storage_entry(1, false),
+                budget_entry(),
+                fluid_params_entry(),
+                buffer_entry(6, wgpu::ShaderStages::COMPUTE, false, 8),
+                buffer_entry(7, wgpu::ShaderStages::COMPUTE, false, 4),
+                buffer_entry(8, wgpu::ShaderStages::COMPUTE, false, 4),
+                buffer_entry(9, wgpu::ShaderStages::COMPUTE, false, 16),
+            ],
         });
         let render_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle render layout"),
@@ -71,16 +98,18 @@ impl Particles {
                 params_entry(wgpu::ShaderStages::VERTEX),
                 storage_entry(2, true),
                 uniform_entry(3, wgpu::ShaderStages::VERTEX, std::mem::size_of::<ViewUniform>() as u64),
+                fluid_params_entry(),
+                buffer_entry(10, wgpu::ShaderStages::FRAGMENT, true, 16),
             ],
         });
 
+        let fluid = FluidBuffers::new(device, fluid_cells);
         let buffer = create_particle_buffer(device, count);
         let (compute_group, render_group) =
-            create_groups(device, &compute_layout, &render_layout, [&buffer, &params, &view, &budget]);
-        let (compute_pipeline, render_pipeline) =
-            shaders::build_at_startup("particles.wgsl", shaders, |s| {
-                build_pipelines(device, s, &compute_layout, &render_layout)
-            });
+            create_groups(device, &compute_layout, &render_layout, [&buffer, &params, &view, &budget], &fluid);
+        let pipelines = shaders::build_at_startup("particles.wgsl", shaders, |s| {
+            build_pipelines(device, s, &compute_layout, &render_layout)
+        });
 
         Particles {
             count,
@@ -92,9 +121,28 @@ impl Particles {
             render_layout,
             compute_group,
             render_group,
-            compute_pipeline,
-            render_pipeline,
+            compute_pipeline: pipelines.compute,
+            render_pipeline: pipelines.render,
+            fluid,
+            fluid_pipelines: pipelines.fluid,
+            plane_pipeline: pipelines.plane,
+            fluid_params: GpuFluid::default(),
         }
+    }
+
+    /// Flow cells along the long side (the quality's `fluid_cells`).
+    pub fn fluid_cells(&self) -> u32 {
+        self.fluid.cells
+    }
+
+    /// Upload this step's fluid and matter (call before `encode_update`).
+    pub fn write_fluid(&mut self, queue: &wgpu::Queue, params: GpuFluid) {
+        queue.write_buffer(&self.fluid.params, 0, bytemuck::bytes_of(&params));
+        self.fluid_params = params;
+    }
+
+    fn fluid_runs(&self) -> bool {
+        self.fluid_params.flags[2] > 0.5
     }
 
     /// Reallocate for a new particle count (quality change). Particles
@@ -110,6 +158,7 @@ impl Particles {
             &self.compute_layout,
             &self.render_layout,
             [&self.buffer, &self.params, &self.view, &self.budget],
+            &self.fluid,
         );
         self.compute_group = c;
         self.render_group = r;
@@ -118,9 +167,11 @@ impl Particles {
     /// Rebuild the pipelines from the (edited) shader on disk. On any error
     /// the old pipelines stay in use and the error is returned for logging.
     pub fn reload(&mut self, device: &wgpu::Device, shaders: &Shaders) -> Result<(), String> {
-        let (c, r) = build_pipelines(device, shaders, &self.compute_layout, &self.render_layout)?;
-        self.compute_pipeline = c;
-        self.render_pipeline = r;
+        let p = build_pipelines(device, shaders, &self.compute_layout, &self.render_layout)?;
+        self.compute_pipeline = p.compute;
+        self.render_pipeline = p.render;
+        self.fluid_pipelines = p.fluid;
+        self.plane_pipeline = p.plane;
         Ok(())
     }
 
@@ -148,10 +199,22 @@ impl Particles {
     /// Kill every particle (a seek): all-zero bytes mean "dead, never spawned".
     pub fn clear(&self, encoder: &mut wgpu::CommandEncoder) {
         encoder.clear_buffer(&self.buffer, 0, None);
+        self.fluid.clear(encoder);
     }
 
     /// Record one simulation step (uses the params written last).
+    /// With a fluid: first the flow moves on, then the particles ride it and
+    /// add their matter, then the matter look is resolved.
     pub fn encode_update(&self, encoder: &mut wgpu::CommandEncoder) {
+        let runs = self.fluid_runs();
+        if runs {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("fluid"), timestamp_writes: None });
+            pass.set_bind_group(0, &self.compute_group, &[]);
+            self.fluid_pipelines.encode_flow(&mut pass, fluid::flow_size(&self.fluid_params));
+            drop(pass);
+            // This step's matter sums start from zero.
+            encoder.clear_buffer(&self.fluid.accum, 0, None);
+        }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("particles update"),
             timestamp_writes: None,
@@ -160,6 +223,9 @@ impl Particles {
         pass.set_bind_group(0, &self.compute_group, &[]);
         // One GPU thread per particle, grouped 256 at a time.
         pass.dispatch_workgroups(self.count.div_ceil(WORKGROUP_SIZE), 1, 1);
+        if runs {
+            self.fluid_pipelines.encode_resolve(&mut pass, fluid::look_size(&self.fluid_params));
+        }
     }
 
     /// Record the draw. `target` is the HDR scene, cleared to `background`
@@ -197,6 +263,12 @@ impl Particles {
         lattice.draw(&mut pass);
         // Bodies after the grid (their shade darkens it), before the particles.
         bodies.draw(&mut pass);
+        // Soft matter as one mass, under the sprites (which add light on top).
+        if self.fluid_runs() && self.fluid_params.flags[0] > 0.0 {
+            pass.set_pipeline(&self.plane_pipeline);
+            pass.set_bind_group(0, &self.render_group, &[]);
+            pass.draw(0..6, 0..1);
+        }
         pass.set_pipeline(&self.render_pipeline);
         pass.set_bind_group(0, &self.render_group, &[]);
         // 6 vertices (two triangles) per instance, one instance per particle.
@@ -206,7 +278,7 @@ impl Particles {
 
 /// The sizes the Rust side binds, per binding slot of particles.wgsl.
 /// For the particle array it is the size of one element.
-pub(crate) fn expected_bindings() -> [shaders::ExpectedBinding; 5] {
+pub(crate) fn expected_bindings() -> [shaders::ExpectedBinding; 11] {
     use shaders::ExpectedBinding as B;
     [
         B { group: 0, binding: 0, size: std::mem::size_of::<SimParams>() as u64, name: "SimParams", fields: sim_params_fields() },
@@ -215,6 +287,12 @@ pub(crate) fn expected_bindings() -> [shaders::ExpectedBinding; 5] {
         B { group: 0, binding: 3, size: std::mem::size_of::<ViewUniform>() as u64, name: "ViewUniform", fields: vec![] },
         // Spawn budget (one i32 per emitter) followed by the sink mass counters.
         B { group: 0, binding: 4, size: COUNTERS_SIZE, name: "SpawnBudget + sink counters", fields: vec![] },
+        B { group: 0, binding: 5, size: std::mem::size_of::<GpuFluid>() as u64, name: "FluidParams", fields: vec![] },
+        B { group: 0, binding: 6, size: 8, name: "fluid velocity (vec2f)", fields: vec![] },
+        B { group: 0, binding: 7, size: 4, name: "fluid scratch (f32)", fields: vec![] },
+        B { group: 0, binding: 8, size: 4, name: "matter sums (u32)", fields: vec![] },
+        B { group: 0, binding: 9, size: 16, name: "matter look (vec4f)", fields: vec![] },
+        B { group: 0, binding: 10, size: 16, name: "matter look (vec4f)", fields: vec![] },
     ]
 }
 
@@ -253,6 +331,25 @@ fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+fn fluid_params_entry() -> wgpu::BindGroupLayoutEntry {
+    let stages = wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+    uniform_entry(5, stages, std::mem::size_of::<GpuFluid>() as u64)
+}
+
+/// A storage buffer of `element`-byte items.
+fn buffer_entry(binding: u32, visibility: wgpu::ShaderStages, read_only: bool, element: u64) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(element),
+        },
+        count: None,
+    }
+}
+
 /// The spawn counters: compute only, read-write (atomics).
 fn budget_entry() -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -285,6 +382,7 @@ fn create_groups(
     render_layout: &wgpu::BindGroupLayout,
     // particles, params, view, budget
     [buffer, params, view, budget]: [&wgpu::Buffer; 4],
+    fluid: &FluidBuffers,
 ) -> (wgpu::BindGroup, wgpu::BindGroup) {
     let compute = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("particle compute group"),
@@ -293,6 +391,11 @@ fn create_groups(
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: buffer.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 4, resource: budget.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 5, resource: fluid.params.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 6, resource: fluid.vel.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 7, resource: fluid.scratch.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 8, resource: fluid.accum.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 9, resource: fluid.look.as_entire_binding() },
         ],
     });
     let render = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -302,6 +405,8 @@ fn create_groups(
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 2, resource: buffer.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 3, resource: view.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 5, resource: fluid.params.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 10, resource: fluid.look.as_entire_binding() },
         ],
     });
     (compute, render)
@@ -312,7 +417,7 @@ fn build_pipelines(
     shaders: &Shaders,
     compute_layout: &wgpu::BindGroupLayout,
     render_layout: &wgpu::BindGroupLayout,
-) -> Result<(wgpu::ComputePipeline, wgpu::RenderPipeline), String> {
+) -> Result<Pipelines, String> {
     let source = shaders.load("particles.wgsl");
     // Cheap CPU check first (parse + compare struct sizes with Rust), so the
     // common mistakes give a clear message; the error scope catches the rest.
@@ -374,7 +479,35 @@ fn build_pipelines(
             multiview_mask: None,
             cache: None,
         });
-        (compute, render)
+        // Soft matter: premultiplied "over" blending, so thick matter hides
+        // what is behind it while its glow still adds light.
+        let over = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let plane = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("matter plane"),
+            layout: Some(&render_pl),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_plane"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_plane"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: Some(wgpu::BlendState { color: over, alpha: additive }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let fluid = FluidPipelines::new(device, &module, &compute_pl);
+        Pipelines { compute, render, fluid, plane }
     })
 }
 

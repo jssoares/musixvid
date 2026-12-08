@@ -11,6 +11,7 @@ pub mod bodies;
 pub mod camera;
 pub mod cards;
 pub mod fixture;
+pub mod fluid;
 pub mod fly;
 pub mod frame;
 pub mod gpu;

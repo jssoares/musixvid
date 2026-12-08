@@ -2,7 +2,7 @@
 // Edit and save while the engine runs: it hot-reloads this file.
 
 // A vec3f is 16-byte aligned in WGSL, so each vec3f is paired with a
-// 4-byte scalar that fills the rest of its row: 64 bytes in total.
+// 4-byte scalar that fills the rest of its row: 80 bytes in total.
 struct Particle {
     pos: vec3f,     // scene units: y in [-1, 1] at the default framing, z towards the viewer
     life: f32,      // 1 at birth -> 0 at death
@@ -15,6 +15,9 @@ struct Particle {
     sink: u32,      // 0 = free; k + 1 = captured by sink k
     shape: u32,     // look AND weight packed together: use shape_look() / shape_weight(),
                     // never read this directly (see pack_shape below)
+    matter: u32,    // matter state + the one before (see matter_state in fluid.wgsl)
+    age: f32,       // seconds in its current matter state
+    _spare: vec2f,
 }
 
 // Slot counts. Must equal MAX_EMITTERS / MAX_SINKS / MAX_VORTICES in
@@ -264,6 +267,10 @@ fn try_spawn(i: u32, p: ptr<function, Particle>) -> bool {
         (*p).sink = 0u;
         (*p).shape = pack_shape(u32(e.pos.w + 0.5), e.extra.x, e.extra.z > 0.5);
         (*p).life = 1.0;
+        // extra.w = starting matter state + 1 (0 = none); "before" = the same.
+        let m = u32(e.extra.w + 0.5);
+        (*p).matter = m | (m << 8u);
+        (*p).age = 0.0;
         return true;
     }
     return false;
@@ -381,8 +388,13 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
 
     let calm = p.sink > 0u || shape_grounded(p.shape);
     let flow = curl(p.pos * P.flow.x, P.flow_time, P.flow.z) * P.flow.y * select(1.0, 0.0, calm);
-    p.motion = p.vel + flow;
+    // Ride the fluid (fluid.wgsl): it carries particles like a current.
+    let fluid = flow_at(p.pos) * select(carry_of(p), 0.0, calm);
+    p.motion = p.vel + flow + fluid;
     p.pos += p.motion * dt;
+    if (p.sink == 0u) {
+        step_matter(i, &p, dt);
+    }
 
     // Held particles age slowly, so a hoard can build up; but never stay
     // longer than the sink's `hold` seconds (life 1 -> 0 in at most `hold`).
@@ -399,6 +411,7 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
     if (p.sink > 0u && p.life > 0.0) {
         atomicAdd(&budget[MAX_EMITTERS + min(p.sink - 1u, MAX_SINKS - 1u)], i32(shape_weight_steps(p.shape)));
     }
+    add_matter(p);
     particles_rw[i] = p;
 }
 
@@ -476,7 +489,17 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // Colour (rgb) and size multiplier, unpacked from half floats.
     let rg = unpack2x16float(p.color_rg);
     let b_size = unpack2x16float(p.color_b);
-    let size_mul = b_size.y;
+    var size_mul = b_size.y;
+    var base_color = vec3f(rg, b_size.x);
+    // Matter with a state takes its state's look; soft matter is mostly
+    // drawn as one mass by fs_plane, so its dots fade out.
+    var dots = 1.0;
+    if (matter_state(p.matter) > 0u) {
+        let l = matter_look(p.matter, p.age);
+        size_mul *= l.size;
+        base_color = l.color * l.glow;
+        dots = 1.0 - l.soft;
+    }
     var out: VOut;
     out.uv = corner;
     out.shape = shape_look(p.shape);
@@ -539,7 +562,7 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     let alive = select(0.0, 1.0, p.seed > 0.0);
     // Faster particles glow hotter; stretched quads are dimmed so a streak
     // carries the same energy as a dot.
-    let weight = P.gravity.w * (1.0 + speed * 1.5) * (size / length_along) * fade * alive;
+    let weight = P.gravity.w * (1.0 + speed * 1.5) * (size / length_along) * fade * alive * dots;
 
     // Exponential depth fog, starting at the camera target: particles at the
     // target keep full strength, each scene unit further back keeps only
@@ -548,8 +571,7 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // towards the fog colour (black fog = simply dimmer).
     let depth = dot(p.pos - V.cam_pos.xyz, V.cam_forward.xyz);
     let fog = exp(-V.fog_density * max(depth - V.cam_forward.w, 0.0));
-    let color = vec3f(rg, b_size.x);
-    out.color = mix(V.fog_color.rgb, color, fog) * weight;
+    out.color = mix(V.fog_color.rgb, base_color, fog) * weight;
     return out;
 }
 

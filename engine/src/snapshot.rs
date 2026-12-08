@@ -238,7 +238,7 @@ impl Renderer {
         let scale = quality.render_scale;
         let scene = SceneTarget::new(device, ((w as f32 * scale).round() as u32).max(16), ((h as f32 * scale).round() as u32).max(16));
         let bloom = Bloom::new(device, &shaders, &scene, quality.bloom_levels);
-        let particles = Particles::new(device, &shaders, quality.particle_count);
+        let particles = Particles::new(device, &shaders, quality.particle_count, quality.fluid_cells);
         let tonemap = Tonemap::new(device, &shaders, FORMAT, &scene.view, bloom.output());
         println!(
             "render: {} on {} at {w}x{h} ({}, {} particles)",
@@ -289,6 +289,8 @@ impl Renderer {
             params.gravity[3] = 0.05 * REFERENCE_PARTICLES / self.particles.count as f32;
             params.resolution = [self.scene.width as f32, self.scene.height as f32];
             self.particles.write_params(queue, &params);
+            let fluid = crate::fluid::pack(&state, self.particles.fluid_cells(), self.particles.count);
+            self.particles.write_fluid(queue, fluid);
             self.particles.reset_counters(queue);
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("step") });
             self.particles.encode_update(&mut encoder);
