@@ -1,0 +1,285 @@
+# Cruise (fluid): the cruise ship gliding over its sheet of space, but the
+# gravity wells are made of flowing matter instead of drawn rims and discs.
+# Uses only generic signals, so it runs on any track.
+#   tempo  -> cruising speed: the grid slides one line per beat; the matter
+#             drifts towards the ship at the same speed, each well takes
+#             8 bars to pass
+#   bass   -> bass hits drop gravity wells ahead (spawner `wells`); the hit's
+#             strength sets how deep each well dents the grid, how hard it
+#             drinks the matter and how fast it swirls it round
+#   drums  -> the trail kicks out a burst, the grid flashes and part of the
+#             hot matter flares into light on every hit
+#   other  -> each synth hit breathes a warm cloud of embers ahead
+#   vocals -> a swirl opens up and stirs the matter around it
+#   mix    -> how much dust drifts in, grid sway and brightness
+#
+# Geometry: the grid lies in the z = 0 plane. The camera looks along it from
+# -y, so +y is "ahead" (top of the screen) and things coming towards the
+# ship move to -y (down the screen).
+#
+# How the matter works: a 2D fluid lies on the grid's plane (`fluid:`). The
+# flow drifts towards the ship with the grid, every well drains it and spins
+# it round itself, and each grain of matter rides that flow. `fluid.dent`
+# lets the matter sink into each well's dent exactly as the grid does, so
+# it lies in the funnel, just above the lines: that is what makes it 3D.
+
+camera:
+  projection: perspective
+  # Home: top-down (elevation 0). `moves` turn it with the stereo.
+  # In the finale the ship falls into the supermassive black hole: the
+  # distance shrinks slowly, then faster and faster (curve 3). Its dark ball
+  # fills the whole screen (from finale ~0.8) before the camera crosses its
+  # rim (~0.85), and the picture is black by then (see render.exposure).
+  pos: { around: [0, 0.3, 0], radius: { from: finale, curve: 3, range: [2.8, 0.0] }, elevation: 0 }
+  target: [0, 0.3, 0]
+  fov: 55
+  roll: { from: bass, smooth: 0.6, range: [0, 2] }
+  # Stereo leaning (relative to the last 4 s): visit that side, then come
+  # home. Banked or straight across; home is top-down or a flat edge-on line.
+  moves:
+    steer_by: stereo
+    views: [top_down, banked, straight, edge_on]   # edge_on tips a different way on each visit
+    every: 1bar          # changes start on a bar line
+    turn_time: 8          # a slow, unhurried swing round
+    tilt: 15
+    swing: 6
+    roll: 45             # swings between 45° left and 45° right banks
+    flat: 0.6            # 60 % of the time at home
+    across: 90           # landscape only: the stream crosses the screen, one way then the other
+    calmness: 0.8        # calm passages only tilt gently
+  # Drift gently towards wells as they form; kept mild so it never feels seasick.
+  follow:
+    amount: { from: moves.side, scale: 0.35 }   # home view stays dead still
+    zoom: [0.75, 1.0]
+    smooth: 2.5
+
+depth:
+  fog: { density: 0.15, color: "#000000" }   # light: far wells still emerge from the dark, but the grid reaches the top
+  size_attenuation: true
+
+signals:
+  level: { from: mix.rms, smooth: 0.25 }
+  bass:  { from: bass.rms, envelope: [0.03, 0.4] }
+  # How much is playing.
+  energy:   { sum: [{ from: bass.rms }, { from: drums.rms }, { from: vocals.rms }, { from: other.rms }], scale: 0.4, curve: 1.5, smooth: 0.8 }
+  # The finale: 0 for most of the song, rising to 1 exactly at the end.
+  # It follows the LAST section, but never starts before 85 % of the song
+  # (a long last section would start it too early) and always by 95 %
+  # (a very short one would leave too little time):
+  #   max( ramp 95%..100%, min( last-section progress, ramp 85%..100% ) )
+  finale:
+    max:
+      - { from: song.progress, range: [-19, 1], clamp: [0, 1] }          # 0 at 95 %, 1 at the end
+      - min:
+          - { mul: [section.last, section.progress] }                   # 0..1 through the last section
+          - { from: song.progress, range: [-5.667, 1], clamp: [0, 1] }  # 0 at 85 %, 1 at the end
+
+# The flowing matter lives on the grid's plane: 6 wide, 5 deep, from just
+# behind the ship (y = -1.6) to past where the wells appear (y = 3.4).
+fluid:
+  facing: front                 # the x-y plane: the grid's plane
+  centre: [0, 0.9, 0]
+  size: [6.0, 5.0]
+  carry: 1
+  # The flow settles towards this breeze: towards the ship, one grid line
+  # (0.12 units) per beat, so the matter keeps pace with the grid.
+  wind: [0, { from: tempo, scale: -0.12 }]
+  calm: 0.4
+  curl: 0.3
+  gusts: 0.05                   # a hint of the scene's flow noise
+  wells: 0.2                    # how hard wells drink the flow (strong drains sweep the dust into lanes)
+  spin: { from: bass, range: [1.2, 1.6] }   # how hard wells swirl it round them
+  swirls: 0.6                   # the vocal swirls
+  push: 0
+  dent: 1.5                     # = lattice.wells: matter lies in the grid's dents
+  hover: 0.04                   # a thin layer just above the lines
+
+matter:
+  states:
+    - id: dust              # faint cold grains drifting in with the grid
+      color: "#8aa0d0"
+      glow: { from: level, range: [0.7, 1.2] }
+      soft: 0
+      size: 1.5
+      stretch: 0            # round grains
+      gather: 0             # stays an even carpet (gather pulls it into lumps)
+      churn: 0.05           # slow small eddies of its own: fuzzy edges
+      churn_size: 0.25
+      wander: 0.06          # spreads the grains into an even carpet
+      drag: 1.5
+    - id: disc              # caught by a well: warmer, brighter, circling
+      color: "#ffb070"
+      glow: { from: bass.rms, smooth: 0.3, range: [0.4, 0.9] }
+      soft: 0
+      size: 1.3
+      stretch: 0.2          # drawn a little along its orbit: shows the way it turns
+      gather: 0.5           # bunches into soft clumps along the orbit...
+      churn: 0.12           # ...whose edges its own small eddies fray
+      churn_size: 0.15
+      wander: 0.05          # a grainy, fuzzy band, not a drawn line
+      carry: 0.9
+      drag: 3.0             # mostly rides the flow: it circles with the swirl
+    - id: light             # right at the centre, or a drum flare: a flash, then gone
+      color: "#e8f0ff"
+      glow: 1.5
+      soft: 0
+      size: 0.8
+      stretch: 0
+      life: 0.6
+    - id: ember             # synth hits: a warm puff that cools into dust
+      color: "#ff9050"
+      glow: 1.2
+      soft: 0
+      size: 1.2
+      stretch: 0
+      churn: 0.1
+      churn_size: 0.2
+      drag: 2
+  changes:
+    # Near a well dust warms up into disc matter; drifted away it cools again.
+    - { from: dust, to: disc, when: well, below: 0.6, chance: 1.0 }
+    - { from: ember, to: disc, when: well, below: 0.45, chance: 1.5 }
+    - { from: disc, to: dust, when: well, above: 0.8, chance: 0.5 }
+    - { from: ember, to: dust, when: age, above: 2.5, chance: 0.6 }
+    # Right at the centre it flashes and is gone: the hole is where matter never stays.
+    - { from: disc, to: light, when: well, below: 0.07 }
+    - { from: dust, to: light, when: well, below: 0.05 }
+    # The drums: each hit lets a little of the disc flare up.
+    - { from: disc, to: light, when: always, chance: { hits: drums, envelope: [0.0, 0.15], range: [0, 0.15] } }
+
+emitters:
+  # The ship is only implied: a faint engine trail streaming back towards
+  # the viewer. Drum hits flare it briefly; the wells bend it as they pass.
+  - id: ship
+    pos: [0, -0.35, 0.05]
+    rate: { from: level, range: [150, 600] }
+    bursts: { on: drums, count: { from: velocity, range: [150, 700] } }   # every drum hit kicks
+    direction: 270                # backwards, down the screen
+    spread: 25
+    speed: [0.25, 0.4]
+    life: [1.0, 2.0]
+    size: 1.2
+    shape: streak
+    color: { hue: 0.58, sat: 0.6, value: 1.0, intensity: { hits: drums, envelope: [0.005, 0.25], range: [0.5, 1.6] } }
+
+  # Dust: four sources sweeping back and forth across the far edge of the
+  # plane (once a beat each, a quarter apart), laying down a thin even
+  # carpet of grains that the flow brings in with the grid. The wells sweep
+  # it up as they pass. Denser when the track is fuller, thin when quiet.
+  - { id: dust1, pos: [{ lfo: tri, period: 1beat, phase: 0, range: [-2.8, 2.8] }, 3.3, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [1500, 5000] } }
+  - { id: dust2, pos: [{ lfo: tri, period: 1beat, phase: 0.25, range: [-2.8, 2.8] }, 3.3, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [1500, 5000] } }
+  - { id: dust3, pos: [{ lfo: tri, period: 1beat, phase: 0.5, range: [-2.8, 2.8] }, 3.3, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [1500, 5000] } }
+  - { id: dust4, pos: [{ lfo: tri, period: 1beat, phase: 0.75, range: [-2.8, 2.8] }, 3.3, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [1500, 5000] } }
+
+# The finale: a supermassive black hole ahead of the ship. It does not
+# exist (no pull, no size) until `finale` starts, then grows over the last
+# section: the grid falls into its funnel, the other wells are drawn in
+# and swallowed, and the matter pours in. The picture fades to black at
+# the very end.
+sinks:
+  - id: supermassive
+    pos: [0, 0.4, 0]                       # ahead of the ship, centre of the view
+    strength: { from: finale, curve: 1.5, scale: 14 }   # exactly 0 before the finale
+    radius: { from: finale, range: [0.3, 2.4] }         # how far it reaches (and how wide the grid funnel is)
+    merge: true
+    body:
+      shape: blob
+      size: { from: finale, curve: 1.5, scale: 1.3 }    # 0 = no rim: nothing can merge with it yet
+      color: { hue: 0.08, sat: 0.4, value: 1.0, intensity: { from: finale, range: [0, 3.0] } }
+      sphere: true
+      line_width: 0.05
+      wobble: 0.06
+      wobble_speed: 0.15
+
+spawners:
+  - id: wells
+    on: bass                      # bass events
+    threshold: 0.3                # ignore soft ones
+    cooldown: 1beat               # at most one new well per beat
+    max: 7                        # the engine's limit is 8 sinks; one is kept for `supermassive`
+    lead: 7bars                   # appear 7 bars early...
+    life: 9bars                   # long enough to glide off the bottom of the frame
+    when_full: skip               # never cut short a well that's already on its way
+    make: sink
+    template:
+      # x: a random lane per well. Speed: 3.36 units per 7 bars, matching the grid.
+      # ...and reach the ship (y = -0.35) exactly on the bass note (`arrival` = 1).
+      pos: [{ from: seed, range: [-0.7, 0.7] }, { from: arrival, scale: -3.36, offset: 3.01 }, 0]
+      # No body, no disc: the well is only a dent in the grid plus the
+      # matter it drinks and swirls. Wells drift slowly towards each other
+      # and merge; in the finale they fall into `supermassive`.
+      attract: { sum: [0.006, { from: finale, scale: 0.08 }] }
+      merge: true
+      # Pull: the hit's strength (curve 2: most wells small, strong hits
+      # big). A third of cruise's pull, with 3x `lattice.wells` and
+      # `fluid.dent`: the same dents, but matter is pulled in gently
+      # enough to circle instead of falling straight in. Grows in over the first tenth of its life and eases out over
+      # the last tenth, so wells never pop in or out.
+      strength: { mul: [{ from: strength, curve: 2, range: [0.1, 1.2] }, { from: age, range: [0, 10], clamp: [0, 1] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] }
+      # Reach (and the grid dent's width and depth) also grows with the hit.
+      radius: { from: strength, curve: 3, range: [0.3, 0.7] }
+
+  # Synths / everything else: each hit breathes a warm cloud of embers
+  # ahead, at its own random spot, which then drifts down towards the ship.
+  - id: sparks
+    on: other
+    threshold: 0.2
+    max: 8
+    when_full: replace
+    life: 2bars
+    make: emitter
+    template:
+      pos: [{ from: seed, range: [-1.0, 1.0] }, { sum: [{ from: seed2, range: [0.8, 2.4] }, { from: age, range: [0, -1.0] }] }, 0.02]
+      rate: { from: age, invert: true, curve: 4, range: [0, 1000] }   # a puff that fades
+      matter: ember
+      spread: 360
+      speed: [0.02, 0.12]
+      life: [3, 5]
+
+  # Vocals (rare): a slow swirl opens up, stirring the matter around it.
+  - id: voice-swirls
+    on: vocals
+    threshold: 0.2
+    max: 3
+    when_full: replace
+    life: 4bars
+    make: vortex
+    template:
+      pos: [{ from: seed, range: [-0.6, 0.6] }, { from: age, range: [2.0, -0.5] }, 0]
+      strength: { from: age, invert: true, range: [0, 1.2] }
+      radius: 0.6
+
+fields:
+  # No flow noise on the particles: matter is moved by the fluid alone (the
+  # noise pushes matter off the sheet, which bunched it into lanes).
+  flow: { scale: 2.0, speed: 0.1, strength: 0 }
+  drag: 0.3
+
+lattice:
+  spacing: 0.12
+  color: "#4a78d0"
+  intensity: { sum: [{ from: level, range: [0.2, 0.5] }, { hits: drums, envelope: [0.005, 0.15], range: [0, 0.4] }] }   # flashes on drum hits
+  # Slides one line towards the ship per beat, so the grid seems endless.
+  # The grid is the grid: it stays put; scrolls one line per beat
+  # towards the ship, so the cruising speed follows the tempo.
+  pos: [0, 0, 0]
+  scroll: [0, -1]
+  size: [30, 40]                 # reaches the top edge in landscape AND portrait (portrait sees ~17 units ahead)
+  wave:
+    amplitude: { from: level, range: [0, 0.03] }
+    speed: { from: level, range: [0.2, 0.6] }   # a very slow ripple
+    wavelength: 8
+  wells: 1.5                     # keep equal to fluid.dent
+
+palette:
+  default: ["#02040a", "#1a3a6a", "#d0e4ff"]
+
+render:
+  # Fades to black as the ship falls in (finale 0.7 -> 0.85): black by the
+  # time the camera crosses the rim, so nothing shows from inside the hole.
+  exposure: { mul: [{ from: mix.rms, smooth: 0.3, range: [0.8, 1.3] }, { from: finale, range: [5.67, -1.0], clamp: [0, 1] }] }
+  bloom: { intensity: 0.8, threshold: 1.0 }
+
+post:
+  vignette: 0.35
+  grain: 0.04

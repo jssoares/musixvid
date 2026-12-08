@@ -51,6 +51,9 @@ pub struct GpuFluid {
     pub wind: [f32; 4],
     pub misc: [f32; 4],
     pub flags: [f32; 4],
+    /// x = wells spin the flow, y = matter sinks into the wells' dents,
+    /// z = how high matter floats above the dents, w = unused.
+    pub dents: [f32; 4],
     pub states: [GpuState; MAX_STATES],
     pub changes: [GpuChange; MAX_CHANGES],
 }
@@ -117,6 +120,10 @@ pub fn pack(state: &SceneState, cells: u32, count: u32) -> GpuFluid {
     g.misc = [f.lift, f.ground.unwrap_or(0.0), if f.ground.is_some() { 1.0 } else { 0.0 }, crowd_gain(look, f.size, count)];
     g.flags[2] = 1.0;
     g.flags[3] = f.thickness;
+    // Dents follow the grid, which lies in the x-y plane: only a plane
+    // facing front can follow them.
+    let dent = if f.facing == Facing::Front { f.dent } else { 0.0 };
+    g.dents = [f.spin, dent, f.hover, 0.0];
     g
 }
 
@@ -258,10 +265,10 @@ mod tests {
 
     #[test]
     fn gpu_fluid_layout() {
-        // 8 vec4 header + states + changes, all 16-byte rows.
+        // 9 vec4 header + states + changes, all 16-byte rows.
         assert_eq!(std::mem::size_of::<GpuState>(), 64);
         assert_eq!(std::mem::size_of::<GpuChange>(), 32);
-        assert_eq!(std::mem::size_of::<GpuFluid>(), 8 * 16 + MAX_STATES * 64 + MAX_CHANGES * 32);
+        assert_eq!(std::mem::size_of::<GpuFluid>(), 9 * 16 + MAX_STATES * 64 + MAX_CHANGES * 32);
     }
 
     #[test]

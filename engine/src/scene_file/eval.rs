@@ -115,6 +115,7 @@ fn eval_inner(v: &mut Value, cx: &Ctx) -> f32 {
         Source::SectionIndex => cx.grid.section_index(t).map_or(0.0, |i| i as f32),
         Source::SectionLast => cx.grid.section_last(t),
         Source::SongProgress => cx.grid.song_progress(t),
+        Source::Tempo => cx.grid.beats_per_second(t),
         // The label is used by the `map` operator below.
         Source::Section | Source::Orientation => 0.0,
         Source::Aspect => cx.aspect,

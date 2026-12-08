@@ -54,6 +54,17 @@ pub struct Fluid {
     pub ground: Option<Value>,
     /// How opaque soft matter looks (thin mist .. solid cloud).
     pub thickness: Value,
+    /// How strongly every well also spins the flow around itself (0 = not
+    /// at all: the old look). Bigger, stronger wells spin harder.
+    pub spin: Value,
+    /// Matter sinks into the wells' dents like the grid does (0 = stays on
+    /// the flat plane). Use the same number as `lattice.wells` to make the
+    /// matter lie in the grid's dents. Only for `facing: front`.
+    pub dent: Value,
+    /// With `dent`: how high above the dented sheet matter floats (scene
+    /// units). Each particle gets its own height up to this, so matter is a
+    /// thin layer, not a flat skin.
+    pub hover: Value,
 }
 
 /// A number field with its YAML path set, so cards can save it even when
@@ -80,6 +91,9 @@ impl Default for Fluid {
             lift: v("lift", 0.0),
             ground: None,
             thickness: v("thickness", 1.0),
+            spin: v("spin", 0.0),
+            dent: v("dent", 0.0),
+            hover: v("hover", 0.03),
         }
     }
 }
@@ -107,6 +121,9 @@ impl Fluid {
             ("gusts", &mut self.gusts),
             ("lift", &mut self.lift),
             ("thickness", &mut self.thickness),
+            ("spin", &mut self.spin),
+            ("dent", &mut self.dent),
+            ("hover", &mut self.hover),
         ];
         if let Some(g) = &mut self.ground {
             out.push(("ground", g));
@@ -439,6 +456,9 @@ pub struct FluidFrame {
     pub lift: f32,
     pub ground: Option<f32>,
     pub thickness: f32,
+    pub spin: f32,
+    pub dent: f32,
+    pub hover: f32,
 }
 
 /// One state evaluated for one frame.
@@ -496,6 +516,9 @@ pub(super) fn eval_fluid(f: &mut Fluid, cx: &Ctx) -> FluidFrame {
         lift: e(&mut f.lift),
         ground: f.ground.as_mut().map(e),
         thickness: e(&mut f.thickness).max(0.0),
+        spin: e(&mut f.spin),
+        dent: e(&mut f.dent),
+        hover: e(&mut f.hover).max(0.0),
     }
 }
 

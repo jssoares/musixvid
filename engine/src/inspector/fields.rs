@@ -277,7 +277,7 @@ pub(super) fn binding(ui: &mut Ui, ed: &mut Ed, path: &str, v: &mut Value, origi
 }
 
 /// Source kinds offered in the dropdown (combines can't be switched to).
-pub(super) const KINDS: [&str; 16] = [
+pub(super) const KINDS: [&str; 17] = [
     "signal",
     "hits",
     "pitch",
@@ -290,6 +290,7 @@ pub(super) const KINDS: [&str; 16] = [
     "section_index",
     "section_last",
     "song_progress",
+    "tempo",
     "section",
     "orientation",
     "aspect",
@@ -312,6 +313,7 @@ pub(super) fn kind(s: &Source) -> &'static str {
         Source::SectionIndex => "section_index",
         Source::SectionLast => "section_last",
         Source::SongProgress => "song_progress",
+        Source::Tempo => "tempo",
         Source::Section => "section",
         Source::Orientation => "orientation",
         Source::Aspect => "aspect",
@@ -337,6 +339,7 @@ pub(super) fn new_source(k: &str, ed: &Ed) -> Source {
         "section_index" => Source::SectionIndex,
         "section_last" => Source::SectionLast,
         "song_progress" => Source::SongProgress,
+        "tempo" => Source::Tempo,
         "section" => Source::Section,
         "orientation" => Source::Orientation,
         "aspect" => Source::Aspect,

@@ -313,6 +313,7 @@ fn named_source(s: &str) -> Source {
         "section.index" => Source::SectionIndex,
         "section.last" => Source::SectionLast,
         "song.progress" => Source::SongProgress,
+        "tempo" => Source::Tempo,
         "section" => Source::Section,
         "velocity" => Source::Velocity,
         "orientation" => Source::Orientation,

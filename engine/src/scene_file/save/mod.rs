@@ -244,6 +244,7 @@ pub fn source_name(s: &Source) -> Option<String> {
         Source::SectionIndex => "section.index".into(),
         Source::SectionLast => "section.last".into(),
         Source::SongProgress => "song.progress".into(),
+        Source::Tempo => "tempo".into(),
         Source::Section => "section".into(),
         Source::Velocity => "velocity".into(),
         Source::Orientation => "orientation".into(),

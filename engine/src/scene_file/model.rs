@@ -49,6 +49,8 @@ pub enum Source {
     SectionLast,
     /// 0..1 through the whole track.
     SongProgress,
+    /// Beats per second right now (the tempo / 60), from the beat grid.
+    Tempo,
     /// The section label; only meaningful followed by `map`.
     Section,
     /// The output's orientation label (`portrait`/`landscape`); only with `map`.

@@ -42,6 +42,7 @@ struct FluidParams {
     wind: vec4f,    // xy = steady push, z = gusts, w = emitter push
     misc: vec4f,    // x = lift, y = ground height, z = 1 has ground, w = crowd gain
     flags: vec4f,   // x = states, y = changes, z = 1 fluid runs, w = thickness
+    dents: vec4f,   // x = wells spin the flow, y = matter sinks into the dents, z = hover height
     states: array<MatterState, MAX_STATES>,
     changes: array<Change, MAX_CHANGES>,
 }
@@ -208,7 +209,13 @@ fn nearest_well(pos: vec3f) -> f32 {
     var best = 1e6;
     for (var k = 0u; k < P.sink_count; k++) {
         if (P.sinks[k].pos.w > 0.0) {
-            best = min(best, length(P.sinks[k].pos.xyz - pos));
+            var d = P.sinks[k].pos.xyz - pos;
+            if (F.dents.y != 0.0) {
+                // Matter lying in a dent sits below the well's centre:
+                // measure along the sheet, so depth doesn't count.
+                d.z = 0.0;
+            }
+            best = min(best, length(d));
         }
     }
     return best;
@@ -218,6 +225,21 @@ fn nearest_well(pos: vec3f) -> f32 {
 // so landed matter lies as a shallow layer, not a single line.
 fn ground_at(seed: f32) -> f32 {
     return F.misc.y + 0.04 * fract(seed * 17.3);
+}
+
+// How deep the grid dips at a world position: the same dent the lattice
+// draws under each well (see lattice.wgsl), with `fluid.dent` in place of
+// `lattice.wells`. Positive = down, away from the viewer.
+fn dent_depth(pos: vec3f) -> f32 {
+    var depth = 0.0;
+    for (var k = 0u; k < P.sink_count; k++) {
+        let s = P.sinks[k];
+        let r = max(s.params.x, 1e-3);
+        let d = s.pos.xy - pos.xy;
+        let fall = exp(-dot(d, d) / (r * r));
+        depth += clamp(F.dents.y * s.pos.w, -0.9, 0.9) * fall * r;
+    }
+    return depth;
 }
 
 // The measure a change looks at (ids follow `Condition::ALL`).
@@ -279,6 +301,14 @@ fn step_matter(i: u32, p: ptr<function, Particle>, dt: f32) {
         let q = to_plane((*p).pos) / st.more.w;
         let n = curl(vec3f(q, 7.3), P.flow_time * 3.0, 0.0).xy * st.more.z;
         (*p).pos += (F.axis_u.xyz * n.x + F.axis_v.xyz * n.y) * dt;
+    }
+    if (F.dents.y != 0.0) {
+        // Lie in the grid's dents: each particle floats at its own small
+        // height above the dented sheet, so matter reads as a thin layer
+        // that follows the funnel down. Eased, so it never jumps.
+        let goal = F.centre.z - dent_depth((*p).pos) + F.dents.z * fract((*p).seed * 23.17);
+        (*p).pos.z = mix(goal, (*p).pos.z, exp(-8.0 * dt));
+        (*p).vel.z = 0.0;
     }
     (*p).age += dt;
 
@@ -397,6 +427,22 @@ fn cs_advect(@builtin(global_invocation_id) gid: vec3u) {
         let spin = s.pos.w * sign(dot(s.axis.xyz, normal) + 1e-6);
         let fall = exp(-(r * r) / (s.axis.w * s.axis.w));
         v += vec2f(-d.y, d.x) / r * spin * fall * F.forces.w * dt;
+    }
+    // Wells spin the flow around themselves too (`fluid.spin`), so matter
+    // circles each well instead of only falling in. Stronger wells spin
+    // harder; the spin reaches a bit past the well's radius.
+    if (F.dents.x != 0.0) {
+        for (var k = 0u; k < P.sink_count; k++) {
+            let s = P.sinks[k];
+            if (s.pos.w <= 0.0) {
+                continue;
+            }
+            let d = q - to_plane(s.pos.xyz);
+            let r = length(d) + 1e-4;
+            let reach = 1.5 * max(s.params.x, 0.05);
+            let fall = exp(-(r * r) / (reach * reach));
+            v += vec2f(-d.y, d.x) / r * F.dents.x * s.pos.w * fall * dt;
+        }
     }
     // Emitters blow along their direction while they emit.
     for (var k = 0u; k < P.emitter_count; k++) {
