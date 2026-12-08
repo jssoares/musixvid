@@ -42,6 +42,8 @@ pub struct OverlayData {
     pub centre: [f32; 3],
     /// The user is flying the camera: show the "how to release" hint.
     pub manual_camera: bool,
+    /// Open track: the corner button, and the progress / "drop a track" card.
+    pub track: cards::track::TrackPanel,
 }
 
 pub struct Overlay {
@@ -112,6 +114,7 @@ impl Overlay {
             if data.manual_camera {
                 manual_hint(&ctx);
             }
+            cards::track::track_panel(&ctx, &mut data.track);
         });
         self.state.handle_platform_output(window, output.platform_output);
 

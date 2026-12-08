@@ -20,6 +20,7 @@ mod frame;
 mod input;
 mod scene_io;
 mod setup;
+mod track_io;
 
 pub use frame::tonemap_params;
 pub use setup::{contain_rect, output_aspect};
@@ -49,7 +50,11 @@ use crate::shaders::Shaders;
 use crate::sim_clock::{SimClock, clamp_dt};
 
 pub struct Options {
-    pub bundle: PathBuf,
+    /// The analysis bundle to start with; None opens on the scene alone and
+    /// waits for a track to be dropped.
+    pub bundle: Option<PathBuf>,
+    /// Audio (and .mid) files to open at start, as if dropped on the window.
+    pub open: Vec<PathBuf>,
     pub audio: Option<PathBuf>,
     pub preset: usize,
     /// Benchmark mode: seconds to spend on each preset, uncapped.
@@ -175,6 +180,8 @@ struct Engine {
     bench: Option<Bench>,
 
     output_size: Option<(u32, u32)>,
+    /// Open track: dropped files, the file chooser and the analysis job.
+    open_track: track_io::OpenTrack,
 }
 
 /// What a held mouse button is doing to the camera.

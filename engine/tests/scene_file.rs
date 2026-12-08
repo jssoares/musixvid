@@ -323,6 +323,30 @@ fn example_scenes_validate_and_run() {
     run(example("odin"), &odin_names);
 }
 
+/// Before a track is opened, every example scene must still load and run
+/// (on silence), whatever sounds it listens for.
+#[test]
+fn every_example_scene_runs_with_no_track() {
+    let silent = Analysis::no_track();
+    assert!(!silent.has_track());
+    let names = Names::from_manifest(&silent.manifest);
+    assert!(names.any_name && names.sounds.iter().any(|(id, _)| id == "drums"));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scenes");
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        let (scene, _) = load_scene(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../scenes").join(&name))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mut rt = SceneRuntime::new(scene, &silent).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mut fb = FrameBuilder::default();
+        for i in 0..60 {
+            let f = fb.build(&silent, i as f64 / 60.0, 1.0 / 60.0, true);
+            assert!(rt.evaluate(&f, 16.0 / 9.0).camera.pos.is_finite(), "{name}");
+        }
+    }
+    // A real bundle never accepts unknown names.
+    assert!(!Names::from_manifest(&fixture().manifest).any_name);
+}
+
 #[test]
 fn odin_scene_matches_real_bundle() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../analysis/output/Odin.analysis/manifest.json");

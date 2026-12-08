@@ -25,8 +25,10 @@ def fake_demucs(monkeypatch):
     """Replace Demucs; record which work folders it wrote into."""
     calls = []
 
-    def fake_separate(audio, sample_rate, work_dir):
+    def fake_separate(audio, sample_rate, work_dir, on_progress=None):
         calls.append(work_dir)
+        if on_progress is not None:
+            on_progress(0.5)
         paths = stem_paths(work_dir, "wav")
         for i, path in enumerate(paths.values()):
             write_wav(path, audio * (0.2 + 0.1 * i), sample_rate)
@@ -154,3 +156,24 @@ def test_validate_rejects_bad_beats_and_channels(tmp_path, track, fake_demucs):
 
     edit_manifest(bundle, lambda m: m.pop("beats_per_bar"))
     assert any("beats_per_bar" in p for p in validate_bundle(bundle))
+
+
+def test_progress_lines(tmp_path, track, fake_demucs, capsys):
+    """The engine draws its progress bar from these stdout lines."""
+    from musixvid_analysis.pipeline import progress_line, progress_plan
+
+    plan = progress_plan(["decode", "stems", "load stems", "features", "rhythm", "structure", "events", "write"])
+    assert plan["decode"] == 0
+    assert list(plan.values()) == sorted(plan.values())  # always moving forward
+    assert plan["write"] < 100
+    assert progress_line("load stems", 64) == "PROGRESS load_stems 64"
+    assert progress_line("done", 140) == "PROGRESS done 100"
+
+    run(track, tmp_path / "t.analysis", tmp_path, keep=False)
+    lines = [line.split() for line in capsys.readouterr().out.splitlines() if line.startswith("PROGRESS ")]
+    stages = [stage for _, stage, _ in lines]
+    percents = [int(p) for _, _, p in lines]
+    assert stages[0] == "decode" and "stems" in stages and stages[-1] == "write"
+    assert percents == sorted(percents)
+    # The fake Demucs reported half way: a line inside the stems stage.
+    assert stages.count("stems") == 2

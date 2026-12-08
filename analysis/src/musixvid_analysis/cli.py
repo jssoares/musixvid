@@ -1,6 +1,6 @@
 """Command line entry point.
 
-    musixvid-analyze <audio-file> [-o OUTDIR] [--no-stems] [--keep-stems] [--force] [--tmp-dir DIR]
+    musixvid-analyze <audio-file> [-o OUTDIR] [--name NAME] [--no-stems] [--keep-stems] [--force] [--tmp-dir DIR]
                      [--beat-tracker {beat_this,librosa}] [--tempo {auto,constant,variable}] [--bpm BPM]
                      [--midi FILE] [--midi-offset SECONDS] [--beats-per-bar N] [--grid-offset SECONDS]
     musixvid-analyze validate <bundle-dir>
@@ -37,6 +37,8 @@ def run_analyse(argv: list[str]) -> int:
     parser.add_argument("audio_file", type=Path)
     parser.add_argument("-o", "--outdir", type=Path, default=DEFAULT_OUTPUT_ROOT,
                         help="folder to put <track>.analysis/ in (default: analysis/output/)")
+    parser.add_argument("--name", default=None,
+                        help="name of the bundle folder, without .analysis (default: the audio file's name)")
     parser.add_argument("--no-stems", action="store_true", help="skip Demucs; analyse the mix only")
     parser.add_argument("--keep-stems", action="store_true",
                         help="save the separated stems in the bundle (stems/*.flac); by default they are deleted")
@@ -61,18 +63,21 @@ def run_analyse(argv: list[str]) -> int:
         parser.error("--beats-per-bar must be at least 1")
 
     # Imported here so `validate` and `--help` start fast (torch is slow to import).
-    from .pipeline import TIMINGS, analyse
+    from .pipeline import TIMINGS, analyse, progress_line
     from .validate import validate_bundle
 
     tmp_dir = use_tmp_dir(args.tmp_dir)
     source = args.audio_file.resolve()
-    bundle_dir = args.outdir.resolve() / f"{source.stem}.analysis"
+    bundle_dir = args.outdir.resolve() / f"{args.name or source.stem}.analysis"
     manifest = analyse(source, bundle_dir, use_stems=not args.no_stems,
                        keep_stems_in_bundle=args.keep_stems and not args.no_stems, tmp_dir=tmp_dir, force=args.force,
                        beat_tracker=args.beat_tracker, tempo_mode=args.tempo, bpm_hint=args.bpm,
                        midi_path=args.midi.resolve() if args.midi else None, midi_offset_s=args.midi_offset,
                        beats_per_bar=args.beats_per_bar, grid_offset_s=args.grid_offset)
 
+    # Machine-readable lines for the engine's "Open track" (see pipeline.progress_line).
+    print(progress_line("done", 100))
+    print(f"BUNDLE {bundle_dir}", flush=True)
     print(f"\nWrote {bundle_dir}")
     print(f"tempo {manifest['tempo_bpm']} BPM, {len(manifest['beats_s'])} beats, "
           f"{len(manifest['downbeats_s'])} downbeats, {len(manifest['sections'])} sections")

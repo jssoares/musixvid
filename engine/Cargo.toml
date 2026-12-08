@@ -19,3 +19,4 @@ anyhow = "1"
 saphyr = "0.4"
 glam = "0.34"
 png = "0.18"
+sha2 = "0.10"  # content hash of a dropped track, to find a bundle made from it earlier

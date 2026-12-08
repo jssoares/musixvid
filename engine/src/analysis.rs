@@ -15,6 +15,9 @@ use serde::Deserialize;
 /// The only format version this reader understands.
 pub const FORMAT_VERSION: u32 = 1;
 
+/// Length of the silent clock while no track is open (it loops).
+pub const NO_TRACK_LOOP_S: f64 = 60.0;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
     pub format: String,
@@ -52,6 +55,10 @@ pub struct Manifest {
     /// Present when the analysis used a MIDI file.
     #[serde(default)]
     pub midi: Option<MidiInfo>,
+    /// True only for the stand-in made by `Analysis::no_track` (never read
+    /// from a file): the scene may then name any sound, which stays silent.
+    #[serde(skip)]
+    pub no_track: bool,
 }
 
 /// One entry of the manifest's `voices` list.
@@ -212,6 +219,34 @@ impl Analysis {
         }
 
         Ok(Analysis { dir: dir.to_path_buf(), manifest, signals: Arc::new(signals), events: Arc::new(events) })
+    }
+
+    /// A silent stand-in used before any track is opened: the scene runs on
+    /// its own clock (looping every `NO_TRACK_LOOP_S`) and every sound in it
+    /// reads as silence, so the window shows the scene while it waits.
+    pub fn no_track() -> Analysis {
+        // The usual sounds of a bundle with stems, so the cards' "Reacts to"
+        // lists are not empty while waiting.
+        let voices: Vec<serde_json::Value> = ["mix", "drums", "bass", "vocals", "other"]
+            .iter()
+            .map(|id| serde_json::json!({ "id": id, "source": if *id == "mix" { "mix" } else { "stem" } }))
+            .collect();
+        let manifest = serde_json::json!({
+            "format": "musixvid-analysis",
+            "version": FORMAT_VERSION,
+            "source": { "file": "", "duration_s": NO_TRACK_LOOP_S },
+            "signal_rate_hz": 100.0,
+            "frames": 0,
+            "voices": voices,
+        });
+        let mut manifest: Manifest = serde_json::from_value(manifest).expect("the built-in manifest is valid");
+        manifest.no_track = true;
+        Analysis { dir: PathBuf::new(), manifest, signals: Arc::default(), events: Arc::default() }
+    }
+
+    /// False for the silent stand-in shown before a track is opened.
+    pub fn has_track(&self) -> bool {
+        !self.manifest.no_track
     }
 
     /// The MIDI voices of the bundle, sorted by channel (empty without MIDI).

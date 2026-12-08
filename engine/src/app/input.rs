@@ -40,6 +40,10 @@ impl Engine {
                 WindowEvent::CursorMoved { position, .. } => self.cursor_moved([position.x as f32, position.y as f32]),
                 WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
                 WindowEvent::MouseInput { state: ElementState::Released, .. } => self.drag = None,
+                // Open track: a file dragged over / dropped on the window.
+                WindowEvent::HoveredFile(_) => self.open_track.hovering = true,
+                WindowEvent::HoveredFileCancelled => self.open_track.hovering = false,
+                WindowEvent::DroppedFile(path) => self.open_track.drop_file(path.clone()),
                 _ => {}
             }
         }
