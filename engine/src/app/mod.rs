@@ -196,6 +196,10 @@ struct Engine {
     /// Native Wayland drag-and-drop (winit has none there); None elsewhere.
     #[cfg(target_os = "linux")]
     wayland_drop: Option<crate::wayland_drop::WaylandDrop>,
+    /// When to set up `wayland_drop` (None once done). It must come after
+    /// egui's clipboard: GNOME only talks to the newest one.
+    #[cfg(target_os = "linux")]
+    wayland_drop_at: Option<Instant>,
 }
 
 /// What a held mouse button is doing to the camera.

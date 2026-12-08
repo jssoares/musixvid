@@ -59,6 +59,8 @@ pub struct Overlay {
     pub scene_area: Option<[f32; 4]>,
     /// The on-screen cards (and whether Advanced is open).
     pub cards: Cards,
+    /// Shift/Ctrl/Alt/Super held right now (for `is_paste_key`).
+    modifiers: winit::keyboard::ModifiersState,
 }
 
 impl Overlay {
@@ -74,13 +76,35 @@ impl Overlay {
             Some(device.limits().max_texture_dimension_2d as usize),
         );
         let renderer = egui_wgpu::Renderer::new(device, format, egui_wgpu::RendererOptions::default());
-        Overlay { ctx, state, renderer, visible: true, inspector: Inspector::default(), scene_area: None, cards: Cards::default() }
+        Overlay { ctx, state, renderer, visible: true, inspector: Inspector::default(), scene_area: None, cards: Cards::default(), modifiers: Default::default() }
     }
 
     /// Feed a window event to egui. Returns true if egui used it (e.g. a
     /// click on a button) so the app should ignore it.
     pub fn on_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
+        if let WindowEvent::ModifiersChanged(m) = event {
+            self.modifiers = m.state();
+        }
         self.visible && self.state.on_window_event(window, event).consumed
+    }
+
+    /// Is this key press a paste (Ctrl+V or a Paste key)? Same test egui
+    /// uses; the V is checked by key position too, for non-Latin layouts.
+    pub fn is_paste_key(&self, event: &WindowEvent) -> bool {
+        use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+        let WindowEvent::KeyboardInput { event: key, .. } = event else { return false };
+        if !key.state.is_pressed() {
+            return false;
+        }
+        let ctrl_only = self.modifiers == winit::keyboard::ModifiersState::CONTROL;
+        let v = matches!(&key.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("v"))
+            || key.physical_key == PhysicalKey::Code(KeyCode::KeyV);
+        key.logical_key == Key::Named(NamedKey::Paste) || (ctrl_only && v)
+    }
+
+    /// Give egui pasted text, as if it had read the clipboard itself.
+    pub fn paste(&mut self, text: String) {
+        self.state.egui_input_mut().events.push(egui::Event::Paste(text));
     }
 
     /// Build the UI and record its draw into `target` (on top of what's there).

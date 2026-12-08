@@ -16,6 +16,15 @@
 //! is waiting on the socket, runs our queue's handlers and returns what
 //! happened. The dropped data itself is read from a pipe on a small thread,
 //! because the app that started the drag writes it whenever it gets to it.
+//!
+//! WHEN to create it: GNOME (mutter) sends drag-and-drop AND clipboard
+//! ("selection") events only to the NEWEST data device an app made. egui's
+//! clipboard (smithay-clipboard, on its own thread) makes one too, shortly
+//! after the window opens. So the app creates us about a second after start
+//! (see `poll_wayland_drop`), which makes ours the newest and lets drops
+//! reach us. The cost: egui's clipboard no longer hears about new clipboard
+//! contents, so paste (Ctrl+V) is served from here instead (`paste_text`);
+//! copying out of egui still goes through egui's own clipboard and works.
 
 use std::ffi::OsString;
 use std::io::Read;
@@ -64,6 +73,8 @@ struct State {
     current: Option<WlDataOffer>,
     /// A dropped offer whose data is still being read on a thread.
     receiving: Option<(WlDataOffer, Receiver<std::io::Result<Vec<u8>>>)>,
+    /// What's on the clipboard right now, if it has text (for paste).
+    selection: Option<WlDataOffer>,
     events: Vec<DropEvent>,
 }
 
@@ -110,7 +121,7 @@ impl WaylandDrop {
         // The data device is what the compositor sends drag events to.
         manager.get_data_device(&seat, &qh, ());
         queue.flush().map_err(|e| e.to_string())?;
-        let state = State { surface, current: None, receiving: None, events: Vec::new() };
+        let state = State { surface, current: None, receiving: None, selection: None, events: Vec::new() };
         Ok(WaylandDrop { queue, state, broken: false })
     }
 
@@ -166,6 +177,37 @@ impl WaylandDrop {
         }
         offer.destroy();
         self.state.receiving = None;
+    }
+
+    /// The clipboard's text, for Ctrl+V. Blocks for at most half a second
+    /// while the app that copied it writes it to us. None if the clipboard
+    /// holds no text (or something went wrong).
+    pub fn paste_text(&mut self) -> Option<String> {
+        if self.broken {
+            return None;
+        }
+        // Pick up a clipboard change that may still be waiting on the socket.
+        // (Any drag events read here are kept for the next `poll()`.)
+        if let Some(guard) = self.queue.prepare_read() {
+            let _ = guard.read();
+        }
+        self.queue.dispatch_pending(&mut self.state).ok()?;
+        let offer = self.state.selection.as_ref()?;
+        let mime = text_mime(offer)?;
+        // Same pipe trick as for drops: the other app writes into it.
+        let (mut reader, writer) = std::io::pipe().ok()?;
+        offer.receive(mime, writer.as_fd());
+        drop(writer);
+        self.queue.flush().ok()?;
+        // Read on a thread so a stuck app can't freeze us: wait 0.5 s at most.
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = tx.send(reader.read_to_end(&mut bytes).map(|_| bytes));
+        });
+        let bytes = rx.recv_timeout(std::time::Duration::from_millis(500)).ok()?.ok()?;
+        let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+        (!text.is_empty()).then_some(text)
     }
 
     fn fail(&mut self, error: &str) -> Vec<DropEvent> {
@@ -232,8 +274,20 @@ impl Dispatch<WlDataDevice, ()> for State {
                 }
             }
             wl_data_device::Event::Drop => state.on_drop(),
-            // The clipboard also arrives as offers; we don't use it.
-            wl_data_device::Event::Selection { id: Some(offer) } => offer.destroy(),
+            // The clipboard changed: keep the new offer if it has text, so
+            // Ctrl+V can read it later. The old one is no longer valid.
+            wl_data_device::Event::Selection { id } => {
+                if let Some(old) = state.selection.take() {
+                    old.destroy();
+                }
+                if let Some(offer) = id {
+                    if text_mime(&offer).is_some() {
+                        state.selection = Some(offer);
+                    } else {
+                        offer.destroy();
+                    }
+                }
+            }
             _ => {} // Motion: nothing to do, we accept anywhere in the window.
         }
     }
@@ -254,6 +308,16 @@ impl Dispatch<WlDataOffer, OfferInfo> for State {
             _ => {}
         }
     }
+}
+
+/// The best text format `offer` has, if any (UTF-8 first).
+fn text_mime(offer: &WlDataOffer) -> Option<String> {
+    let info = offer.data::<OfferInfo>()?;
+    let mimes = info.mimes.lock().unwrap();
+    ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
+        .into_iter()
+        .find(|want| mimes.iter().any(|m| m == want))
+        .map(str::to_string)
 }
 
 // Objects whose events we don't need.
