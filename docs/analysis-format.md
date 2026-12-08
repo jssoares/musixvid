@@ -27,6 +27,37 @@ and analyses **those same samples**. The engine plays `audio.flac`, not the orig
 - analysis and playback are sample-aligned. Lossy decoders disagree about encoder delay and
   padding (MP3, AAC), which would otherwise shift every beat by tens of milliseconds.
 
+## Finding a bundle again: the source hash
+
+`source.sha256` is the sha256 of the original audio file (and `midi.sha256` of the MIDI file,
+when one was used). The engine's **Open track** hashes a dropped file and looks through
+`analysis/output/*.analysis/manifest.json` for a bundle with the same hash (and the same MIDI
+hash, or no MIDI if none was dropped). A match is loaded as is, so a track is only analysed
+once, whatever its file is called. Bundles without a hash still load; they are just never
+matched. The field has been written since the first version, so no change to the format was
+needed.
+
+A bundle folder is named after the audio file (`<track-stem>.analysis`). `--name NAME` picks
+another name; the engine uses `<stem>-<first 8 hex digits of the hash>` when the plain name is
+already taken by a different song (every project has a `Master.wav`).
+
+## Progress lines (for programs running the analysis)
+
+While it runs, `musixvid-analyze` prints machine-readable lines on stdout, mixed with its
+normal output:
+
+```
+PROGRESS <stage> <percent>      e.g. PROGRESS stems 38
+BUNDLE <folder>                 once, at the end: where the bundle was written
+```
+
+`<stage>` is one word: `decode`, `stems`, `load_stems`, `features`, `midi`, `rhythm`,
+`structure`, `events`, `write`, then `done` at 100. `<percent>` (0–100) is a rough share of the
+whole run (stage shares come from typical timings; Demucs, the slow part, reports per chunk).
+It only ever goes up. Ignore lines that don't start with `PROGRESS ` or `BUNDLE `.
+Ctrl+C (SIGINT) stops the analysis cleanly: temporary files are removed and any old bundle of
+the same name is left untouched.
+
 ## Time base
 
 - All event times are seconds from the start of the source audio, as JSON numbers.
