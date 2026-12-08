@@ -103,8 +103,10 @@ impl Overlay {
     }
 
     /// Give egui pasted text, as if it had read the clipboard itself.
-    pub fn paste(&mut self, text: String) {
+    /// Returns false when no field is being edited (egui then ignores it).
+    pub fn paste(&mut self, text: String) -> bool {
         self.state.egui_input_mut().events.push(egui::Event::Paste(text));
+        self.ctx.memory(|m| m.focused().is_some())
     }
 
     /// Build the UI and record its draw into `target` (on top of what's there).

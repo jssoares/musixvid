@@ -99,7 +99,9 @@ impl Engine {
             && let Some(wayland_drop) = &mut self.wayland_drop
             && let Some(text) = wayland_drop.paste_text()
         {
-            self.overlay.paste(text);
+            if !self.overlay.paste(text) {
+                println!("paste: nothing to paste into (click a number field to edit it first)");
+            }
             return;
         }
         // The overlay lives on the primary output (index 0).
