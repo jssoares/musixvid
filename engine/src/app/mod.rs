@@ -119,7 +119,18 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(engine) = &mut self.engine {
+            #[cfg(target_os = "linux")]
+            engine.poll_wayland_drop();
             engine.schedule_next_frame(event_loop);
+        }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        // Our drag-and-drop queue lives on winit's Wayland connection, so
+        // let it go while that connection is still open.
+        #[cfg(target_os = "linux")]
+        if let Some(engine) = &mut self.engine {
+            engine.wayland_drop = None;
         }
     }
 }
@@ -182,6 +193,9 @@ struct Engine {
     output_size: Option<(u32, u32)>,
     /// Open track: dropped files, the file chooser and the analysis job.
     open_track: track_io::OpenTrack,
+    /// Native Wayland drag-and-drop (winit has none there); None elsewhere.
+    #[cfg(target_os = "linux")]
+    wayland_drop: Option<crate::wayland_drop::WaylandDrop>,
 }
 
 /// What a held mouse button is doing to the camera.

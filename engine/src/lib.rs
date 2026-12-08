@@ -31,3 +31,5 @@ pub mod sim_clock;
 pub mod snapshot;
 pub mod terrain;
 pub mod track;
+#[cfg(target_os = "linux")]
+pub mod wayland_drop;

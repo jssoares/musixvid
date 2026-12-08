@@ -41,6 +41,9 @@ impl Engine {
             attributes = attributes.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
         }
         let window = Arc::new(event_loop.create_window(attributes).context("creating window")?);
+        // Only does something when the window really is a Wayland window.
+        #[cfg(target_os = "linux")]
+        let wayland_drop = crate::wayland_drop::WaylandDrop::new(&*window);
 
         // Giving wgpu the display connection up front lets it pick the right
         // platform path (Wayland/X11).
@@ -135,6 +138,8 @@ impl Engine {
             last_markers: Vec::new(),
             insp_cache: None,
             open_track: Default::default(),
+            #[cfg(target_os = "linux")]
+            wayland_drop,
         };
         if !options.open.is_empty() {
             engine.open_files(&options.open);

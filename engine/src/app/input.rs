@@ -6,6 +6,27 @@
 use super::*;
 
 impl Engine {
+    /// Drags and drops seen through our own Wayland drag-and-drop code,
+    /// handled exactly like winit's HoveredFile/DroppedFile events below.
+    #[cfg(target_os = "linux")]
+    pub(super) fn poll_wayland_drop(&mut self) {
+        use crate::wayland_drop::DropEvent;
+        let Some(wayland_drop) = &mut self.wayland_drop else { return };
+        for event in wayland_drop.poll() {
+            match event {
+                DropEvent::Hover => {
+                    println!("track: files are being dragged over the window");
+                    self.open_track.hovering = true;
+                }
+                DropEvent::Cancel => self.open_track.hovering = false,
+                DropEvent::File(path) => {
+                    println!("track: file dropped: {}", path.display());
+                    self.open_track.drop_file(path);
+                }
+            }
+        }
+    }
+
     pub(super) fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(index) = self.outputs.iter().position(|o| o.window.id() == id) else {
             return;
@@ -41,9 +62,17 @@ impl Engine {
                 WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
                 WindowEvent::MouseInput { state: ElementState::Released, .. } => self.drag = None,
                 // Open track: a file dragged over / dropped on the window.
-                WindowEvent::HoveredFile(_) => self.open_track.hovering = true,
+                WindowEvent::HoveredFile(path) => {
+                    if !self.open_track.hovering {
+                        println!("track: a file is being dragged over the window: {}", path.display());
+                    }
+                    self.open_track.hovering = true;
+                }
                 WindowEvent::HoveredFileCancelled => self.open_track.hovering = false,
-                WindowEvent::DroppedFile(path) => self.open_track.drop_file(path.clone()),
+                WindowEvent::DroppedFile(path) => {
+                    println!("track: file dropped: {}", path.display());
+                    self.open_track.drop_file(path.clone());
+                }
                 _ => {}
             }
         }

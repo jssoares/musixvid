@@ -1594,10 +1594,12 @@ dependencies = [
  "notify",
  "png",
  "pollster",
+ "raw-window-handle",
  "saphyr",
  "serde",
  "serde_json",
  "sha2",
+ "wayland-client",
  "wgpu",
  "winit",
 ]
