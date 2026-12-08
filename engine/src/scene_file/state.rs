@@ -36,6 +36,8 @@ pub struct EmitterState {
     pub shape: super::model::ParticleShape,
     /// Particles ignore wells, swirls and the wind (see `Emitter::grounded`).
     pub grounded: bool,
+    /// The matter state id its particles start in ("" = none).
+    pub matter: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,4 +272,8 @@ pub struct SceneState {
     pub signals: Vec<(String, f32)>,
     /// Spawned things dropped this frame because a GPU list was full.
     pub dropped: usize,
+    /// `fluid:` this frame (None = the scene has no fluid).
+    pub fluid: Option<super::matter::FluidFrame>,
+    /// `matter:` states and changes this frame.
+    pub matter: super::matter::MatterFrame,
 }

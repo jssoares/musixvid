@@ -235,6 +235,8 @@ pub struct Emitter {
     /// swirls and the wind leave them alone; only `fields` gravity and drag
     /// move them. For things painted on the land (rivers, moss).
     pub grounded: bool,
+    /// The `matter:` state its particles start in (`matter:`, "" = none).
+    pub matter: String,
 }
 
 /// The look of one particle. Fixed per scene (not bindable), because it is
@@ -770,6 +772,10 @@ pub struct Scene {
     pub spawners: Vec<Spawner>,
     /// Held particles that count as mass 1.0 (`absorb_scale:`, default 2000).
     pub absorb_scale: f32,
+    /// The flowing field particles ride in (`fluid:`); None = no fluid.
+    pub fluid: Option<super::matter::Fluid>,
+    /// States particles can be in and the changes between them (`matter:`).
+    pub matter: super::matter::Matter,
 }
 
 /// Per-instance sources, valid only inside `spawners[].template`. They are

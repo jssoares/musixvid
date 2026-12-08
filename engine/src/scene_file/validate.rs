@@ -429,6 +429,11 @@ fn for_each_value(s: &Scene, f: &mut dyn FnMut(&Value, bool)) {
             t.values_mut().iter().for_each(|(_, v)| f(v, false));
         }
     }
+    // `values_mut` wants `&mut`; this runs once per load.
+    if let Some(fl) = &s.fluid {
+        fl.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
+    }
+    s.matter.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
 }
 
 fn pos_line(p: &Position) -> usize {

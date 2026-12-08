@@ -583,7 +583,11 @@ impl SceneRuntime {
         focus.update(frame.dt, &emitters, &sinks, &vortices, &bodies, &bursts);
 
         let signals = scene.signals.iter().map(|(n, _)| (n.clone(), signal_values[n])).collect();
+        let fluid = scene.fluid.as_mut().map(|f| super::matter::eval_fluid(f, &cx));
+        let matter = super::matter::eval_matter(&mut scene.matter, &cx);
         let state = SceneState {
+            fluid,
+            matter,
             emitters,
             sinks,
             vortices,
@@ -776,6 +780,7 @@ fn emitter_state(
         color: hsvi(&mut e.color, cx),
         shape: e.shape,
         grounded: e.grounded,
+        matter: e.matter.clone(),
     }
 }
 
@@ -1148,6 +1153,7 @@ mod tests {
             color: Hsvi::default(),
             shape: ParticleShape::default(),
             grounded: false,
+            matter: String::new(),
         }
     }
 

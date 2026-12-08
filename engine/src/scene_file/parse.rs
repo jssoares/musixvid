@@ -39,7 +39,7 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
     p.check_keys(
         root,
         "",
-        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale"],
+        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale", "fluid", "matter"],
     );
     let signals = match get(root, "signals") {
         Some(n) => p.entries(n, "signals").iter().map(|(k, v)| (k.clone(), p.value(v, &join("signals", k)))).collect(),
@@ -61,6 +61,8 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
         spawners: list(p, root, "spawners", 16, spawner),
         // At least 1, so dividing by it is always safe.
         absorb_scale: get(root, "absorb_scale").map_or(2000.0, |n| p.number(n, "absorb_scale")).max(1.0),
+        fluid: get(root, "fluid").map(|n| super::matter::parse_fluid(p, n)),
+        matter: get(root, "matter").map(|n| super::matter::parse_matter(p, n)).unwrap_or_default(),
     }
 }
 
@@ -286,6 +288,7 @@ fn emitter(p: &mut Parser, node: &Node, path: &str) -> Emitter {
         shape: particle_shape(p, node, path),
         body: body(p, node, path),
         grounded: get(node, "grounded").map(|n| p.boolean(n, &join(path, "grounded"))).unwrap_or(false),
+        matter: get(node, "matter").map(|n| p.text(n, &join(path, "matter"))).unwrap_or_default(),
     };
     numbers(p, node, path, &mut e);
     e

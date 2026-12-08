@@ -68,6 +68,14 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
     value(&mut fl.flow_strength, "fields.flow_strength", f);
     value(&mut fl.drag, "fields.drag", f);
     vec3(&mut fl.gravity, "fields.gravity", f);
+    if let Some(fl) = &mut scene.fluid {
+        for (key, v) in fl.values_mut() {
+            value(v, &format!("fluid.{key}"), f);
+        }
+    }
+    for (path, v) in scene.matter.values_mut() {
+        value(v, &path, f);
+    }
     let r = &mut scene.render;
     value(&mut r.exposure, "render.exposure", f);
     value(&mut r.bloom_intensity, "render.bloom_intensity", f);
