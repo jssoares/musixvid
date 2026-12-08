@@ -389,7 +389,11 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
     let calm = p.sink > 0u || shape_grounded(p.shape);
     let flow = curl(p.pos * P.flow.x, P.flow_time, P.flow.z) * P.flow.y * select(1.0, 0.0, calm);
     // Ride the fluid (fluid.wgsl): it carries particles like a current.
-    let fluid = flow_at(p.pos) * select(carry_of(p), 0.0, calm);
+    // Midpoint step: a plain step drifts outwards in every eddy, which
+    // emptied small round holes into the matter at the eddies' cores.
+    let carry = select(carry_of(p), 0.0, calm);
+    let half = p.pos + flow_at(p.pos) * carry * 0.5 * dt;
+    let fluid = flow_at(half) * carry;
     p.motion = p.vel + flow + fluid;
     p.pos += p.motion * dt;
     if (p.sink == 0u) {

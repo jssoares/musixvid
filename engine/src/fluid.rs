@@ -21,13 +21,14 @@ const CHANNELS: u64 = 6;
 /// the flow is solved.
 const LOOK_PER_CELL: u32 = 1;
 
-/// One matter state (3 x vec4). Matches `MatterState` in fluid.wgsl.
+/// One matter state (4 x vec4). Matches `MatterState` in fluid.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct GpuState {
     pub color: [f32; 4],
     pub look: [f32; 4],
     pub motion: [f32; 4],
+    pub more: [f32; 4],
 }
 
 /// One matter change (2 x vec4). Matches `Change` in fluid.wgsl.
@@ -88,6 +89,7 @@ pub fn pack(state: &SceneState, cells: u32, count: u32) -> GpuFluid {
             color: [s.color[0], s.color[1], s.color[2], s.glow],
             look: [s.size, s.soft, s.carry, s.life],
             motion: [s.gravity, s.lift, s.drag, s.wander],
+            more: [s.gather, 0.0, 0.0, 0.0],
         };
     }
     for (slot, c) in g.changes.iter_mut().zip(&m.changes) {
@@ -163,7 +165,8 @@ impl FluidBuffers {
             vel: storage("fluid velocity", n * 2 * 8, wgpu::BufferUsages::empty()),
             scratch: storage("fluid scratch", n * 3 * 4, wgpu::BufferUsages::empty()),
             accum: storage("matter sums", look_n * CHANNELS * 4, wgpu::BufferUsages::empty()),
-            look: storage("matter look", look_n * 2 * 16, wgpu::BufferUsages::empty()),
+            // Two look layers + the row-blurred sums (3 vec4 per cell).
+            look: storage("matter look", look_n * 5 * 16, wgpu::BufferUsages::empty()),
         }
     }
 
@@ -184,6 +187,7 @@ pub struct FluidPipelines {
     pub jacobi_ab: wgpu::ComputePipeline,
     pub jacobi_ba: wgpu::ComputePipeline,
     pub project: wgpu::ComputePipeline,
+    pub blur_rows: wgpu::ComputePipeline,
     pub resolve: wgpu::ComputePipeline,
 }
 
@@ -207,6 +211,7 @@ impl FluidPipelines {
             jacobi_ab: make("cs_jacobi_ab"),
             jacobi_ba: make("cs_jacobi_ba"),
             project: make("cs_project"),
+            blur_rows: make("cs_blur_rows"),
             resolve: make("cs_resolve"),
         }
     }
@@ -230,8 +235,10 @@ impl FluidPipelines {
 
     /// Record the look resolve (after the particles added their matter).
     pub fn encode_resolve(&self, pass: &mut wgpu::ComputePass, look: [u32; 2]) {
-        pass.set_pipeline(&self.resolve);
-        pass.dispatch_workgroups(look[0].div_ceil(8), look[1].div_ceil(8), 1);
+        for pipe in [&self.blur_rows, &self.resolve] {
+            pass.set_pipeline(pipe);
+            pass.dispatch_workgroups(look[0].div_ceil(8), look[1].div_ceil(8), 1);
+        }
     }
 }
 
@@ -252,9 +259,9 @@ mod tests {
     #[test]
     fn gpu_fluid_layout() {
         // 8 vec4 header + states + changes, all 16-byte rows.
-        assert_eq!(std::mem::size_of::<GpuState>(), 48);
+        assert_eq!(std::mem::size_of::<GpuState>(), 64);
         assert_eq!(std::mem::size_of::<GpuChange>(), 32);
-        assert_eq!(std::mem::size_of::<GpuFluid>(), 8 * 16 + MAX_STATES * 48 + MAX_CHANGES * 32);
+        assert_eq!(std::mem::size_of::<GpuFluid>(), 8 * 16 + MAX_STATES * 64 + MAX_CHANGES * 32);
     }
 
     #[test]

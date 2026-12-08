@@ -138,6 +138,9 @@ pub struct MatterState {
     pub life: Value,
     /// Random wandering (scene units / s): spreads matter into soft masses.
     pub wander: Value,
+    /// Pull towards where the matter is more crowded (scene units / s²):
+    /// it gathers into separate masses with gaps between them.
+    pub gather: Value,
 }
 
 impl MatterState {
@@ -156,10 +159,11 @@ impl MatterState {
             drag: v("drag", 0.0),
             life: v("life", 0.0),
             wander: v("wander", 0.0),
+            gather: v("gather", 0.0),
         }
     }
 
-    pub fn values_mut(&mut self) -> [(&'static str, &mut Value); 9] {
+    pub fn values_mut(&mut self) -> [(&'static str, &mut Value); 10] {
         [
             ("glow", &mut self.glow),
             ("size", &mut self.size),
@@ -170,6 +174,7 @@ impl MatterState {
             ("drag", &mut self.drag),
             ("life", &mut self.life),
             ("wander", &mut self.wander),
+            ("gather", &mut self.gather),
         ]
     }
 }
@@ -434,6 +439,7 @@ pub struct StateFrame {
     pub drag: f32,
     pub life: f32,
     pub wander: f32,
+    pub gather: f32,
 }
 
 /// One change evaluated for one frame (states as indices).
@@ -489,6 +495,7 @@ pub(super) fn eval_matter(m: &mut Matter, cx: &Ctx) -> MatterFrame {
             drag: eval(&mut s.drag, cx).max(0.0),
             life: eval(&mut s.life, cx).max(0.0),
             wander: eval(&mut s.wander, cx).max(0.0),
+            gather: eval(&mut s.gather, cx),
         });
     }
     let states = &m.states;

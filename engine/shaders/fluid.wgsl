@@ -23,6 +23,7 @@ struct MatterState {
     color: vec4f,   // rgb, w = glow
     look: vec4f,    // x = size, y = soft, z = carry, w = life (0 = keep)
     motion: vec4f,  // x = gravity, y = lift, z = drag, w = wander
+    more: vec4f,    // x = gather
 }
 
 // Must match `GpuChange` in src/fluid.rs.
@@ -142,6 +143,14 @@ fn crowd_at(pos: vec3f) -> f32 {
     }
     return look[n_look().x * n_look().y + u32(k)].y;
 }
+// The same, blurred wide (a few cells): the large-scale shape of the matter.
+fn crowd_wide_at(pos: vec3f) -> f32 {
+    let k = look_index(pos);
+    if (k < 0) {
+        return 0.0;
+    }
+    return look[n_look().x * n_look().y + u32(k)].z;
+}
 
 // ------------------------------------------------------------- matter ---
 
@@ -205,6 +214,12 @@ fn nearest_well(pos: vec3f) -> f32 {
     return best;
 }
 
+// Where this particle rests on the ground: each at its own small height,
+// so landed matter lies as a shallow layer, not a single line.
+fn ground_at(seed: f32) -> f32 {
+    return F.misc.y + 0.04 * fract(seed * 17.3);
+}
+
 // The measure a change looks at (ids follow `Condition::ALL`).
 fn measure(kind: u32, p: Particle) -> f32 {
     switch kind {
@@ -213,7 +228,7 @@ fn measure(kind: u32, p: Particle) -> f32 {
         case 2u: { return p.age; }
         case 3u: { return crowd_at(p.pos); }
         case 4u: { return nearest_well(p.pos); }
-        case 5u: { return select(1e6, p.pos.y - F.misc.y, F.misc.z > 0.5); }
+        case 5u: { return select(1e6, p.pos.y - ground_at(p.seed), F.misc.z > 0.5); }
         default: { return 1.0; }
     }
 }
@@ -235,12 +250,37 @@ fn step_matter(i: u32, p: ptr<function, Particle>, dt: f32) {
         let kick = vec2f(cos(a), sin(a)) * st.motion.w * sqrt(dt) * 4.0;
         (*p).vel += F.axis_u.xyz * kick.x + F.axis_v.xyz * kick.y;
     }
+    if (st.more.x != 0.0) {
+        // Gather: move up the slope of log(crowd), so matter drifts towards
+        // where there is more of it, whatever the overall amount. Thin
+        // patches empty into dense ones: separate masses with gaps.
+        // Measured over a large distance on the wide crowd: measured finely,
+        // matter clumps into many tiny beads instead of a few big masses.
+        let h = 8.0 * cell_size();
+        let here = crowd_at((*p).pos);
+        let u = F.axis_u.xyz * h;
+        let v = F.axis_v.xyz * h;
+        let gu = log(crowd_wide_at((*p).pos + u) + 0.05) - log(crowd_wide_at((*p).pos - u) + 0.05);
+        let gv = log(crowd_wide_at((*p).pos + v) + 0.05) - log(crowd_wide_at((*p).pos - v) + 0.05);
+        let g = vec2f(gu, gv) / (2.0 * h);
+        // Capped, so the edge of a mass doesn't fling matter.
+        // It stops once the matter is crowded (crowd ~1), so masses stay
+        // soft volumes instead of collapsing into points.
+        let full = 1.0 - smoothstep(0.2, 0.8, here);
+        let pull = g * min(1.0, 4.0 / max(length(g), 1e-4)) * st.more.x * full;
+        (*p).vel += (F.axis_u.xyz * pull.x + F.axis_v.xyz * pull.y) * dt;
+    }
     (*p).age += dt;
 
-    if (F.misc.z > 0.5 && (*p).pos.y < F.misc.y) {
+    if (F.misc.z > 0.5 && (*p).pos.y < ground_at((*p).seed) && st.motion.x <= st.motion.y) {
+        // Matter that doesn't fall (vapour, cloud) bounces off the ground
+        // instead of lying on it.
+        (*p).pos.y = ground_at((*p).seed);
+        (*p).vel.y = abs((*p).vel.y);
+    } else if (F.misc.z > 0.5 && (*p).pos.y < ground_at((*p).seed)) {
         // Landed: stay on the ground. The fall's speed turns sideways, so
         // matter splashes and runs off instead of stacking up.
-        (*p).pos.y = F.misc.y;
+        (*p).pos.y = ground_at((*p).seed);
         let fall = max(-(*p).vel.y, 0.0);
         let side = select(-1.0, 1.0, fract((*p).seed * 31.7) > 0.5);
         (*p).vel.y = 0.0;
@@ -483,6 +523,50 @@ fn sum_at(c: vec2i, ch: u32) -> f32 {
     let k = clamp(c, vec2i(0), n - 1);
     return f32(atomicLoad(&accum[u32(k.y * n.x + k.x) * CHANNELS + ch]));
 }
+
+// Taps each side of the wide blur.
+const WIDE_R: i32 = 8;
+// Gaussian weight of a tap `d` cells away (sums to ~1 over the taps).
+fn blur_weight(d: i32, sigma: f32) -> f32 {
+    return exp(-f32(d * d) / (2.0 * sigma * sigma)) / (2.5066283 * sigma);
+}
+// The row-blurred sums live after the look's two layers in `look`: per cell
+// 3 vec4s = 6 channels x (narrow, wide).
+fn rows_index(c: vec2i) -> u32 {
+    let n = vec2i(n_look());
+    let k = clamp(c, vec2i(0), n - 1);
+    return u32(k.y * n.x + k.x);
+}
+fn rows_at(k: u32, ch: u32) -> vec2f {
+    let v = look[2u * total_look() + k * 3u + ch / 2u];
+    return select(v.xy, v.zw, ch % 2u == 1u);
+}
+fn total_look() -> u32 {
+    return n_look().x * n_look().y;
+}
+
+// 7a. Blur the matter sums along rows (narrow and wide).
+@compute @workgroup_size(8, 8)
+fn cs_blur_rows(@builtin(global_invocation_id) gid: vec3u) {
+    let c = vec2i(gid.xy);
+    let n = vec2i(n_look());
+    if (any(c >= n)) {
+        return;
+    }
+    var out = array<vec2f, 6>(vec2f(0.0), vec2f(0.0), vec2f(0.0), vec2f(0.0), vec2f(0.0), vec2f(0.0));
+    for (var d = -WIDE_R; d <= WIDE_R; d++) {
+        let wn = blur_weight(d, 1.0);
+        let ww = blur_weight(d, 3.0);
+        for (var ch = 0u; ch < CHANNELS; ch++) {
+            let x = sum_at(c + vec2i(d, 0), ch);
+            out[ch] += vec2f(wn, ww) * x;
+        }
+    }
+    let base = 2u * total_look() + u32(c.y * n.x + c.x) * 3u;
+    for (var i = 0u; i < 3u; i++) {
+        look[base + i] = vec4f(out[2u * i], out[2u * i + 1u]);
+    }
+}
 @compute @workgroup_size(8, 8)
 fn cs_resolve(@builtin(global_invocation_id) gid: vec3u) {
     let c = vec2i(gid.xy);
@@ -490,24 +574,35 @@ fn cs_resolve(@builtin(global_invocation_id) gid: vec3u) {
     if (any(c >= n)) {
         return;
     }
-    // A 5 x 5 binomial blur (1 4 6 4 1 per side), so a few particles per
-    // cell still read as one smooth mass, not grain.
-    let wts = array<f32, 5>(1.0, 4.0, 6.0, 4.0, 1.0);
+    // Separable blurs, the rows done by cs_blur_rows: a narrow one (sigma
+    // 1 cell) and a wide one (sigma 3). Thin matter has few particles per
+    // cell and takes the wide one, so it is smooth, not grainy; dense
+    // matter keeps the narrow one's detail.
     var sums = array<f32, 6>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    for (var dy = -2; dy <= 2; dy++) {
-        for (var dx = -2; dx <= 2; dx++) {
-            let w = wts[dx + 2] * wts[dy + 2] / 256.0;
-            for (var ch = 0u; ch < CHANNELS; ch++) {
-                sums[ch] += w * sum_at(c + vec2i(dx, dy), ch);
-            }
+    var wide = array<f32, 6>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    for (var d = -WIDE_R; d <= WIDE_R; d++) {
+        let k = rows_index(c + vec2i(0, d));
+        let wn = blur_weight(d, 1.0);
+        let ww = blur_weight(d, 3.0);
+        for (var ch = 0u; ch < CHANNELS; ch++) {
+            let r = rows_at(k, ch);
+            sums[ch] += wn * r.x;
+            wide[ch] += ww * r.y;
         }
     }
     let gain = F.misc.w / FIXED;
+    // Thickness as fs_plane sees it: below about 1 it is thin haze.
+    let dense = smoothstep(0.2, 1.2, sums[1] * gain * F.flags.w * 4.0);
+    // The wide crowd is kept as well: `gather` follows its slope.
+    let crowd_wide = wide[0] * gain;
+    for (var ch = 0u; ch < CHANNELS; ch++) {
+        sums[ch] = mix(wide[ch], sums[ch], dense);
+    }
     let soft = sums[1];
     let k = u32(c.y * n.x + c.x);
     let colour = select(vec4f(0.0), vec4f(sums[2], sums[3], sums[4], sums[5]) / soft, soft > 0.0);
     look[k] = colour;
-    look[u32(n.x * n.y) + k] = vec4f(soft * gain, sums[0] * gain, 0.0, 0.0);
+    look[u32(n.x * n.y) + k] = vec4f(soft * gain, sums[0] * gain, crowd_wide, 0.0);
 }
 
 // ------------------------------------------------------- matter drawing ---
@@ -557,19 +652,25 @@ fn fs_plane(in: PlaneOut) -> @location(0) vec4f {
     let k = F.flags.w * 4.0;
     // Smooth but definite edges: thin haze stays clear, then it closes in.
     let cover = smoothstep(0.05, 0.75, 1.0 - exp(-t * k));
-    // Fade out towards the plane's border, so its rectangle never shows.
-    let uv = in.q / plane_size();
-    let border = smoothstep(0.0, 0.06, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+    // Fade out well before the plane's border along a rounded outline
+    // (a superellipse), so neither its edges nor its corners ever show.
+    let e = abs(in.q / plane_size() * 2.0 - 1.0);
+    let e2 = e * e;
+    let round = sqrt(sqrt(e2.x * e2.x + e2.y * e2.y));
+    let border = 1.0 - smoothstep(0.55, 0.95, round);
     let faded = cover * border;
     // Surface slope from neighbouring thickness (two cells apart, smoother).
     let dx = look_at(in.q + vec2f(2.0 * cell.x, 0.0), 1u).x - look_at(in.q - vec2f(2.0 * cell.x, 0.0), 1u).x;
     let dy = look_at(in.q + vec2f(0.0, 2.0 * cell.y), 1u).x - look_at(in.q - vec2f(0.0, 2.0 * cell.y), 1u).x;
-    let normal = normalize(vec3f(-dx * k, -dy * k, 1.0));
+    // The slope is capped: a thin band of thick matter (water on the ground)
+    // would otherwise shade like a glass tube.
+    let slope = vec2f(dx, dy) * k;
+    let normal = normalize(vec3f(-slope * min(1.0, 0.5 / max(length(slope), 1e-4)), 1.0));
     // Light from up the plane and a little in front.
     let light = normalize(vec3f(-0.3, 0.8, 0.6));
-    let lit = 0.45 + 0.75 * max(dot(normal, light), 0.0);
+    let lit = 0.55 + 0.6 * max(dot(normal, light), 0.0);
     // Thick parts are darker inside (light is scattered away before it gets out).
-    let inner = mix(1.0, 0.55, smoothstep(0.5, 4.0, t * k));
+    let inner = mix(1.0, 0.8, smoothstep(0.5, 4.0, t * k));
     let glow = colour.w;
     let albedo = colour.rgb * lit * inner;
     let rgb = (albedo + colour.rgb * glow) * faded;
