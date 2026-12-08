@@ -561,6 +561,9 @@ emitters:
         assert!(parse_scene(bad, "t").is_err());
         let bad_when = "matter: { states: [{ id: a }], changes: [{ from: a, to: a, when: moon }] }";
         assert!(parse_scene(bad_when, "t").is_err());
+        let bad_emitter = "matter: { states: [{ id: a }] }\nemitters: [{ id: e, pos: [0, 0, 0], matter: b }]";
+        let err = parse_scene(bad_emitter, "t").expect_err("unknown emitter state is an error").to_string();
+        assert!(err.contains("not a state"), "{err}");
     }
 
     #[test]

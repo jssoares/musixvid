@@ -510,7 +510,11 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // Behind a perspective camera, or hidden behind a solid ball (so the far
     // side of an accretion disc goes behind its black hole): emit a
     // degenerate, off-screen quad.
-    if (clip.w <= 1e-4 || behind_ball(p.pos, clip)) {
+    let fade = smoothstep(0.0, 0.2, p.life) * (1.0 - smoothstep(0.95, 1.0, p.life));
+    let alive = select(0.0, 1.0, p.seed > 0.0);
+    // Invisible quads (dead, or matter drawn only as the soft mass) are
+    // skipped: rasterising them cost most of the frame in overdraw.
+    if (clip.w <= 1e-4 || fade * alive * dots <= 0.0 || behind_ball(p.pos, clip)) {
         out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
         out.color = vec3f(0.0);
         return out;
@@ -558,8 +562,6 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // Depth (z / w) is kept so the near/far planes still clip.
     out.clip = vec4f(ndc, clip.z / clip.w, 1.0);
 
-    let fade = smoothstep(0.0, 0.2, p.life) * (1.0 - smoothstep(0.95, 1.0, p.life));
-    let alive = select(0.0, 1.0, p.seed > 0.0);
     // Faster particles glow hotter; stretched quads are dimmed so a streak
     // carries the same energy as a dot.
     let weight = P.gravity.w * (1.0 + speed * 1.5) * (size / length_along) * fade * alive * dots;

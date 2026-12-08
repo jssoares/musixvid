@@ -45,7 +45,7 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
         Some(n) => p.entries(n, "signals").iter().map(|(k, v)| (k.clone(), p.value(v, &join("signals", k)))).collect(),
         None => Vec::new(),
     };
-    Scene {
+    let scene = Scene {
         file: p.file.clone(),
         camera: camera(p, get(root, "camera")),
         depth: depth(p, get(root, "depth")),
@@ -63,6 +63,27 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
         absorb_scale: get(root, "absorb_scale").map_or(2000.0, |n| p.number(n, "absorb_scale")).max(1.0),
         fluid: get(root, "fluid").map(|n| super::matter::parse_fluid(p, n)),
         matter: get(root, "matter").map(|n| super::matter::parse_matter(p, n)).unwrap_or_default(),
+    };
+    check_emitter_matter(p, root, &scene);
+    scene
+}
+
+/// An emitter's `matter:` must name a state from `matter.states`; otherwise
+/// its particles would quietly have no state at all.
+fn check_emitter_matter(p: &mut Parser, root: &Node, scene: &Scene) {
+    let Some(Kind::Seq(items)) = get(root, "emitters").map(|n| &n.kind) else { return };
+    for (i, (node, e)) in items.iter().zip(&scene.emitters).enumerate() {
+        if e.matter.is_empty() || scene.matter.index(&e.matter).is_some() {
+            continue;
+        }
+        let at = get(node, "matter").unwrap_or(node);
+        let known: Vec<&str> = scene.matter.states.iter().map(|s| s.id.as_str()).collect();
+        let msg = if known.is_empty() {
+            format!("emitter matter `{}`: there is no `matter:` block with states", e.matter)
+        } else {
+            format!("emitter matter `{}` is not a state; the states are: {}", e.matter, known.join(", "))
+        };
+        p.error(at, &format!("emitters[{i}].matter"), msg);
     }
 }
 
