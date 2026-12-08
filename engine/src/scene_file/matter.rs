@@ -36,7 +36,7 @@ pub struct Fluid {
     pub carry: Value,
     /// Vorticity confinement: keeps small curls spinning instead of fading.
     pub curl: Value,
-    /// How fast the flow calms down by itself (per second).
+    /// How fast the flow settles back to the wind (per second).
     pub calm: Value,
     /// How strongly wells drain the flow towards them.
     pub wells: Value,
@@ -44,9 +44,9 @@ pub struct Fluid {
     pub swirls: Value,
     /// How strongly emitters blow into the flow.
     pub push: Value,
-    /// A steady push across the plane (its x, y).
+    /// The breeze the flow settles to (speed along the plane's x, y).
     pub wind: [Value; 2],
-    /// Gusts: the scene's `fields.flow` noise blown into the flow.
+    /// Gusts: how fast the scene's `fields.flow` noise blows (added to the wind).
     pub gusts: Value,
     /// Crowded matter rises (+) or sinks (-), which makes it billow.
     pub lift: Value,
@@ -136,6 +136,8 @@ pub struct MatterState {
     pub drag: Value,
     /// Seconds it lives once it reaches this state (0 = keeps its time).
     pub life: Value,
+    /// Random wandering (scene units / s): spreads matter into soft masses.
+    pub wander: Value,
 }
 
 impl MatterState {
@@ -153,10 +155,11 @@ impl MatterState {
             lift: v("lift", 0.0),
             drag: v("drag", 0.0),
             life: v("life", 0.0),
+            wander: v("wander", 0.0),
         }
     }
 
-    pub fn values_mut(&mut self) -> [(&'static str, &mut Value); 8] {
+    pub fn values_mut(&mut self) -> [(&'static str, &mut Value); 9] {
         [
             ("glow", &mut self.glow),
             ("size", &mut self.size),
@@ -166,6 +169,7 @@ impl MatterState {
             ("lift", &mut self.lift),
             ("drag", &mut self.drag),
             ("life", &mut self.life),
+            ("wander", &mut self.wander),
         ]
     }
 }
@@ -429,6 +433,7 @@ pub struct StateFrame {
     pub lift: f32,
     pub drag: f32,
     pub life: f32,
+    pub wander: f32,
 }
 
 /// One change evaluated for one frame (states as indices).
@@ -465,7 +470,7 @@ pub(super) fn eval_fluid(f: &mut Fluid, cx: &Ctx) -> FluidFrame {
         wind: [e(&mut f.wind[0]), e(&mut f.wind[1])],
         gusts: e(&mut f.gusts),
         lift: e(&mut f.lift),
-        ground: f.ground.as_mut().map(&mut e),
+        ground: f.ground.as_mut().map(e),
         thickness: e(&mut f.thickness).max(0.0),
     }
 }
@@ -483,6 +488,7 @@ pub(super) fn eval_matter(m: &mut Matter, cx: &Ctx) -> MatterFrame {
             lift: eval(&mut s.lift, cx),
             drag: eval(&mut s.drag, cx).max(0.0),
             life: eval(&mut s.life, cx).max(0.0),
+            wander: eval(&mut s.wander, cx).max(0.0),
         });
     }
     let states = &m.states;

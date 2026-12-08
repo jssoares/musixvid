@@ -19,7 +19,7 @@ pub const JACOBI_ITERATIONS: u32 = 20;
 const CHANNELS: u64 = 6;
 /// Look cells per flow cell along each side: the look is drawn finer than
 /// the flow is solved.
-const LOOK_PER_CELL: u32 = 2;
+const LOOK_PER_CELL: u32 = 1;
 
 /// One matter state (3 x vec4). Matches `MatterState` in fluid.wgsl.
 #[repr(C)]
@@ -87,7 +87,7 @@ pub fn pack(state: &SceneState, cells: u32, count: u32) -> GpuFluid {
         *slot = GpuState {
             color: [s.color[0], s.color[1], s.color[2], s.glow],
             look: [s.size, s.soft, s.carry, s.life],
-            motion: [s.gravity, s.lift, s.drag, 0.0],
+            motion: [s.gravity, s.lift, s.drag, s.wander],
         };
     }
     for (slot, c) in g.changes.iter_mut().zip(&m.changes) {

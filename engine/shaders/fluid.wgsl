@@ -22,7 +22,7 @@ const CHANNELS: u32 = 6u;
 struct MatterState {
     color: vec4f,   // rgb, w = glow
     look: vec4f,    // x = size, y = soft, z = carry, w = life (0 = keep)
-    motion: vec4f,  // x = gravity, y = lift, z = drag
+    motion: vec4f,  // x = gravity, y = lift, z = drag, w = wander
 }
 
 // Must match `GpuChange` in src/fluid.rs.
@@ -115,11 +115,12 @@ fn flow_at(pos: vec3f) -> vec3f {
     if (!flow_on()) {
         return vec3f(0.0);
     }
+    // Just off the plane the edge's flow still carries (fading out), so
+    // matter blown off an edge keeps going instead of piling up there.
     let q = to_plane(pos);
-    if (!inside_plane(q)) {
-        return vec3f(0.0);
-    }
-    let v = sample_vel(q, 0u);
+    let edge = clamp(q, vec2f(0.0), plane_size());
+    let fade = exp(-length(q - edge) / (0.1 * F.axis_u.w));
+    let v = sample_vel(edge, 0u) * fade;
     return F.axis_u.xyz * v.x + F.axis_v.xyz * v.y;
 }
 
@@ -227,6 +228,13 @@ fn step_matter(i: u32, p: ptr<function, Particle>, dt: f32) {
     let st = state_slot(s);
     (*p).vel.y += (st.motion.y - st.motion.x) * dt;
     (*p).vel *= exp(-st.motion.z * dt);
+    if (st.motion.w > 0.0) {
+        // Wander: small random kicks along the plane (a random walk), which
+        // spreads thin threads of matter into soft volumes.
+        let a = rand(i, P.frame_seed + 21.0) * 6.2831853;
+        let kick = vec2f(cos(a), sin(a)) * st.motion.w * sqrt(dt) * 4.0;
+        (*p).vel += F.axis_u.xyz * kick.x + F.axis_v.xyz * kick.y;
+    }
     (*p).age += dt;
 
     if (F.misc.z > 0.5 && (*p).pos.y < F.misc.y) {
@@ -351,15 +359,17 @@ fn cs_advect(@builtin(global_invocation_id) gid: vec3u) {
         let speed = 0.5 * (e.speed_life.x + e.speed_life.y) * (1.0 + e.burst.y);
         v += dir_on_plane(e.dir.xyz) * speed * fall * F.wind.w * 10.0 * dt;
     }
-    // Wind, gusts (the scene's flow noise) and crowded matter rising.
-    v += F.wind.xy * dt;
-    if (F.wind.z != 0.0) {
-        v += dir_on_plane(curl(world * P.flow.x, P.flow_time, 0.0)) * F.wind.z * dt;
-    }
+    // Crowded matter rises (warm air): this is what makes clouds billow.
     if (F.misc.x != 0.0) {
         v += dir_on_plane(vec3f(0.0, 1.0, 0.0)) * F.misc.x * crowd_at(world) * dt;
     }
-    v *= exp(-F.forces.y * dt);
+    // Calm: the flow settles back towards the wind plus its gusts (the
+    // scene's flow noise), so the wind sets a speed, not an endless push.
+    var breeze = F.wind.xy;
+    if (F.wind.z != 0.0) {
+        breeze += dir_on_plane(curl(world * P.flow.x, P.flow_time, 0.0)) * F.wind.z;
+    }
+    v = mix(breeze, v, exp(-F.forces.y * dt));
     vel[total_cells() + cell_index(c)] = v;
 }
 
@@ -480,11 +490,13 @@ fn cs_resolve(@builtin(global_invocation_id) gid: vec3u) {
     if (any(c >= n)) {
         return;
     }
-    // A 3 x 3 tent blur: weights 1 2 1 / 2 4 2 / 1 2 1.
+    // A 5 x 5 binomial blur (1 4 6 4 1 per side), so a few particles per
+    // cell still read as one smooth mass, not grain.
+    let wts = array<f32, 5>(1.0, 4.0, 6.0, 4.0, 1.0);
     var sums = array<f32, 6>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    for (var dy = -1; dy <= 1; dy++) {
-        for (var dx = -1; dx <= 1; dx++) {
-            let w = f32((2 - abs(dx)) * (2 - abs(dy))) / 16.0;
+    for (var dy = -2; dy <= 2; dy++) {
+        for (var dx = -2; dx <= 2; dx++) {
+            let w = wts[dx + 2] * wts[dy + 2] / 256.0;
             for (var ch = 0u; ch < CHANNELS; ch++) {
                 sums[ch] += w * sum_at(c + vec2i(dx, dy), ch);
             }
@@ -542,8 +554,13 @@ fn fs_plane(in: PlaneOut) -> @location(0) vec4f {
         discard;
     }
     let colour = look_at(in.q, 0u);
-    let k = F.flags.w * 1.5;
-    let cover = smoothstep(0.0, 1.0, 1.0 - exp(-t * k));
+    let k = F.flags.w * 4.0;
+    // Smooth but definite edges: thin haze stays clear, then it closes in.
+    let cover = smoothstep(0.05, 0.75, 1.0 - exp(-t * k));
+    // Fade out towards the plane's border, so its rectangle never shows.
+    let uv = in.q / plane_size();
+    let border = smoothstep(0.0, 0.06, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+    let faded = cover * border;
     // Surface slope from neighbouring thickness (two cells apart, smoother).
     let dx = look_at(in.q + vec2f(2.0 * cell.x, 0.0), 1u).x - look_at(in.q - vec2f(2.0 * cell.x, 0.0), 1u).x;
     let dy = look_at(in.q + vec2f(0.0, 2.0 * cell.y), 1u).x - look_at(in.q - vec2f(0.0, 2.0 * cell.y), 1u).x;
@@ -555,8 +572,8 @@ fn fs_plane(in: PlaneOut) -> @location(0) vec4f {
     let inner = mix(1.0, 0.55, smoothstep(0.5, 4.0, t * k));
     let glow = colour.w;
     let albedo = colour.rgb * lit * inner;
-    let rgb = (albedo + colour.rgb * glow) * cover;
+    let rgb = (albedo + colour.rgb * glow) * faded;
     // Glowing matter mostly adds light; plain matter hides what's behind.
-    let alpha = cover / (1.0 + glow);
+    let alpha = faded / (1.0 + glow);
     return vec4f(rgb, alpha);
 }

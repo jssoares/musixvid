@@ -1,0 +1,99 @@
+# Rain made from a flow, not from shapes.
+#
+# Vapour rises off the sea, is carried by the fluid (fluid:), gathers where
+# it is high or crowded into clouds, rains out when the bass hits or when a
+# cloud gets too dense, lands on the ground and runs off as water.
+# There is no cloud shape anywhere: clouds are where the vapour piles up.
+#
+# How the music drives it (generic voices, so it runs on any track):
+#   mix     -> the sun: how much vapour rises
+#   bass    -> rain: each bass hit makes part of every cloud let go
+#   other   -> gusts: the flow gets stirred
+#   vocals  -> a slow swirl that rolls the clouds
+#   mix.pan -> the wind leans left / right
+
+camera:
+  projection: perspective
+  # Straight on, swinging gently from side to side (no rolls).
+  pos: [{ lfo: sine, period: 16bars, range: [-0.5, 0.5] }, { lfo: sine, period: 24bars, range: [0.0, 0.3] }, 3.3]
+  target: [0, 0.05, 0]
+  fov: 50
+
+fluid:
+  facing: front
+  size: [4.6, 2.6]
+  carry: 1
+  curl: 0.3
+  calm: 0.4
+  gusts: { from: other.rms, smooth: 0.3, range: [0.05, 0.5] }
+  wind: [{ from: mix.pan, smooth: 1.0, scale: 0.15, offset: 0 }, 0]
+  lift: 0.5
+  push: 0.3
+  ground: -1.0
+  thickness: 1.2
+
+matter:
+  states:
+    - id: vapour            # thin, rising, barely visible
+      color: "#7f93a8"
+      glow: 0.12
+      soft: 0.7
+      lift: 0.12
+      drag: 1
+      wander: 0.1
+    - id: cloud             # where vapour gathers high up: one soft white mass
+      color: "#e9eef4"
+      glow: 0.06
+      soft: 1
+      size: 1.4
+      lift: -0.02
+      drag: 4
+      wander: 0.12
+      life: 14
+    - id: rain
+      color: "#8fc0ff"
+      glow: 1.8
+      soft: 0
+      size: 0.7
+      carry: 0.25
+      gravity: 2.2
+      drag: 0.3
+      life: 4
+    - id: water
+      color: "#2a6cc0"
+      glow: 0.8
+      soft: 0.6
+      carry: 0.5
+      drag: 0.8
+      life: 3
+  changes:
+    - { from: vapour, to: cloud, when: height, above: 0.35, chance: 0.5 }
+    # Thin cloud evaporates again, so clouds keep their own shapes.
+    - { from: cloud, to: vapour, when: crowd, below: 0.08, chance: 0.2 }
+    # The music: each bass hit lets part of every cloud go.
+    - { from: cloud, to: rain, when: always, chance: { hits: bass, envelope: [0.0, 0.25], range: [0, 0.5] } }
+    # Too dense: it rains anyway.
+    - { from: cloud, to: rain, when: crowd, above: 3, chance: 0.3 }
+    - { from: rain, to: water, when: ground, below: 0.02 }
+
+emitters:
+  - { id: sea1, pos: [-1.8, -0.95, 0], matter: vapour, direction: 90, spread: 70, speed: [0.05, 0.3], life: [8, 11], size: 1.2, rate: { from: mix.rms, smooth: 0.5, range: [500, 4000] } }
+  - { id: sea2, pos: [-0.9, -0.95, 0], matter: vapour, direction: 90, spread: 70, speed: [0.05, 0.3], life: [8, 11], size: 1.2, rate: { from: mix.rms, smooth: 0.5, range: [500, 4000] } }
+  - { id: sea3, pos: [0.0, -0.95, 0], matter: vapour, direction: 90, spread: 70, speed: [0.05, 0.3], life: [8, 11], size: 1.2, rate: { from: mix.rms, smooth: 0.5, range: [500, 4000] } }
+  - { id: sea4, pos: [0.9, -0.95, 0], matter: vapour, direction: 90, spread: 70, speed: [0.05, 0.3], life: [8, 11], size: 1.2, rate: { from: mix.rms, smooth: 0.5, range: [500, 4000] } }
+  - { id: sea5, pos: [1.8, -0.95, 0], matter: vapour, direction: 90, spread: 70, speed: [0.05, 0.3], life: [8, 11], size: 1.2, rate: { from: mix.rms, smooth: 0.5, range: [500, 4000] } }
+
+vortices:
+  - { id: roll, pos: [{ lfo: sine, period: 8bars, range: [-1.2, 1.2] }, 0.45, 0], strength: { from: vocals.rms, smooth: 0.4, range: [0, 2.5] }, radius: 0.5 }
+
+fields:
+  drag: 0.5
+
+render:
+  background: { mix: ["#05070c", "#14202e"], by: { from: mix.rms, smooth: 2, range: [0, 1] } }
+  bloom: { intensity: 0.6, threshold: 1.0 }
+  exposure: 1.0
+
+post:
+  vignette: 0.3
+  grain: 0.03
