@@ -61,7 +61,7 @@ def run_analyse(argv: list[str]) -> int:
         parser.error("--beats-per-bar must be at least 1")
 
     # Imported here so `validate` and `--help` start fast (torch is slow to import).
-    from .pipeline import TIMINGS, analyse
+    from .pipeline import TIMINGS, analyse, progress_line
     from .validate import validate_bundle
 
     tmp_dir = use_tmp_dir(args.tmp_dir)
@@ -73,6 +73,9 @@ def run_analyse(argv: list[str]) -> int:
                        midi_path=args.midi.resolve() if args.midi else None, midi_offset_s=args.midi_offset,
                        beats_per_bar=args.beats_per_bar, grid_offset_s=args.grid_offset)
 
+    # Machine-readable lines for the engine's "Open track" (see pipeline.progress_line).
+    print(progress_line("done", 100))
+    print(f"BUNDLE {bundle_dir}", flush=True)
     print(f"\nWrote {bundle_dir}")
     print(f"tempo {manifest['tempo_bpm']} BPM, {len(manifest['beats_s'])} beats, "
           f"{len(manifest['downbeats_s'])} downbeats, {len(manifest['sections'])} sections")

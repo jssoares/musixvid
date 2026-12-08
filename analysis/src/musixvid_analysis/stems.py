@@ -6,6 +6,7 @@ default they are deleted once the analysis is done (stems are big). With
 together with the sha256 of the source; only then can a later run reuse them.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -49,8 +50,12 @@ def cached_stems_valid(stems_dir: Path, source_sha256: str) -> bool:
     return all(p.exists() for p in stem_paths(stems_dir).values())
 
 
-def separate(audio: np.ndarray, sample_rate: int, work_dir: Path) -> dict[str, Path]:
+def separate(audio: np.ndarray, sample_rate: int, work_dir: Path,
+             on_progress: Callable[[float], None] | None = None) -> dict[str, Path]:
     """Run Demucs on (channels, samples) audio and write one WAV per stem into work_dir.
+
+    on_progress, if given, is called with 0..1 as Demucs works through the track
+    (this is by far the slowest stage, so a progress bar needs to see inside it).
 
     Stems are written at the source sample rate so they line up sample-for-sample
     with the original file.
@@ -70,8 +75,19 @@ def separate(audio: np.ndarray, sample_rate: int, work_dir: Path) -> dict[str, P
 
     # split=True processes the track in short overlapping chunks, which keeps
     # memory bounded for long tracks.
+    length = wav.shape[-1]
+
+    def callback(info: dict) -> None:
+        # Demucs reports each chunk it finishes: which model of the bag (it may
+        # run several) and where in the track the chunk starts, in samples.
+        if on_progress is not None and info.get("state") == "end":
+            models = max(1, info.get("models", 1))
+            within = min(1.0, info.get("segment_offset", 0) / max(1, length))
+            on_progress((info.get("model_idx_in_bag", 0) + within) / models)
+
     with torch.no_grad():
-        sources = apply_model(model, wav[None], split=True, overlap=0.25, progress=True, device="cpu")[0]
+        sources = apply_model(model, wav[None], split=True, overlap=0.25, progress=True, device="cpu",
+                              callback=callback)[0]
     sources = sources * std + mean
 
     paths = stem_paths(work_dir, "wav")
