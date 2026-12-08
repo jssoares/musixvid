@@ -19,6 +19,7 @@ mod add;
 mod camera;
 mod pick;
 mod terrain;
+pub mod track;
 mod widgets;
 use add::*;
 use widgets::*;

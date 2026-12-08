@@ -20,6 +20,9 @@ pub struct Names {
     /// compare periods in different units (e.g. `lead: 8s` vs `life: 2bars`).
     pub bpm: f64,
     pub beats_per_bar: f64,
+    /// No track is open yet: accept every signal and voice name (they all
+    /// read as silence), so any scene can be shown while waiting for one.
+    pub any_name: bool,
 }
 
 impl Names {
@@ -30,12 +33,21 @@ impl Names {
         n.voices.extend(m.events.keys().cloned());
         n.bpm = m.tempo_bpm.unwrap_or(120.0).max(1.0);
         n.beats_per_bar = super::grid::Grid::from_manifest(m).beats_per_bar() as f64;
+        n.any_name = m.no_track;
         n.sounds = m.voices.iter().map(|v| (v.id.clone(), crate::inspector_words::voice_label(v))).collect();
         // Event voices the `voices` list forgot, in a stable order.
         let mut extra: Vec<&String> = m.events.keys().filter(|k| !m.voices.iter().any(|v| &v.id == *k)).collect();
         extra.sort();
         n.sounds.extend(extra.into_iter().map(|k| (k.clone(), crate::inspector_words::friendly(k))));
         n
+    }
+
+    pub fn has_signal(&self, name: &str) -> bool {
+        self.any_name || self.signals.contains(name)
+    }
+
+    pub fn has_voice(&self, name: &str) -> bool {
+        self.any_name || self.voices.contains(name)
     }
 }
 
@@ -106,14 +118,14 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
                 }),
                 Source::Signal(s)
                     if !scene_signals.contains(s.as_str())
-                        && !names.signals.contains(s)
+                        && !names.has_signal(s)
                         && !FOCUS_SOURCES.contains(&s.as_str()) =>
                 {
                     Some(format!("unknown signal \"{s}\""))
                 }
-                Source::Hits(s) | Source::Pitch(s) | Source::Note(s) if !names.voices.contains(s) => Some(format!("unknown voice \"{s}\"")),
+                Source::Hits(s) | Source::Pitch(s) | Source::Note(s) if !names.has_voice(s) => Some(format!("unknown voice \"{s}\"")),
                 Source::Steps(st) => match &st.on {
-                    SpawnOn::Voice(s) if !names.voices.contains(s) => Some(format!("steps: unknown voice \"{s}\" in `on`")),
+                    SpawnOn::Voice(s) if !names.has_voice(s) => Some(format!("steps: unknown voice \"{s}\" in `on`")),
                     _ if st.values.is_empty() => Some("steps: needs at least one value".into()),
                     _ => None,
                 },
@@ -150,13 +162,13 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
             );
         }
         if let SpawnOn::Voice(voice) = &sp.on
-            && !names.voices.contains(voice)
+            && !names.has_voice(voice)
         {
             err(&mut errs, sp.line, &format!("{path}.on"), format!("unknown voice \"{voice}\""));
         }
         if let Template::Emitter(e) = &sp.template
             && let Some(b) = &e.bursts
-            && !names.voices.contains(&b.on)
+            && !names.has_voice(&b.on)
         {
             err(&mut errs, b.count.line, &format!("{path}.bursts.on"), format!("unknown voice \"{}\"", b.on));
         }
@@ -164,7 +176,7 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
     }
     for e in &scene.emitters {
         if let Some(b) = &e.bursts
-            && !names.voices.contains(&b.on)
+            && !names.has_voice(&b.on)
         {
             err(&mut errs, b.count.line, "bursts.on", format!("{}: unknown voice \"{}\"", e.id, b.on));
         }
@@ -208,10 +220,10 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
     // `camera.moves` names voices: `bass stereo`, `spin: { on: [drums] }`.
     if let Some(m) = &scene.camera.moves {
         let line = m.tilt.line;
-        if let Some(v) = m.steer_by.as_ref().filter(|v| *v != "mix" && !names.voices.contains(*v)) {
+        if let Some(v) = m.steer_by.as_ref().filter(|v| *v != "mix" && !names.has_voice(v)) {
             err(&mut errs, line, "camera.moves.steer_by", format!("unknown voice \"{v}\""));
         }
-        if let Some(v) = m.spin.as_ref().and_then(|s| s.voice.as_ref()).filter(|v| !names.voices.contains(*v)) {
+        if let Some(v) = m.spin.as_ref().and_then(|s| s.voice.as_ref()).filter(|v| !names.has_voice(v)) {
             err(&mut errs, line, "camera.moves.spin.on", format!("unknown voice \"{v}\""));
         }
     }
@@ -287,7 +299,7 @@ fn acc_problem(input: &Value, names: &Names) -> Option<String> {
     let mut bad = None;
     walk(input, &mut |w| {
         let why = match &w.source {
-            Source::Signal(s) if !names.signals.contains(s) => Some(format!("\"{s}\" (only analysis signals)")),
+            Source::Signal(s) if !names.has_signal(s) => Some(format!("\"{s}\" (only analysis signals)")),
             Source::Mass(_) => Some("mass".into()),
             Source::Velocity => Some("velocity".into()),
             Source::Pitch(_) | Source::Note(_) => Some("pitch/note".into()),
