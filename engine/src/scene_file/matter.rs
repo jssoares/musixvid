@@ -141,6 +141,15 @@ pub struct MatterState {
     /// Pull towards where the matter is more crowded (scene units / s²):
     /// it gathers into separate masses with gaps between them.
     pub gather: Value,
+    /// How long its dots are drawn along their motion (1 = the scene's
+    /// usual streak, 0 = round dots). Low values stop fast orbiting matter
+    /// from drawing thin lines and arcs.
+    pub stretch: Value,
+    /// Churn: small swirling eddies of its own (scene units / s) that tear
+    /// smooth arcs into clumps and curls. 0 = off.
+    pub churn: Value,
+    /// Size of the churn's eddies (scene units).
+    pub churn_size: Value,
 }
 
 impl MatterState {
@@ -160,10 +169,13 @@ impl MatterState {
             life: v("life", 0.0),
             wander: v("wander", 0.0),
             gather: v("gather", 0.0),
+            stretch: v("stretch", 1.0),
+            churn: v("churn", 0.0),
+            churn_size: v("churn_size", 0.3),
         }
     }
 
-    pub fn values_mut(&mut self) -> [(&'static str, &mut Value); 10] {
+    pub fn values_mut(&mut self) -> [(&'static str, &mut Value); 13] {
         [
             ("glow", &mut self.glow),
             ("size", &mut self.size),
@@ -175,6 +187,9 @@ impl MatterState {
             ("life", &mut self.life),
             ("wander", &mut self.wander),
             ("gather", &mut self.gather),
+            ("stretch", &mut self.stretch),
+            ("churn", &mut self.churn),
+            ("churn_size", &mut self.churn_size),
         ]
     }
 }
@@ -440,6 +455,9 @@ pub struct StateFrame {
     pub life: f32,
     pub wander: f32,
     pub gather: f32,
+    pub stretch: f32,
+    pub churn: f32,
+    pub churn_size: f32,
 }
 
 /// One change evaluated for one frame (states as indices).
@@ -496,6 +514,9 @@ pub(super) fn eval_matter(m: &mut Matter, cx: &Ctx) -> MatterFrame {
             life: eval(&mut s.life, cx).max(0.0),
             wander: eval(&mut s.wander, cx).max(0.0),
             gather: eval(&mut s.gather, cx),
+            stretch: eval(&mut s.stretch, cx).max(0.0),
+            churn: eval(&mut s.churn, cx).max(0.0),
+            churn_size: eval(&mut s.churn_size, cx).max(0.01),
         });
     }
     let states = &m.states;

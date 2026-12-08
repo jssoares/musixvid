@@ -498,11 +498,14 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // Matter with a state takes its state's look; soft matter is mostly
     // drawn as one mass by fs_plane, so its dots fade out.
     var dots = 1.0;
+    var stretch = 1.0;
     if (matter_state(p.matter) > 0u) {
         let l = matter_look(p.matter, p.age);
         size_mul *= l.size;
         base_color = l.color * l.glow;
         dots = 1.0 - l.soft;
+        // The state's `stretch`: how long its dots are drawn along the motion.
+        stretch = state_slot(matter_state(p.matter)).more.y;
     }
     var out: VOut;
     out.uv = corner;
@@ -531,7 +534,7 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // Streak direction: project a point a little ahead along the motion and
     // take the on-screen difference. Works for any camera angle.
     let speed = length(p.motion);
-    let ahead = V.view_proj * vec4f(p.pos + p.motion * P.streak, 1.0);
+    let ahead = V.view_proj * vec4f(p.pos + p.motion * (P.streak * stretch), 1.0);
     var tail = vec2f(0.0);
     if (ahead.w > 1e-4) {
         tail = (ahead.xy / ahead.w * vec2f(aspect, 1.0)) - centre;

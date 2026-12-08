@@ -89,7 +89,7 @@ pub fn pack(state: &SceneState, cells: u32, count: u32) -> GpuFluid {
             color: [s.color[0], s.color[1], s.color[2], s.glow],
             look: [s.size, s.soft, s.carry, s.life],
             motion: [s.gravity, s.lift, s.drag, s.wander],
-            more: [s.gather, 0.0, 0.0, 0.0],
+            more: [s.gather, s.stretch, s.churn, s.churn_size],
         };
     }
     for (slot, c) in g.changes.iter_mut().zip(&m.changes) {

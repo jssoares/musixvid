@@ -23,7 +23,7 @@ struct MatterState {
     color: vec4f,   // rgb, w = glow
     look: vec4f,    // x = size, y = soft, z = carry, w = life (0 = keep)
     motion: vec4f,  // x = gravity, y = lift, z = drag, w = wander
-    more: vec4f,    // x = gather
+    more: vec4f,    // x = gather, y = stretch, z = churn, w = churn size
 }
 
 // Must match `GpuChange` in src/fluid.rs.
@@ -269,6 +269,16 @@ fn step_matter(i: u32, p: ptr<function, Particle>, dt: f32) {
         let full = 1.0 - smoothstep(0.2, 0.8, here);
         let pull = g * min(1.0, 4.0 / max(length(g), 1e-4)) * st.more.x * full;
         (*p).vel += (F.axis_u.xyz * pull.x + F.axis_v.xyz * pull.y) * dt;
+    }
+    if (st.more.z > 0.0) {
+        // Churn: small eddies of the matter's own, from the same curl noise
+        // as the scene's flow field but at the state's eddy size. Curl
+        // noise swirls without bunching up, so it tears smooth arcs into
+        // curls and clumps; `gather` then pulls those into balls.
+        // Worked out on the plane, so it works whichever way the plane faces.
+        let q = to_plane((*p).pos) / st.more.w;
+        let n = curl(vec3f(q, 7.3), P.flow_time * 3.0, 0.0).xy * st.more.z;
+        (*p).pos += (F.axis_u.xyz * n.x + F.axis_v.xyz * n.y) * dt;
     }
     (*p).age += dt;
 
