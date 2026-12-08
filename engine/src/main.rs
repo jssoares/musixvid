@@ -133,12 +133,31 @@ fn parse_size(text: &str) -> Option<(u32, u32)> {
     (w >= 16 && h >= 16).then_some((w, h))
 }
 
+/// Builds the window system's event loop.
+///
+/// On Linux we prefer X11 (on Wayland desktops that means XWayland) because
+/// winit 0.30 doesn't deliver dropped files on native Wayland, and dropping a
+/// track on the window is how musicians open one. Set MUSIXVID_WAYLAND=1 to
+/// use native Wayland anyway (dropping then won't work; "Open track…" still does).
+fn make_event_loop() -> Result<EventLoop<()>> {
+    #[cfg(target_os = "linux")]
+    {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        let want_wayland = std::env::var_os("MUSIXVID_WAYLAND").is_some_and(|v| v != "0");
+        let has_x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+        if has_x11 && !want_wayland {
+            return Ok(EventLoop::builder().with_x11().build()?);
+        }
+    }
+    Ok(EventLoop::new()?)
+}
+
 fn main() -> Result<()> {
     let options = match parse_args()? {
         Mode::Offline(options) => return snapshot::run(&options),
         Mode::Live(options) => options,
     };
-    let event_loop = EventLoop::new()?;
+    let event_loop = make_event_loop()?;
     let mut app = App::new(options);
     event_loop.run_app(&mut app)?;
     match app.error {

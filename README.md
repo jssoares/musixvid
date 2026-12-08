@@ -31,9 +31,9 @@ Notes:
 - The analysis runs through `uv` from the `analysis/` folder (or `musixvid-analyze` if it is
   on your PATH). It needs `ffmpeg` installed.
 - Separating the instruments is the slow step: a few minutes for a song on a laptop CPU.
-- On Wayland, the window may not accept dropped files (a limit of the windowing library);
-  use **Open track…**, or start the engine with `WAYLAND_DISPLAY= cargo run --release` to
-  run it through XWayland, where dropping works. The file chooser uses `zenity` or `kdialog`.
+- On Linux the window opens through X11 (XWayland on Wayland desktops) so that dropping
+  files works; set `MUSIXVID_WAYLAND=1` to use native Wayland instead (dropping then won't
+  work there, a limit of the windowing library, but **Open track…** still does). The file chooser uses `zenity` or `kdialog`.
 - Without a window: `cargo run --release --example open_track -- song.wav [song.mid]` gets a
   track ready the same way and prints where its bundle is.
 
