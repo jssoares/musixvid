@@ -2,8 +2,8 @@
 #
 # Nothing here is drawn as a rim, a disc or a ball. Each hole is a well
 # that drains the fluid (a strong pull) plus a swirl that spins it. Dust
-# drifts in from all round and gathers into fuzzy blue clumps; near a
-# hole it turns into hot "disc" matter, torn into ragged clumps; right next to the hole
+# drifts in from all round, gets crowded near a hole and turns into hot
+# "disc" matter, which piles up into a ragged ring; right next to the hole
 # it flashes into "light" and is gone. What you see as the hole is the
 # place matter never stays.
 #
@@ -38,67 +38,51 @@ sinks:
     radius: 0.45
 
 vortices:
-  - { id: spin_a, pos: { around: a, radius: 0 }, strength: { from: other.rms, smooth: 0.4, range: [4, 7] }, radius: 0.8 }
-  - { id: spin_b, pos: { around: b, radius: 0 }, strength: { from: other.rms, smooth: 0.4, range: [4, 7] }, radius: 0.8 }
+  - { id: spin_a, pos: { around: a, radius: 0 }, strength: { from: other.rms, smooth: 0.4, range: [6, 9] }, radius: 0.8 }
+  - { id: spin_b, pos: { around: b, radius: 0 }, strength: { from: other.rms, smooth: 0.4, range: [6, 9] }, radius: 0.8 }
 
 fluid:
   facing: front
   size: [5.0, 5.0]
   carry: 1
-  curl: 0.5
+  curl: 0.2
   calm: 0.25
   wells: 0.5
   swirls: 1.0
   push: 0
-  gusts: 0.25
+  gusts: 0.1
   thickness: 1.0
 
 matter:
   states:
-    # Dust: fuzzy blue "balls of information". Mostly drawn as round dots
-    # (soft 0.12, stretch 0: no streaks, so no thin lines), pulled together
-    # into clumps by a strong `gather`, torn and stirred by `churn` (its own
-    # small eddies) and fuzzed at the edges by `wander`.
-    - id: dust              # cold dust drifting in, gathering into fuzzy clumps
-      color: "#8088b8"
-      glow: 0.7
-      soft: 0.12
-      size: 2.0
-      stretch: 0
-      gather: 8
-      churn: 0.3
-      churn_size: 0.35
-      wander: 0.1
-      drag: 3
+    - id: dust              # faint cold dust drifting in
+      color: "#7a7590"
+      glow: 0.15
+      soft: 0.8
+      size: 0.8
+      wander: 0.06
+      drag: 1
     - id: disc              # crowded near a hole: hot, thick, piling up
       color: "#ff8a3a"
-      glow: { from: bass.rms, smooth: 0.2, range: [0.25, 0.8] }
-      soft: 0.6
+      glow: { from: bass.rms, smooth: 0.2, range: [0.5, 1.4] }
+      soft: 0.85
       size: 0.9
-      gather: 0.5
-      stretch: 0.3
-      churn: 0.3
-      churn_size: 0.3
+      gather: 0.1
       wander: 0.04
       # Loosely carried, little drag: it keeps its own speed, so the swirl
       # spins it up until it orbits; it piles up where the spin holds it
       # against the pull.
       carry: 0.4
       drag: 0.6
-      # stretch 0.3: short streaks only (long ones drew neat arcs); churn
-      # breaks the orbiting disc into ragged clumps instead of an even ring.
     - id: light             # right at the hole, or a flare: a flash, then gone
-      color: "#ffe2b8"
-      glow: 3
+      color: "#cfe4ff"
+      glow: 4
       soft: 0
-      size: 0.8
-      stretch: 0
+      size: 0.6
       life: 0.5
   changes:
-    # Only very crowded dust heats up away from a hole, so the dust clumps
-    # stay blue; near a hole it heats up fast (before it can pile into lines).
-    - { from: dust, to: disc, when: crowd, above: 2.0, chance: 0.3 }
-    - { from: dust, to: disc, when: well, below: 0.55, chance: 3 }
+    - { from: dust, to: disc, when: crowd, above: 0.5, chance: 0.8 }
+    - { from: dust, to: disc, when: well, below: 0.5, chance: 0.6 }
     # Thinned-out disc matter cools back to dust: a ragged outer edge.
     - { from: disc, to: dust, when: crowd, below: 0.2, chance: 0.4 }
     - { from: disc, to: light, when: well, below: 0.09 }
@@ -107,17 +91,14 @@ matter:
     - { from: disc, to: light, when: always, chance: { hits: drums, envelope: [0.0, 0.15], range: [0, 0.35] } }
 
 emitters:
-  - { id: d1, pos: { around: [0, 0, 0], radius: 1.6, angle: { lfo: saw, period: 32bars, range: [0, 360] } }, matter: dust, spread: 360, speed: [0.1, 0.5], life: [10, 14], rate: { from: mix.rms, smooth: 0.5, range: [4000, 12000] } }
-  - { id: d2, pos: { around: [0, 0, 0], radius: 1.6, angle: { lfo: saw, period: 32bars, range: [72, 432] } }, matter: dust, spread: 360, speed: [0.1, 0.5], life: [10, 14], rate: { from: mix.rms, smooth: 0.5, range: [4000, 12000] } }
-  - { id: d3, pos: { around: [0, 0, 0], radius: 1.6, angle: { lfo: saw, period: 32bars, range: [144, 504] } }, matter: dust, spread: 360, speed: [0.1, 0.5], life: [10, 14], rate: { from: mix.rms, smooth: 0.5, range: [4000, 12000] } }
-  - { id: d4, pos: { around: [0, 0, 0], radius: 1.6, angle: { lfo: saw, period: 32bars, range: [216, 576] } }, matter: dust, spread: 360, speed: [0.1, 0.5], life: [10, 14], rate: { from: mix.rms, smooth: 0.5, range: [4000, 12000] } }
-  - { id: d5, pos: { around: [0, 0, 0], radius: 1.6, angle: { lfo: saw, period: 32bars, range: [288, 648] } }, matter: dust, spread: 360, speed: [0.1, 0.5], life: [10, 14], rate: { from: mix.rms, smooth: 0.5, range: [4000, 12000] } }
+  - { id: d1, pos: { around: [0, 0, 0], radius: 1.6, angle: { lfo: saw, period: 32bars, range: [0, 360] } }, matter: dust, spread: 360, speed: [0.02, 0.15], life: [10, 14], rate: { from: mix.rms, smooth: 0.5, range: [4000, 12000] } }
+  - { id: d2, pos: { around: [0, 0, 0], radius: 1.6, angle: { lfo: saw, period: 32bars, range: [72, 432] } }, matter: dust, spread: 360, speed: [0.02, 0.15], life: [10, 14], rate: { from: mix.rms, smooth: 0.5, range: [4000, 12000] } }
+  - { id: d3, pos: { around: [0, 0, 0], radius: 1.6, angle: { lfo: saw, period: 32bars, range: [144, 504] } }, matter: dust, spread: 360, speed: [0.02, 0.15], life: [10, 14], rate: { from: mix.rms, smooth: 0.5, range: [4000, 12000] } }
+  - { id: d4, pos: { around: [0, 0, 0], radius: 1.6, angle: { lfo: saw, period: 32bars, range: [216, 576] } }, matter: dust, spread: 360, speed: [0.02, 0.15], life: [10, 14], rate: { from: mix.rms, smooth: 0.5, range: [4000, 12000] } }
+  - { id: d5, pos: { around: [0, 0, 0], radius: 1.6, angle: { lfo: saw, period: 32bars, range: [288, 648] } }, matter: dust, spread: 360, speed: [0.02, 0.15], life: [10, 14], rate: { from: mix.rms, smooth: 0.5, range: [4000, 12000] } }
 
 fields:
   drag: 0.5
-  # No flow push of its own (strength 0); its speed sets how fast the
-  # matter's `churn` eddies change.
-  flow: { scale: 2.0, speed: 0.15, strength: 0 }
 
 render:
   background: "#030308"
