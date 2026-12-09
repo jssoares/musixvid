@@ -197,6 +197,9 @@ impl Engine {
                 Err(e) => self.overlay.inspector.reject(e.to_string()),
             }
         }
+        if overlay_data.inspector.release_view {
+            self.fly.release();
+        }
         if overlay_data.inspector.save {
             self.save_scene();
         }
@@ -311,6 +314,6 @@ impl Engine {
         signals.dedup();
         let mut voices: Vec<String> = names.voices.iter().cloned().collect();
         voices.sort();
-        InspectorData { scene: Some(scene), signals, voices, sounds: names.sounds.clone(), changed: false, revert: false, save: false, path: Some(self.watcher.path().to_path_buf()) }
+        InspectorData { scene: Some(scene), signals, voices, sounds: names.sounds.clone(), changed: false, revert: false, save: false, release_view: false, path: Some(self.watcher.path().to_path_buf()) }
     }
 }

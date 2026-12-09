@@ -105,6 +105,7 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
                 if ui.selectable_label(cards.open == Some(Thing::Terrain), "⛰ Land").on_hover_text("mountains on the grid and the winding valley the camera follows").clicked() {
                     cards.open = if cards.open == Some(Thing::Terrain) { None } else { Some(Thing::Terrain) };
                 }
+                ui.separator();
                 if let Some(scene) = &mut d.scene
                     && ui.button("Reset all").on_hover_text(format!("{}: every card", reset::HOVER)).clicked()
                     && reset::reset(insp, scene, d.path.as_deref(), &[String::new()])
@@ -112,6 +113,7 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
                     // Things may come back or go: their cards' numbers change.
                     cards.open = None;
                     d.changed = true;
+                    d.release_view = true;
                 }
                 ui.toggle_value(&mut cards.advanced, "⚙ Advanced");
             });
@@ -314,6 +316,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         Some("reset") => {
             let sections = reset::sections(open, scene);
             ed.changed |= reset::reset(ed.insp, scene, d.path.as_deref(), &sections);
+            d.release_view |= open == Thing::Camera;
         }
         Some(_) => cards.open = None,
         None => {}

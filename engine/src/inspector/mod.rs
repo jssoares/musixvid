@@ -60,6 +60,9 @@ pub struct InspectorData {
     pub revert: bool,
     /// Out: "Save" (or Ctrl+S) was pressed; write the edits into the file.
     pub save: bool,
+    /// Out: a Reset covering the camera was pressed; drop the mouse-held view
+    /// so the scene's own camera is back.
+    pub release_view: bool,
     /// The scene file (Reset reads the original next to it).
     pub path: Option<std::path::PathBuf>,
 }
