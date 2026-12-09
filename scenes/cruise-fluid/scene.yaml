@@ -179,21 +179,8 @@ matter:
     # The drums: each hit lets a little of the disc flare up.
     - { from: disc, to: light, when: always, chance: { hits: drums, envelope: [0.0, 0.15], range: [0, 0.15] } }
 
-emitters:
-  # The ship is only implied: a faint engine trail streaming back towards
-  # the viewer. Drum hits flare it briefly; the wells bend it as they pass.
-  - id: ship
-    pos: [0, -0.35, 0.05]
-    rate: { from: level, range: [150, 600] }
-    bursts: { on: drums, count: { from: velocity, range: [150, 700] } }   # every drum hit kicks
-    direction: 270                # backwards, down the screen
-    spread: 25
-    speed: [0.25, 0.4]
-    life: [1.0, 2.0]
-    size: 1.2
-    shape: streak
-    color: { hue: 0.58, sat: 0.6, value: 1.0, intensity: { hits: drums, envelope: [0.005, 0.25], range: [0.5, 1.6] } }
-
+emitters: []
+  # No ship trail: we ARE the ship (the camera).
   # (No fixed dust sources: the dust comes from the white holes, see
   # spawner `white-holes`.)
 
@@ -359,7 +346,7 @@ lattice:
     spread: 0.25        # units per second it spreads outward
     fade: 6             # seconds to fade back once feeding stops
     bright: 0.8         # fresh lines glow this much extra (with wide: the travelling front's edge)
-    radiate: 400        # grains per second from a fully fed well
+    radiate: 0          # black holes only swallow: nothing comes back out (was 400)
     matter: dust
     wide: 0             # 0.6 = the division travels out from feeding wells over the whole grid in waves (off: inflow instead)
     inflow: 0.6         # how hard holes squeeze the grid: 4 x 0.6 = 2.4 halvings at a hungry hole's core (cells ~1/5 as wide)
