@@ -140,9 +140,30 @@ fn mix_oklab(a: vec3f, b: vec3f, t: f32, keep: f32) -> vec3f {
     m.x = mix(m.x, la.x, keep);
     return from_oklab(m);
 }
-// `hole_tint`: a well's dent tints as (pull / most pull)^this: the colour
-// gathers towards the bottom of the funnel, the rim stays grid blue.
-const WELL_TINT_EASE: f32 = 1.0;
+// The redshift down a well: blue -> a desaturated warm -> `b`, in Oklab,
+// never through purple (a > 0 while b < 0 is the violet/lilac quarter, so
+// a is held at 0 until b has turned warm). Lightness: `keep` of a's.
+fn mix_warm(a: vec3f, b: vec3f, t: f32, keep: f32) -> vec3f {
+    let la = to_oklab(a);
+    let lb = to_oklab(b);
+    let mid = vec2f(min(lb.y, 0.0), lb.z) * 0.35;
+    var ab = select(mix(mid, lb.yz, 2.0 * t - 1.0), mix(la.yz, mid, 2.0 * t), t < 0.5);
+    if (ab.y < 0.0) {
+        ab.x = min(ab.x, 0.0);
+    }
+    let l = mix(mix(la.x, lb.x, t), la.x, keep);
+    return from_oklab(vec3f(l, ab));
+}
+// `hole_tint`: a well's dent tints by smoothstep(FROM, TO, pull / most
+// pull): the rim stays grid blue, the colour turns quickly part way down
+// and is fully warm below. GAIN: hole_tint 0.75 already reaches full warm
+// down the well (the spike keeps hole_tint as it is). KEEP: how much of the
+// line's own lightness the warm keeps (all of it: bunched funnel lines
+// would add up to white; none: as light as the well colour).
+const WELL_TINT_FROM: f32 = 0.12;
+const WELL_TINT_TO: f32 = 0.6;
+const WELL_TINT_GAIN: f32 = 1.35;
+const WELL_TINT_KEEP: f32 = 0.6;
 
 // White holes: the reverse of the `inflow` squeeze. A grid point q goes to
 // c + (q - c) 2^(+a^2 v), a = 1 - smoothstep(SQUEEZE_CORE R, R, rho),
@@ -406,8 +427,9 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     if (L.tint_well.w > 0.0) {
         // `hole_tint`: redshift down a well's funnel (towards the warm dust),
         // blueshift up a white hole's spike (towards the icy flash).
-        let down = pow(min(sunk / 0.9, 1.0), WELL_TINT_EASE);
-        color = mix_oklab(color, L.tint_well.rgb, L.tint_well.w * down, 1.0);
+        // A sharp turn with depth: plain at the rim, fully warm well down.
+        let down = smoothstep(WELL_TINT_FROM, WELL_TINT_TO, sunk / 0.9);
+        color = mix_warm(color, L.tint_well.rgb, min(L.tint_well.w * WELL_TINT_GAIN, 1.0) * down, WELL_TINT_KEEP);
         color = mix_oklab(color, L.tint_spike.rgb, L.tint_spike.w * up, 0.0)
             * (1.0 + SPIKE_LIFT * L.tint_spike.w * up);
     }

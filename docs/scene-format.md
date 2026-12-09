@@ -643,8 +643,10 @@ lattice:
 - **Colour near holes** (`hole_tint: 0..1`, default 0 = off; plain number): down a well's
   dent the lines warm towards `well_color` (default `"#ffb070"`, the warm dust: a redshift),
   up a white hole's spike (`emitters[].spike`) they cool towards `spike_color` (default
-  `"#e8f0ff"`, icy white: a blueshift) and brighten a little. Mixed in Oklab (no violet in
-  between); the redshift keeps the line's brightness. Colour only: the shape doesn't change.
+  `"#e8f0ff"`, icy white: a blueshift) and brighten a little. Mixed in Oklab; the redshift
+  goes blue -> a desaturated warm -> `well_color` (never through violet/lilac), turns sharply
+  part way down the funnel and is fully warm below (hole_tint ~0.75 already reaches it), and
+  keeps most of the line's brightness. Colour only: the shape doesn't change.
   Grid card: *How much the lines change colour near holes*, *Colour deep in a black hole*,
   *Colour at a white hole's tip*.
 - Lines are 1 pixel wide. See `scenes/lattice-demo/` for a full scene.
