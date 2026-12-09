@@ -278,7 +278,9 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         if (L.fine.w > 0u && L.land_offset.z > 0.0) {
             // `feed.wide` with `thin`: the finer lines over the whole plane
             // dissolve into the distance like the normal ones.
-            crowd = smoothstep(0.4 * L.land_offset.z, L.land_offset.z, footprint);
+            // Kept down to half the normal lines' gap: a split cell has
+            // to show wherever the normal lines are seen at all.
+            crowd = smoothstep(0.2 * L.land_offset.z, 0.5 * L.land_offset.z, footprint);
         }
         out.color *= fine_gain * crowd;
         if (L.fine.w > 0u && fine_gain <= 0.0) {
@@ -421,7 +423,10 @@ fn plane_line(pi: u32, t: f32, t_mid: f32, along: vec2f) -> FineVertex {
         let d = length(w - c.xy);
         let behind = max(m.x - d, 0.0) / max(m.z, 1e-3);
         fed = max(fed, min(c.w, behind));
-        glow = max(glow, m.y * smoothstep(0.0, 1.0, behind));
+        // The front's edge glows (only where it makes the grid finer than
+        // the plane already is), so the division is seen travelling.
+        let edge = smoothstep(0.0, 0.4, behind) * (1.0 - smoothstep(0.8, 2.0, behind));
+        glow = max(glow, m.y * edge * step(L.land_offset.w + 0.1, c.w));
         // Thin out right at a well, where the dent bunches every line.
         core = min(core, smoothstep(0.05, 0.4, d));
     }
@@ -431,9 +436,10 @@ fn plane_line(pi: u32, t: f32, t_mid: f32, along: vec2f) -> FineVertex {
         level = smoothstep(0.0, 1.0, fed);
         out.step *= 2.0;
     }
-    // Fainter than the normal lines: a plane full of them must not just
-    // turn the whole grid brighter.
-    let faint = select(0.45, 0.65, kind == 2u);
+    // A little fainter than the normal lines (a plane full of them must not
+    // just turn the whole grid brighter), but bright enough to read as
+    // real grid lines once fully in.
+    let faint = select(0.8, 0.9, kind == 2u);
     out.gain = level * faint * core * (1.0 + glow);
     return out;
 }

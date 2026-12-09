@@ -14,16 +14,17 @@
 //! - once the well stops feeding (or is gone), keeps gliding with the grid
 //!   and fades back over `fade` seconds.
 //!
-//! With `wide` > 0 the finer grid is not a patch: each spot's reach is a
-//! front that keeps moving out at `wide` units per second while its well
-//! feeds (and on after, like a ripple), over the whole grid plane. Behind the front the grid is as fine as
-//! the spot is fed, ramping up over `FRONT` units (so half lines lead and
-//! quarter lines follow). While any well feeds, the whole plane also gets
-//! finer, slowly (a plane-wide level). Once a spot's well stops, the spot
-//! relaxes back over `relax` seconds (its front still moving out); with no
-//! feeding at all the plane-wide level relaxes the same way. A spot no finer
-//! than the whole plane is forgotten.
-//!
+//! With `wide` > 0 the finer grid is not a patch but a wave: each spot's
+//! reach is a front moving out at `wide` units per second over the whole
+//! grid plane (and on once its well is gone, still as fed, so no patch is
+//! left behind). Behind the front the grid is as fine as the spot is fed,
+//! half lines first and quarter lines `FRONT` units behind; the front's edge
+//! glows (`bright`). Once a front has crossed the visible grid (`COVER`) it
+//! hands its level to the plane-wide level and is forgotten (a well still
+//! feeding then starts a new wave). The plane-wide level always relaxes,
+//! everywhere at once, over `relax` seconds; wells only start a new wave
+//! once it is back down to `WAIT`, so every wave is seen dividing the grid.
+
 //! The spots are sent to the grid shader (`lattice.wgsl`), which draws the
 //! extra lines. They also re-emit faint grains (`radiate`), see
 //! `radiation_emitters`.
@@ -40,12 +41,12 @@ const SETTLE: f32 = 2.0;
 /// `wide`: scene units over which the grid goes from normal (at the front)
 /// to as fine as the spot is fed (behind it). Fed 2 is reached 2 x this
 /// behind the front: the quarter lines trail the half lines.
-pub const FRONT: f32 = 2.5;
-/// `wide`: a front stops this far out (well past any grid's edge).
-const ACROSS: f32 = 60.0;
-/// `wide`: while wells feed, the whole plane gets finer as fast as a front
-/// would cross this many units (so about as slowly as the fronts spread).
-const PLANE: f32 = 15.0;
+pub const FRONT: f32 = 1.0;
+/// `wide`: once a front is this far out it has crossed all of the grid the
+/// camera sees, and hands its level over to the plane-wide level.
+const COVER: f32 = 12.0;
+/// `wide`: wells start a new wave once the plane-wide level is down to this.
+const WAIT: f32 = 0.25;
 
 /// One spot, kept between frames.
 #[derive(Debug, Clone)]
@@ -118,7 +119,13 @@ impl FeedState {
             }
             s.pos = sink.pos;
             s.feeding = true;
-            s.fed = (s.fed + feed.rate * sink.strength * dt).min(2.0);
+            // `wide`: a new wave only starts once the whole plane has
+            // relaxed back (nearly) to the normal grid, so each wave is seen
+            // dividing the grid afresh rather than adding to a grid that
+            // is already as fine as it gets.
+            if !wide || s.fed > 0.0 || self.plane <= WAIT {
+                s.fed = (s.fed + feed.rate * sink.strength * dt).min(2.0);
+            }
         }
 
         // Spread while feeding, glide and fade once it stops.
@@ -126,28 +133,30 @@ impl FeedState {
         let settle_k = 1.0 - (-dt / SETTLE).exp();
         if wide {
             let relax_rate = if feed.relax > 0.0 { 2.0 / feed.relax } else { f32::INFINITY };
-            // The plane-wide level: rises while any well feeds (as if a
-            // front had crossed `PLANE` units), relaxes once none does.
-            let feeding: f32 = sinks.iter().map(|s| s.strength.max(0.0)).sum::<f32>().min(1.0);
-            self.plane = if feeding > 0.0 {
-                (self.plane + feed.wide / PLANE * feeding * dt).min(2.0)
-            } else {
-                (self.plane - relax_rate * dt).max(0.0)
-            };
+            // The plane-wide level always relaxes, smoothly and everywhere
+            // at once; only fronts that have crossed the plane raise it.
+            self.plane = (self.plane - relax_rate * dt).max(0.0);
             for s in &mut self.spots {
                 // The front keeps moving out, like a ripple, even once the
-                // well stops: what it fed spreads thinner as it relaxes.
-                s.radius = (s.radius + feed.wide * dt).min(ACROSS);
+                // well is gone, still as fed as it was (no patch left behind).
+                if s.fed > 0.0 {
+                    s.radius += feed.wide * dt;
+                }
                 if !s.feeding {
                     s.pos += s.vel * dt;
-                    s.fed = (s.fed - relax_rate * dt).max(0.0);
                 }
                 s.settled += (s.fed - s.settled) * settle_k;
+                if s.radius >= COVER {
+                    // Crossed the whole visible plane: hand it over to the
+                    // plane-wide level. A well still feeding starts a new
+                    // wave; a dead one's spot is done.
+                    self.plane = self.plane.max(s.fed);
+                    s.fed = 0.0;
+                    s.settled = 0.0;
+                    s.radius = 0.0;
+                }
             }
-            // Forget spots that add nothing to the plane-wide level (frees
-            // room for new wells once the whole plane is fine).
-            let plane = self.plane;
-            self.spots.retain(|s| s.feeding || s.fed > plane);
+            self.spots.retain(|s| s.feeding || s.radius > 0.0);
         }
         for s in self.spots.iter_mut().filter(|_| !wide) {
             if s.feeding {
@@ -170,7 +179,8 @@ impl FeedState {
                 fed: s.fed,
                 radius: s.radius,
                 // Fresh growth glows; nothing glows once it has settled.
-                glow: feed.bright * ((s.fed - s.settled) * 2.0).clamp(0.0, 1.0),
+                // `wide`: the front's edge glows instead (see lattice.wgsl).
+                glow: if wide { feed.bright } else { feed.bright * ((s.fed - s.settled) * 2.0).clamp(0.0, 1.0) },
             })
             .collect()
     }
@@ -228,26 +238,32 @@ mod tests {
         let well = [SinkState::plain("w", "w", Vec3::ZERO, 1.0, 0.5)];
         let mut t = 0.0;
         let mut spots = Vec::new();
-        for _ in 0..600 {
+        for _ in 0..320 {
             t += 0.05;
             spots = st.step(&feed, &well, t, 0.05);
         }
-        // 30 s of feeding: fed to quarters, front 15 units out, plane finer.
+        // 16 s of feeding: fed to quarters, front 8 units out, plane untouched.
         assert_eq!(spots.len(), 1);
-        assert!((spots[0].fed - 2.0).abs() < 1e-3 && (spots[0].radius - 15.0).abs() < 0.1);
-        assert!(st.plane_level() > 0.9);
-        let before = st.plane_level();
-        for _ in 0..100 {
+        assert!((spots[0].fed - 2.0).abs() < 1e-3 && (spots[0].radius - 8.0).abs() < 0.1);
+        assert_eq!(st.plane_level(), 0.0);
+        // The well is gone: its front keeps going, still fed (no patch).
+        for _ in 0..40 {
             t += 0.05;
-            st.step(&feed, &[], t, 0.05);
+            spots = st.step(&feed, &[], t, 0.05);
         }
-        // 5 s without wells: everything relaxes slowly (2 per `relax` s).
-        assert!((st.plane_level() - (before - 0.5)).abs() < 1e-3);
-        for _ in 0..400 {
+        assert!((spots[0].fed - 2.0).abs() < 1e-3 && (spots[0].radius - 9.0).abs() < 0.1);
+        // Crosses the plane at COVER (6 s on): handed over, spot forgotten.
+        for _ in 0..121 {
+            t += 0.05;
+            spots = st.step(&feed, &[], t, 0.05);
+        }
+        assert!(spots.is_empty(), "{spots:?}");
+        assert!(st.plane_level() > 1.9);
+        // Then the whole plane relaxes (2 per `relax` s).
+        for _ in 0..500 {
             t += 0.05;
             st.step(&feed, &[], t, 0.05);
         }
         assert_eq!(st.plane_level(), 0.0);
-        assert!(st.step(&feed, &[], t + 0.05, 0.05).is_empty());
     }
 }

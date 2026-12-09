@@ -292,21 +292,22 @@ lattice:
     speed: { from: level, range: [0.2, 0.6] }   # a very slow ripple
     wavelength: 8
   wells: 1.5                     # keep equal to fluid.dent
-  # The grid grows from swallowed matter: round every well that drinks,
-  # extra lines appear between the old ones (cells split in two, then in
-  # four), spread outward, start bright and settle. Once the well is gone
-  # the finer patch glides on with the grid and fades back. Each fed well
-  # also slowly sends faint dust grains back out, so matter circulates.
+  # The grid grows from swallowed matter: from every well that drinks,
+  # cells split in two, then in four, in a wave that travels out over the
+  # whole grid (its edge glows a little), even after the well is gone.
+  # Once a wave has crossed the grid, all of it relaxes back together, then
+  # the next wave starts. Each fed well also slowly sends faint dust
+  # grains back out, so matter circulates.
   feed:
-    rate: 0.6           # fed per second per unit of pull (1 = halves, 2 = quarters)
+    rate: 2.0           # fed per second per unit of pull (1 = halves, 2 = quarters)
     radius: 1.2         # widest reach of the finer mesh
     spread: 0.25        # units per second it spreads outward
     fade: 6             # seconds to fade back once feeding stops
-    bright: 0.8         # fresh lines glow this much extra
+    bright: 0.8         # fresh lines glow this much extra (with wide: the travelling front's edge)
     radiate: 400        # grains per second from a fully fed well
     matter: dust
-    wide: 0.5           # finer grid spreads over the whole grid from feeding wells, units a second
-    relax: 30           # seconds the whole grid takes to relax back to normal
+    wide: 0.6           # the division travels out from feeding wells over the whole grid, units a second
+    relax: 20           # seconds the whole grid takes to relax back to normal (all of it at once)
 
 palette:
   default: ["#02040a", "#1a3a6a", "#d0e4ff"]

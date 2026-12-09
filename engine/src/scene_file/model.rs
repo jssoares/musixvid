@@ -597,7 +597,7 @@ pub struct Feed {
     /// on. 0 = off (finer grid only in a patch of `radius` round the well).
     pub wide: f32,
     /// With `wide`: seconds the whole grid takes to relax from quarter
-    /// spacing back to the normal grid once feeding stops.
+    /// spacing back to the normal grid once a wave has crossed it.
     pub relax: f32,
 }
 

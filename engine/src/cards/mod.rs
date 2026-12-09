@@ -264,8 +264,8 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                             ed.mark_field(format!("lattice.feed.{key}"));
                         }
                     };
-                    plain(ui, "How fast finer grid spreads", "wide", &mut f.wide, 0.0..=2.0, "how fast (units a second) finer grid spreads out from a well that swallows matter, over the whole grid; 0 = only a patch round the well");
-                    plain(ui, "How slowly it relaxes (s)", "relax", &mut f.relax, 1.0..=120.0, "seconds the whole grid takes to go back to normal once the wells stop feeding");
+                    plain(ui, "How fast finer grid spreads", "wide", &mut f.wide, 0.0..=2.0, "how fast (units a second) the division (cells split in two, then four) travels out from a well that swallows matter, over the whole grid; 0 = only a patch round the well");
+                    plain(ui, "How slowly it relaxes (s)", "relax", &mut f.relax, 1.0..=120.0, "seconds the whole grid takes to go back to normal once a wave has crossed it; new waves start once it has");
                 }
                 let label = if l.terrain.is_some() { "⛰ Mountains and valley…" } else { "⛰ Add mountains…" };
                 if ui.button(label).clicked() {
