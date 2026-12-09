@@ -17,10 +17,13 @@ pub enum ListEdit {
     Duplicate { list: String, from: String, id: String },
     /// Delete the item with this id (for `lattice`, the whole block).
     Remove { list: String, id: String },
+    /// Reset: put `section` back as the scene's original file writes it
+    /// (`original` is that file's whole text). See restore.rs.
+    Restore { section: String, original: String },
 }
 
 /// Leading spaces of a line.
-fn indent(line: &str) -> usize {
+pub(super) fn indent(line: &str) -> usize {
     line.len() - line.trim_start_matches(' ').len()
 }
 
@@ -30,7 +33,7 @@ fn line_of(text: &str, offset: usize) -> usize {
 }
 
 /// The parsed list item with this id.
-fn item_node<'a>(root: &'a SNode, list: &str, id: &str) -> Option<&'a SNode> {
+pub(super) fn item_node<'a>(root: &'a SNode, list: &str, id: &str) -> Option<&'a SNode> {
     let SKind::Seq(items) = &find(root, list)?.kind else { return None };
     items.iter().find(|it| id_node(it).is_some_and(|n| matches!(&n.kind, SKind::Str(s) if s == id)))
 }
@@ -45,7 +48,7 @@ fn id_node(item: &SNode) -> Option<&SNode> {
 /// WHY the parser's span and not indentation: an item may hold blank lines
 /// or odd indents; its own last value says where it really ends. We still
 /// use lines at the front, to take the `- ` / `lattice:` before the node.
-fn node_lines(text: &str, lines: &[&str], node: &SNode, lattice: bool) -> Option<(usize, usize)> {
+pub(super) fn node_lines(text: &str, lines: &[&str], node: &SNode, lattice: bool) -> Option<(usize, usize)> {
     let line = line_of(text, node.start);
     let start = if lattice {
         lines.iter().position(|l| l.starts_with("lattice:"))?
@@ -74,6 +77,7 @@ pub(super) fn apply_list_edit(text: &str, edit: &ListEdit) -> Result<String, Str
     let lines: Vec<&str> = text.lines().collect();
     let join = |parts: &[&str]| parts.iter().map(|l| format!("{l}\n")).collect::<String>();
     match edit {
+        ListEdit::Restore { section, original } => super::restore::restore_text(text, original, section),
         ListEdit::Remove { list, id } => {
             let root = read(text)?;
             let (start, end, _) = locate(text, &lines, &root, list, id).ok_or(format!("{list}: no `{id}` in the file"))?;

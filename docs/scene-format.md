@@ -165,6 +165,26 @@ Beat and Bar. Saving writes the binding in flow style on the field's one line (c
 a field the file left out is added as a new line in its block. A binding the cards didn't
 make shows as "custom" and is edited in the Advanced inspector.
 
+**Reset** (back to how this scene came). Every card has a **Reset** button next to *Close*, and
+the toolbar has **Reset all**. A reset is like any card change: you see it at once, and **Save**
+writes it (the restored part is put back exactly as the original wrote it, comments included).
+Particles, held matter and live wells keep going; only settings go back.
+
+| card | its Reset puts back |
+|---|---|
+| Scene | `render`, `post`, `palette`, and the grid brightness (`lattice.intensity`) |
+| Camera | `camera` (position, aim, lens, up, camera moves) |
+| Grid | `lattice` (all of it, the Land's mountains included) |
+| Land | `lattice.terrain` |
+| a well / emitter / swirl / spawner | that one thing (by id); one added later has no original |
+| Reset all | the whole file |
+
+"How this scene came" is `scene.original.yaml` next to `scene.yaml`: the first Save from the
+cards copies `scene.yaml` there before writing, and nothing ever writes it again (until then,
+`scene.yaml` itself is the original). It is never loaded as a scene, and git ignores it. To make
+your current look the new starting point, delete `scene.original.yaml`. (The mapping lives in
+`engine/src/cards/reset.rs`.)
+
 ### Sources
 
 | source | meaning |

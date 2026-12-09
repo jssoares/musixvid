@@ -60,6 +60,8 @@ pub struct InspectorData {
     pub revert: bool,
     /// Out: "Save" (or Ctrl+S) was pressed; write the edits into the file.
     pub save: bool,
+    /// The scene file (Reset reads the original next to it).
+    pub path: Option<std::path::PathBuf>,
 }
 
 impl Inspector {
@@ -107,6 +109,18 @@ impl Inspector {
     /// the runtime accepts this frame's scene.
     pub fn mark(&mut self, path: &str, origin: EditOrigin) {
         self.pending.push((path.to_string(), origin));
+    }
+
+    /// A reset put these paths back (each with everything inside it; ""
+    /// = all): their earlier edits are no longer wanted.
+    pub fn forget(&mut self, paths: &[String]) {
+        let under = |k: &str| paths.iter().any(|p| p.is_empty() || k.strip_prefix(p.as_str()).is_some_and(|r| r.is_empty() || r.starts_with(['.', '['])));
+        self.dirty.retain(|k, _| !under(k));
+        self.pending.retain(|(k, _)| !under(k));
+        if paths.iter().any(String::is_empty) {
+            self.lists.clear();
+            self.pending_lists.clear();
+        }
     }
 
     /// Record an added / copied / removed thing (see `mark`).

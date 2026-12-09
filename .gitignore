@@ -10,3 +10,5 @@ analysis/output/
 # Editors / OS
 .DS_Store
 *.swp
+# Reset keeps the scene as it came here, made by the first Save from the cards
+scenes/**/*.original.yaml

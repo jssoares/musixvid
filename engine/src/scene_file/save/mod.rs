@@ -19,6 +19,10 @@ use super::parse_value::{parse_hex, parse_period};
 // Structural edits (add / copy / remove a whole thing) live in lists.rs.
 mod lists;
 pub use lists::{ListEdit, save_scene_text};
+// Reset to the scene's original, as text.
+mod restore;
+pub use restore::restore_text;
+pub(crate) use restore::split_item;
 
 /// A new value, ready to be written as YAML text.
 #[derive(Debug, Clone, PartialEq)]
@@ -632,6 +636,10 @@ fn insert_missing(root: &SNode, chars: &[char], values: &HashMap<String, Y>, sce
 /// save that produced broken YAML must never reach the disk.
 pub fn write_checked(path: &Path, text: &str) -> Result<(), String> {
     let name = path.file_name().map_or("scene.yaml".into(), |n| n.to_string_lossy().to_string());
+    // The pristine copy Reset goes back to is never written by saving.
+    if crate::scene_file::reset::is_original(path) {
+        return Err(format!("{name} is the scene's original (what Reset goes back to); it is never saved over"));
+    }
     super::parse::parse_scene(text, &name).map_err(|e| format!("not saved - the result would not load:\n{e}"))?;
     // Same directory, so the rename can't cross disks (that would not be atomic).
     let tmp = path.with_file_name(format!(".{name}.saving"));

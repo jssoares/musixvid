@@ -311,6 +311,6 @@ impl Engine {
         signals.dedup();
         let mut voices: Vec<String> = names.voices.iter().cloned().collect();
         voices.sort();
-        InspectorData { scene: Some(scene), signals, voices, sounds: names.sounds.clone(), changed: false, revert: false, save: false }
+        InspectorData { scene: Some(scene), signals, voices, sounds: names.sounds.clone(), changed: false, revert: false, save: false, path: Some(self.watcher.path().to_path_buf()) }
     }
 }

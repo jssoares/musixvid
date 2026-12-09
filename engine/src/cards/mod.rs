@@ -18,6 +18,7 @@ use crate::scene_file::kinds::{self, CardSlider};
 mod add;
 mod camera;
 mod pick;
+pub mod reset;
 mod terrain;
 mod widgets;
 use add::*;
@@ -103,6 +104,14 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
                 }
                 if ui.selectable_label(cards.open == Some(Thing::Terrain), "⛰ Land").on_hover_text("mountains on the grid and the winding valley the camera follows").clicked() {
                     cards.open = if cards.open == Some(Thing::Terrain) { None } else { Some(Thing::Terrain) };
+                }
+                if let Some(scene) = &mut d.scene
+                    && ui.button("Reset all").on_hover_text(format!("{}: every card", reset::HOVER)).clicked()
+                    && reset::reset(insp, scene, d.path.as_deref(), &[String::new()])
+                {
+                    // Things may come back or go: their cards' numbers change.
+                    cards.open = None;
+                    d.changed = true;
                 }
                 ui.toggle_value(&mut cards.advanced, "⚙ Advanced");
             });
@@ -281,6 +290,9 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             if !matches!(open, Thing::Scene | Thing::Camera | Thing::Terrain) && ui.button("Remove").clicked() {
                 action = Some("remove");
             }
+            if ui.button("Reset").on_hover_text(reset::HOVER).clicked() {
+                action = Some("reset");
+            }
             if ui.button("Close").clicked() {
                 action = Some("close");
             }
@@ -297,6 +309,10 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             ed.changed = true;
         }
         Some("land") => cards.open = Some(Thing::Terrain),
+        Some("reset") => {
+            let sections = reset::sections(open, scene);
+            ed.changed |= reset::reset(ed.insp, scene, d.path.as_deref(), &sections);
+        }
         Some(_) => cards.open = None,
         None => {}
     }
