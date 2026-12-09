@@ -30,8 +30,12 @@ struct LatticeParams {
     // `lattice.feed`: finer grid round fed wells. x = number of spots,
     // y = fine lines either side of a spot's centre (quarter spacing),
     // z = segments per fine line, w unused.
+    // `feed.wide` instead: x = 0, y = fronts, z = 0, w = finer lines per
+    // normal cell over the whole plane (1 = halves, 3 = + quarters);
+    // the plane-wide fed level is land_offset.w.
     fine: vec4u,
-    // Two per spot: [xyz = centre, w = fed 0..2], [x = reach, y = glow, zw unused].
+    // Two per spot: [xyz = centre, w = fed 0..2], [x = reach, y = glow,
+    // z = front width (`feed.wide` only), w unused].
     spots: array<vec4f, 16>,
 }
 
@@ -181,7 +185,12 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
 
     var p: vec2f;
     var main_step = vec3f(0.0); // world offset to the neighbouring normal line (for `thin`)
-    if (fine) {
+    if (fine && L.fine.w > 0u) {
+        let f = plane_line(vi - base_lines * per_line, t, along);
+        p = f.p;
+        fine_gain = f.gain;
+        fine_step = f.step;
+    } else if (fine) {
         let f = fine_line(vi - base_lines * per_line);
         p = f.p;
         fine_gain = f.gain;
@@ -265,7 +274,17 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
             // Half the NDC distance: a fraction of the screen's height.
             footprint = length(a - b) * 0.5;
         }
-        out.color *= fine_gain * smoothstep(0.002, 0.005, footprint);
+        var crowd = smoothstep(0.002, 0.005, footprint);
+        if (L.fine.w > 0u && L.land_offset.z > 0.0) {
+            // `feed.wide` with `thin`: the finer lines over the whole plane
+            // dissolve into the distance like the normal ones.
+            crowd = smoothstep(0.4 * L.land_offset.z, L.land_offset.z, footprint);
+        }
+        out.color *= fine_gain * crowd;
+        if (fine_gain <= 0.0) {
+            // Not fed here: a zero-length line, nothing to rasterise.
+            out.clip = vec4f(0.0, 0.0, 0.0, 1.0);
+        }
     } else if (L.land_offset.z > 0.0) {
         // `lattice.thin`: the same for the normal lines. Far away at a
         // grazing angle many lines share a pixel row and add up to a
@@ -351,6 +370,62 @@ fn fine_line(fi: u32) -> FineVertex {
     // line together (otherwise the core turns into a solid bright blob).
     let core = smoothstep(0.05, 0.4, d);
     out.gain = level * falloff * core * (1.0 + glow);
+    return out;
+}
+
+// `feed.wide`: one vertex of the finer lines over the whole plane. They
+// sit between the normal lines (same sway, same scroll), `L.fine.w` per
+// normal cell: 1 = the half line, 3 = the quarter, half, quarter lines.
+// How fine the grid is at a point: the plane-wide level, or behind a
+// spot's front (reach) as fed as that spot, ramping up over the front's
+// width, whichever is more.
+fn plane_line(pi: u32, t: f32, along: vec2f) -> FineVertex {
+    let per_line = L.segments * 2u;
+    let per_cell = L.fine.w;
+    let line_p = pi / per_line;
+    let cell = line_p / per_cell;
+    var o = 2.0; // in quarter spacings past the normal line
+    if (per_cell == 3u) {
+        o = f32(line_p % per_cell + 1u);
+    }
+    let kind = u32(o);
+    let spacing = L.center.w;
+    let time = L.half.z;
+    let nx = 2u * L.lines_x + 1u;
+    var out: FineVertex;
+    if (cell < nx) {
+        let base = (f32(cell) - f32(L.lines_x) + L.color.a + o * 0.25) * spacing;
+        out.p = vec2f(base + sin(time * L.wave.y + base * L.wave.z) * L.wave.x, mix(-L.half.y, L.half.y, t) + along.y);
+        out.step = vec3f(spacing * 0.25, 0.0, 0.0);
+    } else {
+        let base = (f32(cell - nx) - f32(L.lines_y) + L.wave.w + o * 0.25) * spacing;
+        out.p = vec2f(mix(-L.half.x, L.half.x, t) + along.x, base + sin(time * L.wave.y + base * L.wave.z) * L.wave.x);
+        out.step = vec3f(0.0, spacing * 0.25, 0.0);
+    }
+    let w = L.center.xy + out.p; // world xy before the wells bend it
+    var fed = L.land_offset.w;
+    var glow = 0.0;
+    var core = 1.0;
+    for (var i = 0u; i < min(L.fine.y, 8u); i++) {
+        let c = L.spots[2u * i];
+        let m = L.spots[2u * i + 1u];
+        let d = length(w - c.xy);
+        let behind = max(m.x - d, 0.0) / max(m.z, 1e-3);
+        fed = max(fed, min(c.w, behind));
+        glow = max(glow, m.y * smoothstep(0.0, 1.0, behind));
+        // Thin out right at a well, where the dent bunches every line.
+        core = min(core, smoothstep(0.05, 0.4, d));
+    }
+    // Half lines come in with fed 0..1, quarter lines with fed 1..2.
+    var level = smoothstep(1.0, 2.0, fed);
+    if (kind == 2u) {
+        level = smoothstep(0.0, 1.0, fed);
+        out.step *= 2.0;
+    }
+    // Fainter than the normal lines: a plane full of them must not just
+    // turn the whole grid brighter.
+    let faint = select(0.45, 0.65, kind == 2u);
+    out.gain = level * faint * core * (1.0 + glow);
     return out;
 }
 

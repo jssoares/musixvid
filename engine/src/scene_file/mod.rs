@@ -8,6 +8,7 @@ mod edit;
 mod error;
 mod eval;
 mod feed;
+pub use feed::FRONT as FEED_FRONT;
 mod focus;
 pub mod grid;
 pub mod kinds;

@@ -257,6 +257,16 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 let [sx, sy] = &mut l.scroll;
                 number(ui, &mut ed, "scroll speed sideways (lines/beat)", sx, -2.0..=2.0);
                 number(ui, &mut ed, "scroll speed forwards (lines/beat)", sy, -2.0..=2.0);
+                // `lattice.feed.wide`: finer grid spreading from feeding wells.
+                if let Some(f) = &mut l.feed {
+                    let mut plain = |ui: &mut Ui, label: &str, key: &str, x: &mut f32, range: std::ops::RangeInclusive<f32>, hover: &str| {
+                        if ui.add(egui::Slider::new(x, range).text(label)).on_hover_text(hover).changed() {
+                            ed.mark_field(format!("lattice.feed.{key}"));
+                        }
+                    };
+                    plain(ui, "How fast finer grid spreads", "wide", &mut f.wide, 0.0..=2.0, "how fast (units a second) finer grid spreads out from a well that swallows matter, over the whole grid; 0 = only a patch round the well");
+                    plain(ui, "How slowly it relaxes (s)", "relax", &mut f.relax, 1.0..=120.0, "seconds the whole grid takes to go back to normal once the wells stop feeding");
+                }
                 let label = if l.terrain.is_some() { "⛰ Mountains and valley…" } else { "⛰ Add mountains…" };
                 if ui.button(label).clicked() {
                     action = Some("land");

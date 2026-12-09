@@ -68,6 +68,9 @@ pub struct LatticeParams {
     pub sinks: [LatticeSink; MAX_SINKS],
     /// `lattice.feed`: x = spots, y = fine lines either side of a spot,
     /// z = segments per fine line, w unused. All 0 = no fine lines.
+    /// `feed.wide` instead: x = 0, y = fronts, z = 0, w = finer lines drawn
+    /// per normal cell over the whole plane (1 = halves, 3 = halves and
+    /// quarters, 0 = none); the plane-wide level rides in `land_offset.w`.
     pub fine: [u32; 4],
     /// Two per spot: [xyz = centre, w = fed], [x = reach, y = glow, 0, 0].
     pub spots: [[f32; 4]; 2 * MAX_SPOTS],
@@ -80,7 +83,9 @@ impl LatticeParams {
         // Fine lines round fed wells: per spot, (2n + 1) each way.
         let [spots, n, fine_segments, _] = self.fine;
         let fine = spots * 2 * (2 * n + 1) * fine_segments * 2;
-        lines * self.segments * 2 + fine
+        // `feed.wide`: finer lines over the whole plane, like the normal ones.
+        let plane = self.fine[3] * lines * self.segments * 2;
+        lines * self.segments * 2 + fine + plane
     }
 }
 
@@ -128,7 +133,19 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
     // Fine lines round fed wells: every patch is as big as the widest
     // reach, in quarter spacings (at least one line, at most FINE_LINES).
     let spots = &l.feed[..l.feed.len().min(MAX_SPOTS)];
-    if !spots.is_empty() {
+    if let Some(level) = l.feed_plane {
+        // `feed.wide`: one set of finer lines over the whole grid; each
+        // spot is a front. Only draw them while something is fed, and the
+        // quarter lines only once something is fed past halves.
+        let most = spots.iter().map(|s| s.fed).fold(level, f32::max);
+        let per_cell = if most > 1.0 { 3 } else if most > 0.0 { 1 } else { 0 };
+        params.fine = [0, spots.len() as u32, 0, per_cell];
+        params.land_offset[3] = level;
+        for (i, s) in spots.iter().enumerate() {
+            params.spots[2 * i] = [s.pos.x, s.pos.y, s.pos.z, s.fed];
+            params.spots[2 * i + 1] = [s.radius, s.glow, crate::scene_file::FEED_FRONT, 0.0];
+        }
+    } else if !spots.is_empty() {
         let reach = spots.iter().map(|s| s.radius).fold(0.0, f32::max);
         let n = ((reach / (spacing * 0.25)).ceil() as u32).clamp(1, FINE_LINES);
         params.fine = [spots.len() as u32, n, FINE_SEGMENTS, 0];

@@ -305,6 +305,8 @@ lattice:
     bright: 0.8         # fresh lines glow this much extra
     radiate: 400        # grains per second from a fully fed well
     matter: dust
+    wide: 0.5           # finer grid spreads over the whole grid from feeding wells, units a second
+    relax: 30           # seconds the whole grid takes to relax back to normal
 
 palette:
   default: ["#02040a", "#1a3a6a", "#d0e4ff"]

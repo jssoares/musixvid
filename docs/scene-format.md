@@ -595,11 +595,22 @@ lattice:
     bright: 1.0    # extra brightness of fresh lines (default 1.0)
     radiate: 0     # grains per second sent back out by a fully fed well (default 0 = none)
     matter: dust   # matter state of those grains; looks like the first emitter of that matter
+    wide: 0        # units/s a front of finer grid spreads over the WHOLE grid (default 0 = patches only)
+    relax: 30      # with `wide`: seconds the whole grid takes to relax back to normal
 ```
 
 `radiate` (Hawking-like): each fed well becomes a slow, faint emitter circling just outside it,
 sending tiny grains outward, so matter circulates. It needs an emitter with the same `matter`
 to copy its look from.
+
+`wide` (> 0) makes the finer grid spread over the whole of spacetime instead of a patch: from
+each feeding well a front moves outward at `wide` units per second (and keeps moving, like a
+ripple, after the well stops), half lines leading and quarter lines a few units behind, each
+fading in smoothly. While any well feeds, the whole grid also slowly grows finer (as fast as a
+front would cross ~15 units), so with enough feeding it covers the entire plane. Once feeding
+stops, everything relaxes back to the normal spacing over `relax` seconds. `radius`, `spread`
+and `fade` are not used then. The extra lines are fainter than the normal ones and dissolve into
+the distance with `thin`.
 
 ### Terrain: mountains and a winding valley (`lattice.terrain`)
 

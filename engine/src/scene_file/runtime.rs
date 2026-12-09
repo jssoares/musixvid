@@ -557,6 +557,7 @@ impl SceneRuntime {
             Some(feed) => feed_state.step(feed, &sinks, frame.t, frame.dt),
             None => Vec::new(),
         };
+        let feed_plane = scene.lattice.as_ref().and_then(|l| l.feed.as_ref()).filter(|f| f.wide > 0.0).map(|_| feed_state.plane_level());
         let lattice = scene.lattice.as_mut().map(|l| {
             let intensity = eval(&mut l.intensity, &cx).max(0.0);
             let terrain = match (&land, &mut l.terrain) {
@@ -581,6 +582,7 @@ impl SceneRuntime {
                 scroll: scroll.0,
                 terrain,
                 feed: feed_spots.clone(),
+                feed_plane,
                 thin: l.thin,
             }
         });

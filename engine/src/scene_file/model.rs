@@ -591,6 +591,14 @@ pub struct Feed {
     pub radiate: f32,
     /// Matter state of those grains (`matter.states` name; "" = default).
     pub matter: String,
+    /// `wide`: how fast (scene units per second) a front of finer grid
+    /// spreads out from a feeding well over the WHOLE grid, like a slow
+    /// tide: half spacing first, quarter spacing behind it as feeding goes
+    /// on. 0 = off (finer grid only in a patch of `radius` round the well).
+    pub wide: f32,
+    /// With `wide`: seconds the whole grid takes to relax from quarter
+    /// spacing back to the normal grid once feeding stops.
+    pub relax: f32,
 }
 
 /// `lattice.terrain`: lifts the grid into mountains around a winding valley

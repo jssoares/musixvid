@@ -207,6 +207,10 @@ pub struct LatticeState {
     pub terrain: Option<TerrainState>,
     /// Patches of finer grid around fed wells (`lattice.feed`); empty = none.
     pub feed: Vec<FeedSpot>,
+    /// `lattice.feed.wide`: Some(level the whole grid is fed to, 0..2) =
+    /// the finer grid spreads over the whole plane from the spots' fronts;
+    /// None = finer grid only in patches round the spots.
+    pub feed_plane: Option<f32>,
     /// `lattice.thin`: dim lines closer than this on screen (fraction of
     /// the screen height); 0 = off.
     pub thin: f32,
