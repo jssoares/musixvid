@@ -559,6 +559,33 @@ pub struct Lattice {
     pub scroll: [Value; 2],
     /// Mountains and a winding valley (`terrain:`); None = a flat grid.
     pub terrain: Option<Terrain>,
+    /// The grid grows finer around wells that swallow matter (`feed:`).
+    /// None = off (the grid never changes).
+    pub feed: Option<Feed>,
+}
+
+/// `lattice.feed`: wells that swallow matter feed the grid around them.
+/// Extra lines appear between the old ones (half, then quarter spacing),
+/// spread outward, start bright, and fade back once feeding stops. The well
+/// also slowly sends faint grains back out (`radiate`).
+/// Plain numbers (not bindable): they describe how the world works.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Feed {
+    /// How fast a well feeds, per second, per unit of its pull. Fed 1 =
+    /// cells split in two, fed 2 = cells split in four.
+    pub rate: f32,
+    /// Largest reach of the finer mesh around a well, scene units.
+    pub radius: f32,
+    /// How fast the finer mesh spreads outward, scene units per second.
+    pub spread: f32,
+    /// Seconds to fade back to the normal grid once feeding stops.
+    pub fade: f32,
+    /// Extra brightness of freshly grown lines (0 = none).
+    pub bright: f32,
+    /// Grains per second sent back out by a fully fed well (0 = none).
+    pub radiate: f32,
+    /// Matter state of those grains (`matter.states` name; "" = default).
+    pub matter: String,
 }
 
 /// `lattice.terrain`: lifts the grid into mountains around a winding valley

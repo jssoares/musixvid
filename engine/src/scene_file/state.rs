@@ -205,6 +205,21 @@ pub struct LatticeState {
     pub scroll: [f32; 2],
     /// Mountains and valley, if `lattice.terrain` is set.
     pub terrain: Option<TerrainState>,
+    /// Patches of finer grid around fed wells (`lattice.feed`); empty = none.
+    pub feed: Vec<FeedSpot>,
+}
+
+/// One patch of finer grid around a well that swallowed matter.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FeedSpot {
+    /// Centre (the well, or where it was), world units.
+    pub pos: Vec3,
+    /// 0 = normal grid, 1 = cells split in two, 2 = split in four.
+    pub fed: f32,
+    /// How far the finer mesh reaches right now, scene units.
+    pub radius: f32,
+    /// Extra brightness of the new lines (fresh growth glows).
+    pub glow: f32,
 }
 
 /// The land for this frame (see `model::Terrain`).

@@ -784,7 +784,7 @@ fn post(p: &mut Parser, node: Option<&Node>) -> Post {
 fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     let path = "lattice";
     p.entries(node, path);
-    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain"]);
+    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain", "feed"]);
     let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
     let wave = get(node, "wave").unwrap_or(&empty);
     p.check_keys(wave, "lattice.wave", &["amplitude", "speed", "wavelength"]);
@@ -813,7 +813,28 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
         wells: val(p, node, "wells", path, 0.0),
         scroll: min_max(p, node, "scroll", path, [0.0, 0.0]),
         terrain: get(node, "terrain").map(|n| terrain(p, n)),
+        feed: get(node, "feed").map(|n| feed(p, n)),
     }
+}
+
+/// `lattice.feed`: plain numbers, each with a default.
+fn feed(p: &mut Parser, node: &Node) -> Feed {
+    let path = "lattice.feed";
+    p.entries(node, path);
+    p.check_keys(node, path, &["rate", "radius", "spread", "fade", "bright", "radiate", "matter"]);
+    // A number if the key is there, else the default.
+    let mut num = |key: &str, default: f32| match get(node, key) {
+        Some(n) => p.number(n, &join(path, key)),
+        None => default,
+    };
+    let rate = num("rate", 0.3);
+    let radius = num("radius", 1.0).max(0.0);
+    let spread = num("spread", 0.3).max(0.0);
+    let fade = num("fade", 6.0).max(0.0);
+    let bright = num("bright", 1.0).max(0.0);
+    let radiate = num("radiate", 0.0).max(0.0);
+    let matter = get(node, "matter").map(|n| p.text(n, &join(path, "matter"))).unwrap_or_default();
+    Feed { rate, radius, spread, fade, bright, radiate, matter }
 }
 
 fn terrain(p: &mut Parser, node: &Node) -> Terrain {

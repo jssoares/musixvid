@@ -7,6 +7,7 @@ use glam::{Quat, Vec3};
 
 use super::error::SceneErrors;
 use super::eval::{Ctx, Inst, eval};
+use super::feed::{FeedState, radiation_emitters};
 use super::focus::{Focus, follow_zoom, smooth_k};
 use super::grid::Grid;
 use super::edit::fit_state;
@@ -57,6 +58,8 @@ pub struct SceneRuntime {
     follow_state: Option<(Vec3, f32)>,
     /// `camera.moves`' smoothers and its last change.
     moves_state: MovesState,
+    /// `lattice.feed`: the patches of finer grid around fed wells.
+    feed_state: FeedState,
     /// Normalised mass (held particles / absorb_scale) per sink key (see
     /// `SinkState::key`), as last read back from the GPU.
     masses: HashMap<String, f32>,
@@ -106,6 +109,7 @@ impl SceneRuntime {
             focus: Focus::default(),
             follow_state: None,
             moves_state: MovesState::default(),
+            feed_state: FeedState::default(),
             masses: HashMap::new(),
             scroll: ([0.0; 2], None),
             travel: None,
@@ -243,7 +247,7 @@ impl SceneRuntime {
     /// Evaluate every binding for this frame. `aspect` is output width / height.
     pub fn evaluate(&mut self, frame: &FrameContext, aspect: f32) -> SceneState {
         let SceneRuntime {
-            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, masses, scroll, travel, voice_events, well_drift, wells_t, ..
+            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, feed_state, masses, scroll, travel, voice_events, well_drift, wells_t, ..
         } = self;
         let masses = &*masses;
         // Authored wells start from their own place again after a backwards
@@ -547,6 +551,12 @@ impl SceneRuntime {
             shake: eval(&mut p.shake, &cx),
         };
 
+        // `lattice.feed`: wells that swallow matter grow finer grid round
+        // them (and send faint grains back out, added after `focus` below).
+        let feed_spots = match scene.lattice.as_ref().and_then(|l| l.feed.as_ref()) {
+            Some(feed) => feed_state.step(feed, &sinks, frame.t, frame.dt),
+            None => Vec::new(),
+        };
         let lattice = scene.lattice.as_mut().map(|l| {
             let intensity = eval(&mut l.intensity, &cx).max(0.0);
             let terrain = match (&land, &mut l.terrain) {
@@ -570,6 +580,7 @@ impl SceneRuntime {
                 wells: eval(&mut l.wells, &cx),
                 scroll: scroll.0,
                 terrain,
+                feed: feed_spots.clone(),
             }
         });
 
@@ -581,6 +592,16 @@ impl SceneRuntime {
 
         // Measured after everything else, so it is read next frame.
         focus.update(frame.dt, &emitters, &sinks, &vortices, &bodies, &bursts);
+        // Radiation from fed wells. Added after `focus`, so the camera never
+        // drifts towards these faint grains.
+        if let Some(feed) = scene.lattice.as_ref().and_then(|l| l.feed.as_ref()) {
+            let like = emitters.iter().find(|e| e.matter == feed.matter).cloned();
+            for e in radiation_emitters(feed, &feed_spots, like.as_ref(), frame.t) {
+                if emitters.len() < MAX_EMITTERS {
+                    emitters.push(e);
+                }
+            }
+        }
 
         let signals = scene.signals.iter().map(|(n, _)| (n.clone(), signal_values[n])).collect();
         let fluid = scene.fluid.as_mut().map(|f| super::matter::eval_fluid(f, &cx));

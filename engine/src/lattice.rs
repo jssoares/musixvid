@@ -21,6 +21,12 @@ pub const SEGMENTS: u32 = 96;
 pub const MAX_LINES_PER_SIDE: u32 = 150;
 /// The shader has room for this many sinks.
 pub const MAX_SINKS: usize = 8;
+/// ... and this many patches of finer grid round fed wells (`lattice.feed`).
+pub const MAX_SPOTS: usize = 8;
+/// Fine lines either side of a patch's centre, at most (quarter spacing).
+pub const FINE_LINES: u32 = 64;
+/// Straight pieces per fine line (they are short).
+pub const FINE_SEGMENTS: u32 = 32;
 
 /// One sink as the shader sees it. Must match `LatticeSink` in lattice.wgsl.
 #[repr(C)]
@@ -60,13 +66,21 @@ pub struct LatticeParams {
     pub segments: u32,
     pub sink_count: u32,
     pub sinks: [LatticeSink; MAX_SINKS],
+    /// `lattice.feed`: x = spots, y = fine lines either side of a spot,
+    /// z = segments per fine line, w unused. All 0 = no fine lines.
+    pub fine: [u32; 4],
+    /// Two per spot: [xyz = centre, w = fed], [x = reach, y = glow, 0, 0].
+    pub spots: [[f32; 4]; 2 * MAX_SPOTS],
 }
 
 impl LatticeParams {
     /// Vertices to draw: two per segment, `SEGMENTS` per line.
     pub fn vertex_count(&self) -> u32 {
         let lines = (2 * self.lines_x + 1) + (2 * self.lines_y + 1);
-        lines * self.segments * 2
+        // Fine lines round fed wells: per spot, (2n + 1) each way.
+        let [spots, n, fine_segments, _] = self.fine;
+        let fine = spots * 2 * (2 * n + 1) * fine_segments * 2;
+        lines * self.segments * 2 + fine
     }
 }
 
@@ -108,6 +122,18 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
     for (slot, s) in params.sinks.iter_mut().zip(sinks) {
         slot.pos_strength = [s.pos.x, s.pos.y, s.pos.z, s.strength];
         slot.radius = [s.radius, 0.0, 0.0, 0.0];
+    }
+    // Fine lines round fed wells: every patch is as big as the widest
+    // reach, in quarter spacings (at least one line, at most FINE_LINES).
+    let spots = &l.feed[..l.feed.len().min(MAX_SPOTS)];
+    if !spots.is_empty() {
+        let reach = spots.iter().map(|s| s.radius).fold(0.0, f32::max);
+        let n = ((reach / (spacing * 0.25)).ceil() as u32).clamp(1, FINE_LINES);
+        params.fine = [spots.len() as u32, n, FINE_SEGMENTS, 0];
+        for (i, s) in spots.iter().enumerate() {
+            params.spots[2 * i] = [s.pos.x, s.pos.y, s.pos.z, s.fed];
+            params.spots[2 * i + 1] = [s.radius, s.glow, 0.0, 0.0];
+        }
     }
     params
 }
@@ -285,6 +311,8 @@ pub(crate) fn lattice_params_fields() -> Vec<(&'static str, usize)> {
         ("segments", offset_of!(LatticeParams, segments)),
         ("sink_count", offset_of!(LatticeParams, sink_count)),
         ("sinks", offset_of!(LatticeParams, sinks)),
+        ("fine", offset_of!(LatticeParams, fine)),
+        ("spots", offset_of!(LatticeParams, spots)),
     ]
 }
 

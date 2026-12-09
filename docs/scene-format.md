@@ -576,6 +576,31 @@ lattice:
   scrolls faster when it's loud. Pauses with playback.
 - Lines are 1 pixel wide. See `scenes/lattice-demo/` for a full scene.
 
+### The grid grows from swallowed matter (`lattice.feed`)
+
+Off unless present. Every well that pulls (strength > 0) "feeds" the grid round itself; the
+pull stands in for the matter it swallows. With more feeding, extra lines appear between the
+old ones: first every cell splits in two (fed 1), then in four (fed 2). The finer patch
+spreads outward, its new lines start bright and settle, and once the well stops feeding (or is
+gone) the patch glides on with the grid and fades back. Fine lines that would sit closer than
+a few pixels on screen fade out (no shimmer). At most 8 patches. Plain numbers, not bindable.
+
+```yaml
+lattice:
+  feed:
+    rate: 0.3      # fed per second per unit of pull (default 0.3)
+    radius: 1.0    # widest reach of the finer mesh, scene units (default 1.0)
+    spread: 0.3    # how fast it spreads outward, units per second (default 0.3)
+    fade: 6        # seconds to fade back once feeding stops (default 6)
+    bright: 1.0    # extra brightness of fresh lines (default 1.0)
+    radiate: 0     # grains per second sent back out by a fully fed well (default 0 = none)
+    matter: dust   # matter state of those grains; looks like the first emitter of that matter
+```
+
+`radiate` (Hawking-like): each fed well becomes a slow, faint emitter circling just outside it,
+sending tiny grains outward, so matter circulates. It needs an emitter with the same `matter`
+to copy its look from.
+
 ### Terrain: mountains and a winding valley (`lattice.terrain`)
 
 The grid rises into mountains either side of a **winding valley**, and the camera flies along

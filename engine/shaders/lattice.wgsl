@@ -27,6 +27,12 @@ struct LatticeParams {
     segments: u32,       // segments per line
     sink_count: u32,
     sinks: array<LatticeSink, 8>,
+    // `lattice.feed`: finer grid round fed wells. x = number of spots,
+    // y = fine lines either side of a spot's centre (quarter spacing),
+    // z = segments per fine line, w unused.
+    fine: vec4u,
+    // Two per spot: [xyz = centre, w = fed 0..2], [x = reach, y = glow, zw unused].
+    spots: array<vec4f, 16>,
 }
 
 // Same camera uniform as particles.wgsl (the Rust `ViewUniform`).
@@ -166,8 +172,20 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         along = L.land_offset.xy - seg * floor(L.land_offset.xy / seg);
     }
 
+    // Every vertex after the normal grid's belongs to the finer patches
+    // round fed wells (`lattice.feed`): see `fine_line` below.
+    let base_lines = nx + 2u * L.lines_y + 1u;
+    let fine = line >= base_lines;
+    var fine_gain = 1.0;
+    var fine_step = vec3f(0.0); // world offset to the neighbouring fine line
+
     var p: vec2f;
-    if (line < nx) {
+    if (fine) {
+        let f = fine_line(vi - base_lines * per_line);
+        p = f.p;
+        fine_gain = f.gain;
+        fine_step = f.step;
+    } else if (line < nx) {
         // Vertical line.
         // `+ L.color.a` slides every line by the scroll (a fraction of a
         // spacing); the edge fade hides lines coming and going.
@@ -233,6 +251,93 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         }
     }
     out.color = color * edge_fade * (1.0 + glow) * fog;
+    if (fine) {
+        // Fade fine lines out where they would be closer than a few pixels
+        // on screen (far away or seen at a grazing angle): no shimmer.
+        let other = V.view_proj * vec4f(world + fine_step, 1.0);
+        var footprint = 0.0;
+        if (out.clip.w > 1e-4 && other.w > 1e-4) {
+            let a = out.clip.xy / out.clip.w;
+            let b = other.xy / other.w;
+            // Half the NDC distance: a fraction of the screen's height.
+            footprint = length(a - b) * 0.5;
+        }
+        out.color *= fine_gain * smoothstep(0.002, 0.005, footprint);
+    }
+    return out;
+}
+
+// One vertex of a fine line round a fed well. `fi` counts from the first
+// fine vertex. Each spot has (2n + 1) vertical then (2n + 1) horizontal
+// lines a quarter spacing apart, centred on the spot and snapped to the
+// scrolling grid, so they sit exactly between the normal lines.
+struct FineVertex {
+    p: vec2f,       // grid-local position (like `p` in vs_lattice)
+    gain: f32,      // brightness: 0 = invisible
+    step: vec3f,    // world offset to the neighbouring line of this level
+}
+
+fn fine_line(fi: u32) -> FineVertex {
+    let segs = L.fine.z;
+    let n = L.fine.y;
+    let per_line = segs * 2u;
+    let lines_per_dir = 2u * n + 1u;
+    let line = fi / per_line;
+    let t = f32((fi % per_line) / 2u + fi % 2u) / f32(segs);
+    let spot = min(line / (2u * lines_per_dir), 7u);
+    let in_spot = line % (2u * lines_per_dir);
+    let vertical = in_spot < lines_per_dir;
+    let j = i32(in_spot % lines_per_dir) - i32(n);
+
+    let centre = L.spots[2u * spot];
+    let more = L.spots[2u * spot + 1u];
+    let fed = centre.w;
+    let reach = more.x;
+    let glow = more.y;
+    let q = L.center.w * 0.25; // quarter spacing
+    let c = centre.xy - L.center.xy; // spot centre, grid-local
+    let half = f32(n) * q;
+    let time = L.half.z;
+
+    // Which quarter line: k counts quarter spacings, the scroll included.
+    var scroll = L.color.a;
+    var across = c.x;
+    var along_c = c.y;
+    if (!vertical) {
+        scroll = L.wave.w;
+        across = c.y;
+        along_c = c.x;
+    }
+    let k = i32(round(across / q - 4.0 * scroll)) + j;
+    let kind = ((k % 4) + 4) % 4; // 0 = a normal line, 2 = half, 1 / 3 = quarter
+    let base = (f32(k) + 4.0 * scroll) * q;
+    let pos = base + sin(time * L.wave.y + base * L.wave.z) * L.wave.x;
+    let along = along_c + mix(-half, half, t);
+
+    var out: FineVertex;
+    if (vertical) {
+        out.p = vec2f(pos, along);
+        out.step = vec3f(q, 0.0, 0.0);
+    } else {
+        out.p = vec2f(along, pos);
+        out.step = vec3f(0.0, q, 0.0);
+    }
+    // Half lines come in with fed 0..1, quarter lines with fed 1..2.
+    var level = smoothstep(1.0, 2.0, fed);
+    if (kind == 2) {
+        level = smoothstep(0.0, 1.0, fed);
+        out.step *= 2.0;
+    }
+    if (kind == 0) {
+        level = 0.0; // already drawn by the normal grid
+    }
+    // Soft round edge, out to the current reach.
+    let d = length(out.p - c);
+    let falloff = 1.0 - smoothstep(0.5 * reach, reach, d);
+    // ...and thin out right at the centre, where the dent bunches every
+    // line together (otherwise the core turns into a solid bright blob).
+    let core = smoothstep(0.05, 0.4, d);
+    out.gain = level * falloff * core * (1.0 + glow);
     return out;
 }
 

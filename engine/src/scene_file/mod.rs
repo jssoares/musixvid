@@ -7,6 +7,7 @@
 mod edit;
 mod error;
 mod eval;
+mod feed;
 mod focus;
 pub mod grid;
 pub mod kinds;
