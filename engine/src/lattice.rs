@@ -55,7 +55,7 @@ pub struct LatticeParams {
     pub terrain: [f32; 4],
     /// x = bend every, y = seed, z = snow line, w = 1 if terrain is on.
     pub terrain2: [f32; 4],
-    /// xy = how far the land has scrolled (scene units).
+    /// xy = how far the land has scrolled (scene units), z = `thin` (0 = off).
     pub land_offset: [f32; 4],
     /// rgb = low land / high land / snow colour * intensity.
     pub low: [f32; 4],
@@ -119,6 +119,8 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
         params.high = rgb(t.high);
         params.snow = rgb(t.snow);
     }
+    // `lattice.thin` rides in the spare z (0 = off: the shader skips it).
+    params.land_offset[2] = l.thin;
     for (slot, s) in params.sinks.iter_mut().zip(sinks) {
         slot.pos_strength = [s.pos.x, s.pos.y, s.pos.z, s.strength];
         slot.radius = [s.radius, 0.0, 0.0, 0.0];

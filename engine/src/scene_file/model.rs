@@ -562,6 +562,11 @@ pub struct Lattice {
     /// The grid grows finer around wells that swallow matter (`feed:`).
     /// None = off (the grid never changes).
     pub feed: Option<Feed>,
+    /// Fade the grid's lines where they crowd together on screen (`thin:`,
+    /// a gap as a fraction of the screen height; lines closer than that
+    /// dim, gone at 40 % of it). 0 = off. Hides the bright band the far
+    /// grid makes at a grazing angle.
+    pub thin: f32,
 }
 
 /// `lattice.feed`: wells that swallow matter feed the grid around them.

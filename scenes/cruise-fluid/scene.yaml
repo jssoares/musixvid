@@ -172,14 +172,17 @@ emitters:
     shape: streak
     color: { hue: 0.58, sat: 0.6, value: 1.0, intensity: { hits: drums, envelope: [0.005, 0.25], range: [0.5, 1.6] } }
 
-  # Dust: four sources sweeping back and forth across the far edge of the
-  # plane (once a beat each, a quarter apart), laying down a thin even
-  # carpet of grains that the flow brings in with the grid. The wells sweep
-  # it up as they pass. Denser when the track is fuller, thin when quiet.
-  - { id: dust1, pos: [{ lfo: tri, period: 1beat, phase: 0, range: [-4.2, 4.2] }, 4.6, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
-  - { id: dust2, pos: [{ lfo: tri, period: 1beat, phase: 0.25, range: [-4.2, 4.2] }, 4.6, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
-  - { id: dust3, pos: [{ lfo: tri, period: 1beat, phase: 0.5, range: [-4.2, 4.2] }, 4.6, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
-  - { id: dust4, pos: [{ lfo: tri, period: 1beat, phase: 0.75, range: [-4.2, 4.2] }, 4.6, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
+  # Dust: four sources sweeping back and forth across the plane (once a
+  # beat each, a quarter apart) AND up and down its depth (unrelated
+  # periods), so the grains are laid over the whole sheet, not along one
+  # line: no "front" of fresh dust ahead of the ship. The flow brings them
+  # in with the grid, so the sheet is thin far away and fuller near the
+  # ship. The wells sweep it up as they pass. Denser when the track is
+  # fuller, thin when quiet.
+  - { id: dust1, pos: [{ lfo: tri, period: 1beat, phase: 0, range: [-4.2, 4.2] }, { lfo: tri, period: 0.37, range: [-2.3, 4.8] }, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
+  - { id: dust2, pos: [{ lfo: tri, period: 1beat, phase: 0.25, range: [-4.2, 4.2] }, { lfo: tri, period: 0.53, range: [-2.3, 4.8] }, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
+  - { id: dust3, pos: [{ lfo: tri, period: 1beat, phase: 0.5, range: [-4.2, 4.2] }, { lfo: tri, period: 0.71, range: [-2.3, 4.8] }, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
+  - { id: dust4, pos: [{ lfo: tri, period: 1beat, phase: 0.75, range: [-4.2, 4.2] }, { lfo: tri, period: 0.89, range: [-2.3, 4.8] }, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
 
 # The finale: a supermassive black hole ahead of the ship. It does not
 # exist (no pull, no size) until `finale` starts, then grows over the last
@@ -280,6 +283,10 @@ lattice:
   pos: [0, 0, 0]
   scroll: [0, -1]
   size: [30, 40]                 # reaches the top edge in landscape AND portrait (portrait sees ~17 units ahead)
+  # Far away the lines crowd together on screen and add up to a bright
+  # band; fade each line as its gap to the next shrinks below this
+  # (a fraction of the screen height), so the grid dissolves into the dark.
+  thin: 0.012
   wave:
     amplitude: { from: level, range: [0, 0.03] }
     speed: { from: level, range: [0.2, 0.6] }   # a very slow ripple

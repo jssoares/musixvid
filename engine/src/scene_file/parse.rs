@@ -784,7 +784,7 @@ fn post(p: &mut Parser, node: Option<&Node>) -> Post {
 fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     let path = "lattice";
     p.entries(node, path);
-    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain", "feed"]);
+    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain", "feed", "thin"]);
     let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
     let wave = get(node, "wave").unwrap_or(&empty);
     p.check_keys(wave, "lattice.wave", &["amplitude", "speed", "wavelength"]);
@@ -814,6 +814,7 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
         scroll: min_max(p, node, "scroll", path, [0.0, 0.0]),
         terrain: get(node, "terrain").map(|n| terrain(p, n)),
         feed: get(node, "feed").map(|n| feed(p, n)),
+        thin: get(node, "thin").map(|n| p.number(n, "lattice.thin").max(0.0)).unwrap_or(0.0),
     }
 }
 

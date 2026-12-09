@@ -581,6 +581,7 @@ impl SceneRuntime {
                 scroll: scroll.0,
                 terrain,
                 feed: feed_spots.clone(),
+                thin: l.thin,
             }
         });
 

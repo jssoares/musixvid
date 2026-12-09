@@ -18,7 +18,7 @@ struct LatticeParams {
     wave: vec4f,         // x = amplitude, y = speed (rad/s), z = 2*pi / wavelength, w = scroll y (lines)
     terrain: vec4f,      // x = height, y = roughness, z = valley width, w = wind
     terrain2: vec4f,     // x = bend every, y = seed, z = snow line, w = 1 if terrain is on
-    land_offset: vec4f,  // xy = scroll so far (scene units): land point = world xy - this
+    land_offset: vec4f,  // xy = scroll so far (scene units): land point = world xy - this; z = thin (0 = off)
     low: vec4f,          // rgb = low land colour * intensity
     high: vec4f,         // rgb = high land colour * intensity
     snow: vec4f,         // rgb = snow colour * intensity
@@ -180,6 +180,7 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     var fine_step = vec3f(0.0); // world offset to the neighbouring fine line
 
     var p: vec2f;
+    var main_step = vec3f(0.0); // world offset to the neighbouring normal line (for `thin`)
     if (fine) {
         let f = fine_line(vi - base_lines * per_line);
         p = f.p;
@@ -191,10 +192,12 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         // spacing); the edge fade hides lines coming and going.
         let base = (f32(line) - f32(L.lines_x) + L.color.a) * spacing;
         p = vec2f(base + sin(time * speed + base * k) * amp, mix(-L.half.y, L.half.y, t) + along.y);
+        main_step = vec3f(spacing, 0.0, 0.0);
     } else {
         // Horizontal line.
         let base = (f32(line - nx) - f32(L.lines_y) + L.wave.w) * spacing;
         p = vec2f(mix(-L.half.x, L.half.x, t) + along.x, base + sin(time * speed + base * k) * amp);
+        main_step = vec3f(0.0, spacing, 0.0);
     }
 
     // Fade towards the edges so the grid has no hard border.
@@ -263,6 +266,16 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
             footprint = length(a - b) * 0.5;
         }
         out.color *= fine_gain * smoothstep(0.002, 0.005, footprint);
+    } else if (L.land_offset.z > 0.0) {
+        // `lattice.thin`: the same for the normal lines. Far away at a
+        // grazing angle many lines share a pixel row and add up to a
+        // bright band; dim them as their gap shrinks below `thin`.
+        let other = V.view_proj * vec4f(world + main_step, 1.0);
+        var footprint = 0.0;
+        if (out.clip.w > 1e-4 && other.w > 1e-4) {
+            footprint = length(out.clip.xy / out.clip.w - other.xy / other.w) * 0.5;
+        }
+        out.color *= smoothstep(0.4 * L.land_offset.z, L.land_offset.z, footprint);
     }
     return out;
 }

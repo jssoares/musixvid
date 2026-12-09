@@ -207,6 +207,9 @@ pub struct LatticeState {
     pub terrain: Option<TerrainState>,
     /// Patches of finer grid around fed wells (`lattice.feed`); empty = none.
     pub feed: Vec<FeedSpot>,
+    /// `lattice.thin`: dim lines closer than this on screen (fraction of
+    /// the screen height); 0 = off.
+    pub thin: f32,
 }
 
 /// One patch of finer grid around a well that swallowed matter.
