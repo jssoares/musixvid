@@ -186,7 +186,7 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     var p: vec2f;
     var main_step = vec3f(0.0); // world offset to the neighbouring normal line (for `thin`)
     if (fine && L.fine.w > 0u) {
-        let f = plane_line(vi - base_lines * per_line, t, along);
+        let f = plane_line(vi - base_lines * per_line, t, (f32(segment) + 0.5) / f32(L.segments), along);
         p = f.p;
         fine_gain = f.gain;
         fine_step = f.step;
@@ -281,8 +281,9 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
             crowd = smoothstep(0.4 * L.land_offset.z, L.land_offset.z, footprint);
         }
         out.color *= fine_gain * crowd;
-        if (fine_gain <= 0.0) {
-            // Not fed here: a zero-length line, nothing to rasterise.
+        if (L.fine.w > 0u && fine_gain <= 0.0) {
+            // `feed.wide`, not fed here (judged per segment, so both ends
+            // agree): a zero-length line, nothing to rasterise.
             out.clip = vec4f(0.0, 0.0, 0.0, 1.0);
         }
     } else if (L.land_offset.z > 0.0) {
@@ -379,7 +380,7 @@ fn fine_line(fi: u32) -> FineVertex {
 // How fine the grid is at a point: the plane-wide level, or behind a
 // spot's front (reach) as fed as that spot, ramping up over the front's
 // width, whichever is more.
-fn plane_line(pi: u32, t: f32, along: vec2f) -> FineVertex {
+fn plane_line(pi: u32, t: f32, t_mid: f32, along: vec2f) -> FineVertex {
     let per_line = L.segments * 2u;
     let per_cell = L.fine.w;
     let line_p = pi / per_line;
@@ -393,16 +394,24 @@ fn plane_line(pi: u32, t: f32, along: vec2f) -> FineVertex {
     let time = L.half.z;
     let nx = 2u * L.lines_x + 1u;
     var out: FineVertex;
+    // `mid`: the middle of this vertex's segment. How fed the grid is gets
+    // measured there, so both ends of a segment agree (a segment is either
+    // drawn or collapsed whole).
+    var mid: vec2f;
     if (cell < nx) {
         let base = (f32(cell) - f32(L.lines_x) + L.color.a + o * 0.25) * spacing;
-        out.p = vec2f(base + sin(time * L.wave.y + base * L.wave.z) * L.wave.x, mix(-L.half.y, L.half.y, t) + along.y);
+        let x = base + sin(time * L.wave.y + base * L.wave.z) * L.wave.x;
+        out.p = vec2f(x, mix(-L.half.y, L.half.y, t) + along.y);
+        mid = vec2f(x, mix(-L.half.y, L.half.y, t_mid) + along.y);
         out.step = vec3f(spacing * 0.25, 0.0, 0.0);
     } else {
         let base = (f32(cell - nx) - f32(L.lines_y) + L.wave.w + o * 0.25) * spacing;
-        out.p = vec2f(mix(-L.half.x, L.half.x, t) + along.x, base + sin(time * L.wave.y + base * L.wave.z) * L.wave.x);
+        let y = base + sin(time * L.wave.y + base * L.wave.z) * L.wave.x;
+        out.p = vec2f(mix(-L.half.x, L.half.x, t) + along.x, y);
+        mid = vec2f(mix(-L.half.x, L.half.x, t_mid) + along.x, y);
         out.step = vec3f(0.0, spacing * 0.25, 0.0);
     }
-    let w = L.center.xy + out.p; // world xy before the wells bend it
+    let w = L.center.xy + mid; // world xy before the wells bend it
     var fed = L.land_offset.w;
     var glow = 0.0;
     var core = 1.0;
