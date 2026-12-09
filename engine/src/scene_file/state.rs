@@ -213,11 +213,9 @@ pub struct LatticeState {
     /// the finer grid spreads over the whole plane from the spots' fronts;
     /// None = finer grid only in patches round the spots.
     pub feed_plane: Option<f32>,
-    /// `lattice.feed.inflow`: per sink (same order as the sinks), [phase
-    /// 0..1, amount 0..1] of the grid flowing into it; empty = off.
-    pub inflow: Vec<[f32; 2]>,
-    /// With `inflow`: how many times cells halve on the way in (0..4).
-    pub finer: f32,
+    /// `lattice.feed.inflow`: per sink (same order as the sinks), how hard
+    /// it squeezes the grid (halvings at its core); empty = off.
+    pub inflow: Vec<f32>,
     /// `lattice.thin`: dim lines closer than this on screen (fraction of
     /// the screen height); 0 = off.
     pub thin: f32,

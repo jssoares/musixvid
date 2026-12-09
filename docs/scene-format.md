@@ -657,8 +657,8 @@ lattice:
     matter: dust   # matter state of those grains; looks like the first emitter of that matter
     wide: 0        # units/s a front of finer grid spreads over the WHOLE grid (default 0 = patches only)
     relax: 30      # with `wide`: seconds the whole grid takes to relax back to normal
-    inflow: 0      # grid flows into each well: 2 x this many halvings a second for a hungry well (default 0 = off)
-    finer: 3       # with `inflow`: finer levels near a hole, 0..4 (3 = down to eighths; default 3)
+    inflow: 0      # how hard holes squeeze the grid: 4 x this many halvings at a hungry hole's core (default 0 = off)
+    letgo: 8       # with `inflow`: seconds a hole takes to let the grid go once it stops feeding (default 8)
 ```
 
 `radiate` (Hawking-like): each fed well becomes a slow, faint emitter circling just outside it,
@@ -674,17 +674,20 @@ stops, everything relaxes back to the normal spacing over `relax` seconds. `radi
 and `fade` are not used then. The extra lines are fainter than the normal ones and dissolve into
 the distance with `thin`.
 
-`inflow` (> 0) makes spacetime itself flow into every pulling well, like the "river model" of a
-black hole. It is one grid: round each well (out to 2.5 x its `radius`) the same square lines
-run on unbroken from far away down into the hole, only pulled in. They slide steadily towards
-the core and vanish into it, while finer lines (halves, quarters, eighths: `finer` levels) fade
-in between them closer in, so the cells get finer towards the hole. It is an endless zoom into
-the well: every halving looks like the last. Far out nothing changes, and the pull fades out
-smoothly, so there is no edge. A well's speed follows its dent (`lattice.wells` x strength): a
-deep one shrinks the grid round its core by 2 x `inflow` halvings a second, a shallow one barely
-moves. The dents are kept. With `inflow` and no `wide`, the square patches of finer grid are not
-drawn (the flowing grid is the finer grid); with both, the waves still spread over the plane. In
-the Grid card: "Grid flowing into holes" and "How much finer near holes".
+`inflow` (> 0) makes every pulling well squeeze spacetime. There is one grid and nothing extra
+is drawn: round each well (out to 2.5 x its `radius`) the grid's own lines are pulled in towards
+the core, so they bunch up there and the grid looks finer near the hole. A point at distance rho
+from the well moves to rho x 2^(-a^2 u), where a eases from 1 (inside 0.15 x the reach) to 0 at
+the reach with zero slope: the core is squeezed evenly by u halvings, the far grid is untouched,
+there is no edge, and lines never cross. u follows the well's feeding: while its dent
+(`lattice.wells` x strength) is at least half deep it tightens towards 4 x `inflow` halvings
+(a shallower one less) over about 2.5 s, so the lines visibly slide in; once it stops it lets go
+over `letgo` seconds. Lines fade where the squeeze brings them closer on screen than `thin` (or a
+small default with `thin` off), so the core never turns into a solid blob. The dents, white-hole
+bumps, `thin` and `wide` all still work on the squeezed grid. With `inflow` and no `wide`, the
+square patches of finer grid are not drawn. The old key `finer` (from the earlier endless-zoom
+inflow) is still accepted and ignored. In the Grid card: "How hard holes squeeze the grid" and
+"How slowly it lets go".
 
 ### Terrain: mountains and a winding valley (`lattice.terrain`)
 

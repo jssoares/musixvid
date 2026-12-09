@@ -47,8 +47,11 @@ pub const FRONT: f32 = 1.0;
 const COVER: f32 = 12.0;
 /// `wide`: wells start a new wave once the plane-wide level is down to this.
 const WAIT: f32 = 0.25;
-/// `inflow`: seconds a well's flowing grid takes to ease in or out.
-const FLOW_EASE: f32 = 0.6;
+/// `inflow`: halvings of the grid at a hungry well's core per unit of
+/// `inflow` (0.5 -> 2 halvings: cells a quarter as wide).
+const SQUEEZE_HALVINGS: f32 = 4.0;
+/// `inflow`: seconds a hungry well takes to squeeze its grid all the way.
+const SQUEEZE_TIGHTEN: f32 = 2.5;
 
 /// One spot, kept between frames.
 #[derive(Debug, Clone)]
@@ -75,10 +78,9 @@ pub struct FeedState {
     /// `wide`: how fed the whole plane is (0..2), from fronts that have
     /// crossed it all.
     plane: f32,
-    /// `inflow`: per well (by key) how far its grid has flowed in
-    /// (0..1 = one period: two halvings), how much of its flowing grid shows (0..1),
-    /// and whether it was seen this frame.
-    flows: Vec<(String, f32, f32, bool)>,
+    /// `inflow`: per well (by key) how hard it squeezes the grid now
+    /// (halvings at its core) and whether it was seen this frame.
+    flows: Vec<(String, f32, bool)>,
     flow_t: f64,
 }
 
@@ -88,11 +90,13 @@ impl FeedState {
         self.plane
     }
 
-    /// `inflow`: advance each well's flowing grid by `dt` seconds and return
-    /// [phase 0..1, amount 0..1] per sink, in the order of `sinks`. A well's
-    /// hunger is its grid dent (`wells` x strength, as in lattice.wgsl): a
-    /// deep dent flows at `inflow` cells a second, a shallow one slower.
-    pub fn inflow(&mut self, feed: &Feed, sinks: &[SinkState], wells: f32, t: f64, dt: f32) -> Vec<[f32; 2]> {
+    /// `inflow`: advance each well's squeeze by `dt` seconds and return how
+    /// hard each sink squeezes the grid (halvings at its core), in the order
+    /// of `sinks`. A well's hunger is its grid dent (`wells` x strength, as
+    /// in lattice.wgsl): a hungry well tightens towards SQUEEZE_HALVINGS x
+    /// `inflow` (a weak one less) over SQUEEZE_TIGHTEN s, so the lines slide
+    /// in; once it stops feeding it lets go over `letgo` seconds.
+    pub fn inflow(&mut self, feed: &Feed, sinks: &[SinkState], wells: f32, t: f64, dt: f32) -> Vec<f32> {
         if feed.inflow <= 0.0 {
             return Vec::new();
         }
@@ -101,11 +105,11 @@ impl FeedState {
         }
         self.flow_t = t;
         let dt = dt.max(0.0);
-        // The amount shown eases in and out over about a second, so a new
-        // or dying well's grid never pops.
-        let ease = 1.0 - (-dt / FLOW_EASE).exp();
+        let full = SQUEEZE_HALVINGS * feed.inflow;
+        let tighten = full / SQUEEZE_TIGHTEN;
+        let letgo = if feed.letgo > 0.0 { full / feed.letgo } else { f32::INFINITY };
         for f in &mut self.flows {
-            f.3 = false;
+            f.2 = false;
         }
         let out = sinks
             .iter()
@@ -114,19 +118,19 @@ impl FeedState {
                 let i = match self.flows.iter().position(|f| f.0 == sink.key) {
                     Some(i) => i,
                     None => {
-                        self.flows.push((sink.key.clone(), 0.0, 0.0, false));
+                        self.flows.push((sink.key.clone(), 0.0, false));
                         self.flows.len() - 1
                     }
                 };
                 let f = &mut self.flows[i];
-                f.3 = true;
-                f.1 = (f.1 + dt * feed.inflow * hunger).fract();
-                let want = (hunger * 4.0).min(1.0);
-                f.2 += (want - f.2) * ease;
-                [f.1, f.2]
+                f.2 = true;
+                // Half the dent already squeezes all the way.
+                let want = full * (2.0 * hunger).min(1.0);
+                f.1 = if want > f.1 { (f.1 + tighten * dt).min(want) } else { (f.1 - letgo * dt).max(want) };
+                f.1
             })
             .collect();
-        self.flows.retain(|f| f.3);
+        self.flows.retain(|f| f.2);
         out
     }
 
@@ -279,12 +283,12 @@ mod tests {
     use super::*;
 
     fn wide() -> Feed {
-        Feed { rate: 0.5, radius: 1.0, spread: 0.3, fade: 6.0, bright: 0.0, radiate: 0.0, matter: String::new(), wide: 0.5, relax: 20.0, inflow: 0.0, finer: 3.0 }
+        Feed { rate: 0.5, radius: 1.0, spread: 0.3, fade: 6.0, bright: 0.0, radiate: 0.0, matter: String::new(), wide: 0.5, relax: 20.0, inflow: 0.0, letgo: 8.0 }
     }
 
     #[test]
-    fn inflow_hungry_wells_flow_faster_quiet_ones_barely() {
-        let feed = Feed { inflow: 0.5, wide: 0.0, ..wide() };
+    fn inflow_squeeze_tightens_while_feeding_then_lets_go() {
+        let feed = Feed { inflow: 0.5, wide: 0.0, letgo: 4.0, ..wide() };
         let mut st = FeedState::default();
         // wells 1.5: strength 0.6 = full dent, 0.06 = a tenth of it.
         let sinks = [SinkState::plain("a", "a", Vec3::ZERO, 0.6, 0.5), SinkState::plain("b", "b", Vec3::X, 0.06, 0.5)];
@@ -292,12 +296,20 @@ mod tests {
         for i in 1..=10 {
             out = st.inflow(&feed, &sinks, 1.5, i as f64 * 0.1, 0.1);
         }
-        // 1 s: the hungry well's grid moved half a period, the quiet one's a tenth of that.
-        assert!((out[0][0] - 0.5).abs() < 1e-4 && (out[1][0] - 0.05).abs() < 1e-4, "{out:?}");
-        // Its grid eases in, the quiet well's barely shows.
-        assert!(out[0][1] > 0.75 && out[1][1] < out[0][1] * 0.5);
+        // 1 s: the hungry well is 0.8 halvings in (2 in 2.5 s), the quiet one capped low.
+        assert!((out[0] - 0.8).abs() < 1e-4 && (out[1] - 0.4).abs() < 1e-3, "{out:?}");
+        for i in 11..=40 {
+            out = st.inflow(&feed, &sinks, 1.5, i as f64 * 0.1, 0.1);
+        }
+        assert!((out[0] - 2.0).abs() < 1e-4, "{out:?}");
+        // It stops feeding: lets go at 2 halvings per 4 s.
+        let quiet = [SinkState::plain("a", "a", Vec3::ZERO, 0.0, 0.5)];
+        for i in 41..=50 {
+            out = st.inflow(&feed, &quiet, 1.5, i as f64 * 0.1, 0.1);
+        }
+        assert!((out[0] - 1.5).abs() < 1e-4, "{out:?}");
         // Off: nothing.
-        assert!(st.inflow(&wide(), &sinks, 1.5, 2.0, 0.1).is_empty());
+        assert!(st.inflow(&wide(), &sinks, 1.5, 6.0, 0.1).is_empty());
     }
 
     #[test]

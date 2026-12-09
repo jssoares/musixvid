@@ -74,10 +74,9 @@ pub struct LatticeParams {
     pub fine: [u32; 4],
     /// Two per spot: [xyz = centre, w = fed], [x = reach, y = glow, 0, 0].
     pub spots: [[f32; 4]; 2 * MAX_SPOTS],
-    /// `lattice.feed.inflow`: x = wells with a flowing grid (0 = off),
-    /// y = most rings (at rim spacing), z = most spokes per well,
-    /// w = halvings on the way in. Per well, `sinks[i].radius` carries
-    /// [radius, phase 0..1, amount 0..1, reach].
+    /// `lattice.feed.inflow`: x = wells that squeeze the grid (0 = off),
+    /// y, z, w unused. Per well, `sinks[i].radius` carries
+    /// [radius, squeeze (halvings at the core), 0, reach].
     pub flow: [u32; 4],
     /// White holes: hills in the grid, [x, y, height, 0] (height 0 = unused).
     pub bumps: [[f32; 4]; MAX_BUMPS],
@@ -86,14 +85,12 @@ pub struct LatticeParams {
 /// The shader has room for this many hills (`emitters[].bump`).
 pub const MAX_BUMPS: usize = 4;
 
-/// `inflow`: segments per line of a well's flowing grid.
-pub const FLOW_SEGMENTS: u32 = 40;
-/// `inflow`: a well's flowing grid reaches this many times its radius
+/// `inflow`: a well squeezes the grid out to this many times its radius
 /// (the dent is all but flat there).
 pub const FLOW_REACH: f32 = 2.5;
-/// `inflow`: most finer lines either side of a well's centre; past this
-/// the finest levels are not drawn (huge wells, e.g. in a finale).
-const FLOW_MAX_LINES: u32 = 160;
+/// `inflow`: the squeezed lines bend round the wells, so every line gets
+/// this many times more segments.
+const SQUEEZE_SEGMENTS: u32 = 3;
 
 impl LatticeParams {
     /// Vertices to draw: two per segment, `SEGMENTS` per line.
@@ -104,10 +101,7 @@ impl LatticeParams {
         let fine = spots * 2 * (2 * n + 1) * fine_segments * 2;
         // `feed.wide`: finer lines over the whole plane, like the normal ones.
         let plane = self.fine[3] * lines * self.segments * 2;
-        // `inflow`: per well 2 copies x 2 directions x (2n + 1) lines.
-        let [wells, n, _, _] = self.flow;
-        let flow = wells * 2 * 2 * (2 * n + 1) * FLOW_SEGMENTS * 2;
-        lines * self.segments * 2 + fine + plane + flow
+        lines * self.segments * 2 + fine + plane
     }
 }
 
@@ -155,18 +149,13 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
         slot.pos_strength = [s.pos.x, s.pos.y, s.pos.z, s.strength];
         slot.radius = [s.radius, 0.0, 0.0, 0.0];
     }
-    // `inflow`: the grid round each well flows into it (see lattice.wgsl):
-    // the normal lines plus `finer` levels between them, out to the reach
-    // of the widest well. Fewer levels if that would be too many lines.
+    // `inflow`: each well squeezes the grid's own lines in towards its
+    // core (see lattice.wgsl); nothing extra is drawn.
     if !l.inflow.is_empty() {
-        let n = sinks.len().min(MAX_SINKS);
-        let reach = sinks[..n].iter().map(|s| s.radius * FLOW_REACH).fold(0.0, f32::max);
-        let finer = l.finer.round().clamp(0.0, 4.0) as u32;
-        let lines = |levels: u32| (reach / spacing * (1 << levels) as f32).ceil() as u32;
-        let drawn = (0..=finer).rev().find(|&d| lines(d) <= FLOW_MAX_LINES).unwrap_or(0);
-        params.flow = [n as u32, lines(drawn).clamp(1, FLOW_MAX_LINES), drawn, finer];
-        for (slot, (s, f)) in params.sinks.iter_mut().zip(sinks.iter().zip(&l.inflow)) {
-            slot.radius = [s.radius, f[0], f[1], s.radius * FLOW_REACH];
+        params.flow = [sinks.len().min(MAX_SINKS) as u32, 0, 0, 0];
+        params.segments *= SQUEEZE_SEGMENTS;
+        for (slot, (s, &u)) in params.sinks.iter_mut().zip(sinks.iter().zip(&l.inflow)) {
+            slot.radius = [s.radius, u, 0.0, s.radius * FLOW_REACH];
         }
     }
     // Fine lines round fed wells: every patch is as big as the widest
@@ -185,8 +174,8 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
             params.spots[2 * i + 1] = [s.radius, s.glow, crate::scene_file::FEED_FRONT, 0.0];
         }
     } else if !spots.is_empty() && l.inflow.is_empty() {
-        // (With `inflow` and no `wide`, the flowing grid round each well
-        // is the finer grid: no square patches on top of it.)
+        // (With `inflow` and no `wide`, the squeezed lines are the finer
+        // grid: no square patches on top of it.)
         let reach = spots.iter().map(|s| s.radius).fold(0.0, f32::max);
         let n = ((reach / (spacing * 0.25)).ceil() as u32).clamp(1, FINE_LINES);
         params.fine = [spots.len() as u32, n, FINE_SEGMENTS, 0];

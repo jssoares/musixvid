@@ -277,8 +277,8 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                     };
                     plain(ui, "How fast finer grid spreads", "wide", &mut f.wide, 0.0..=2.0, "how fast (units a second) the division (cells split in two, then four) travels out from a well that swallows matter, over the whole grid; 0 = only a patch round the well");
                     plain(ui, "How slowly it relaxes (s)", "relax", &mut f.relax, 1.0..=120.0, "seconds the whole grid takes to go back to normal once a wave has crossed it; new waves start once it has");
-                    plain(ui, "Grid flowing into holes", "inflow", &mut f.inflow, 0.0..=2.0, "the grid lines round each pulling well slide in and vanish into it while finer lines fade in between them, an endless zoom into the hole (a hungry well halves its grid 2 x this many times a second; a weak well flows slower); 0 = off");
-                    plain(ui, "How much finer near holes", "finer", &mut f.finer, 0.0..=4.0, "with the grid flowing in: how many times the cells halve on the way into a hole (3 = eighths near the core)");
+                    plain(ui, "How hard holes squeeze the grid", "inflow", &mut f.inflow, 0.0..=1.0, "the grid lines round each pulling well are pulled in towards it, bunched up so the grid looks finer there; the more a hole feeds, the tighter it squeezes (0.5 = cells a quarter as wide at the core); 0 = off");
+                    plain(ui, "How slowly it lets go", "letgo", &mut f.letgo, 0.5..=60.0, "seconds a hole takes to let the grid go back to normal once it stops feeding");
                 }
                 let label = if l.terrain.is_some() { "⛰ Mountains and valley…" } else { "⛰ Add mountains…" };
                 if ui.button(label).clicked() {

@@ -573,9 +573,9 @@ impl SceneRuntime {
                 _ => None,
             };
             let wells = eval(&mut l.wells, &cx);
-            let (inflow, finer) = match &l.feed {
-                Some(f) => (feed_state.inflow(f, &sinks, wells, frame.t, frame.dt), f.finer),
-                None => (Vec::new(), 0.0),
+            let inflow = match &l.feed {
+                Some(f) => feed_state.inflow(f, &sinks, wells, frame.t, frame.dt),
+                None => Vec::new(),
             };
             LatticeState {
                 spacing,
@@ -591,7 +591,6 @@ impl SceneRuntime {
                 feed: feed_spots.clone(),
                 feed_plane,
                 inflow,
-                finer,
                 thin: l.thin,
                 // White holes: a gentle hill under each emitter with a `bump`.
                 bumps: emitters.iter().filter(|e| e.bump > 0.0).take(crate::lattice::MAX_BUMPS).map(|e| [e.pos.x, e.pos.y, e.bump, 0.0]).collect(),

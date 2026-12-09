@@ -601,15 +601,15 @@ pub struct Feed {
     /// With `wide`: seconds the whole grid takes to relax from quarter
     /// spacing back to the normal grid once a wave has crossed it.
     pub relax: f32,
-    /// `inflow`: the grid round each pulling well flows into it like a
-    /// river to a waterfall: its own lines slide in and vanish into the
-    /// core while finer ones fade in between them (an endless zoom). A
-    /// hungry well halves its grid 2 x this many times a second (a weak
-    /// pull flows slower); 0 = off.
+    /// `inflow`: how hard pulling wells squeeze the grid. Round each well
+    /// the grid's own lines are pulled in towards its core (bunched up, so
+    /// the grid looks finer there); a hungry well tightens to 4 x this many
+    /// halvings at its core (0.5 = cells a quarter as wide) over ~2.5 s,
+    /// a weak one less; 0 = off.
     pub inflow: f32,
-    /// With `inflow`: how many times cells halve on the way in (0..4):
-    /// finer lines fade in nearer the core, so the grid gets finer there.
-    pub finer: f32,
+    /// With `inflow`: seconds a well takes to let go of the grid once it
+    /// stops feeding.
+    pub letgo: f32,
 }
 
 /// `lattice.terrain`: lifts the grid into mountains around a winding valley
