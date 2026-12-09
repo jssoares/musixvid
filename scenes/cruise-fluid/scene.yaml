@@ -25,27 +25,37 @@
 
 camera:
   projection: perspective
-  # Home: top-down (elevation 0). `moves` turn it with the stereo.
+  # Home: front-facing. The camera sits behind the ship (-y) and a little
+  # above the grid's plane (on the side the wells dent away from, so they
+  # read as holes), looking ahead along it like the song's start, but
+  # lifted so the grid fills the frame and recedes into the fog. Every 4
+  # bars it glides (over ~8 s) to the next height in the list: mostly this
+  # front view (~28 degrees), now and then a look down (62, 70) or a low,
+  # nearly edge-on moment (10, 12). Elevation 0 would be exactly edge-on.
   # In the finale the ship falls into the supermassive black hole: the
   # distance shrinks slowly, then faster and faster (curve 3). Its dark ball
   # fills the whole screen (from finale ~0.8) before the camera crosses its
   # rim (~0.85), and the picture is black by then (see render.exposure).
-  pos: { around: [0, 0.3, 0], radius: { from: finale, curve: 3, range: [4.0, 0.0] }, elevation: 0 }   # 4.0: twice the grid area of the old 2.8
+  pos:
+    around: [0, 0.3, 0]
+    radius: { from: finale, curve: 3, range: [4.0, 0.0] }   # 4.0: zoomed out
+    angle: -90                    # behind the ship, looking ahead (+y)
+    elevation: { steps: [28, 28, 30, 62, 28, 26, 10, 28, 32, 28, 70, 30, 28, 12], on: bar, every: 4, glide: 8 }
   target: [0, 0.3, 0]
   fov: 55
   roll: { from: bass, smooth: 0.6, range: [0, 2] }
-  # Stereo leaning (relative to the last 4 s): visit that side, then come
-  # home. Banked or straight across; home is top-down or a flat edge-on line.
+  # Stereo leaning (relative to the last 4 s): bank gently towards that
+  # side, then come home. No full rolls, no sideways picture: just a slow
+  # lean of at most 10 degrees either way, and home 75 % of the time.
   moves:
     steer_by: stereo
-    views: [top_down, banked, straight, edge_on]   # edge_on tips a different way on each visit
+    views: [top_down, banked]   # "top_down" is just the name of the home view (the front view above)
     every: 1bar          # changes start on a bar line
     turn_time: 8          # a slow, unhurried swing round
-    tilt: 15
-    swing: 6
-    roll: 45             # swings between 45° left and 45° right banks
-    flat: 0.6            # 60 % of the time at home
-    across: 90           # landscape only: the stream crosses the screen, one way then the other
+    tilt: 6
+    swing: 8
+    roll: 10             # at most 10 degrees left or right
+    flat: 0.75           # 75 % of the time at home
     calmness: 0.8        # calm passages only tilt gently
   # Drift gently towards wells as they form; kept mild so it never feels seasick.
   follow:
@@ -275,6 +285,19 @@ lattice:
     speed: { from: level, range: [0.2, 0.6] }   # a very slow ripple
     wavelength: 8
   wells: 1.5                     # keep equal to fluid.dent
+  # The grid grows from swallowed matter: round every well that drinks,
+  # extra lines appear between the old ones (cells split in two, then in
+  # four), spread outward, start bright and settle. Once the well is gone
+  # the finer patch glides on with the grid and fades back. Each fed well
+  # also slowly sends faint dust grains back out, so matter circulates.
+  feed:
+    rate: 0.6           # fed per second per unit of pull (1 = halves, 2 = quarters)
+    radius: 1.2         # widest reach of the finer mesh
+    spread: 0.25        # units per second it spreads outward
+    fade: 6             # seconds to fade back once feeding stops
+    bright: 0.8         # fresh lines glow this much extra
+    radiate: 400        # grains per second from a fully fed well
+    matter: dust
 
 palette:
   default: ["#02040a", "#1a3a6a", "#d0e4ff"]
