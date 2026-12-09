@@ -47,6 +47,8 @@ pub const FRONT: f32 = 1.0;
 const COVER: f32 = 12.0;
 /// `wide`: wells start a new wave once the plane-wide level is down to this.
 const WAIT: f32 = 0.25;
+/// `inflow`: seconds a well's flowing grid takes to ease in or out.
+const FLOW_EASE: f32 = 0.6;
 
 /// One spot, kept between frames.
 #[derive(Debug, Clone)]
@@ -73,12 +75,59 @@ pub struct FeedState {
     /// `wide`: how fed the whole plane is (0..2), from fronts that have
     /// crossed it all.
     plane: f32,
+    /// `inflow`: per well (by key) how far its rings have flowed in
+    /// (0..1, in rim rings), how much of its flowing grid shows (0..1),
+    /// and whether it was seen this frame.
+    flows: Vec<(String, f32, f32, bool)>,
+    flow_t: f64,
 }
 
 impl FeedState {
     /// `wide`: how fed the whole grid plane is, 0..2.
     pub fn plane_level(&self) -> f32 {
         self.plane
+    }
+
+    /// `inflow`: advance each well's flowing grid by `dt` seconds and return
+    /// [phase 0..1, amount 0..1] per sink, in the order of `sinks`. A well's
+    /// hunger is its grid dent (`wells` x strength, as in lattice.wgsl): a
+    /// deep dent flows at `inflow` cells a second, a shallow one slower.
+    pub fn inflow(&mut self, feed: &Feed, sinks: &[SinkState], wells: f32, t: f64, dt: f32) -> Vec<[f32; 2]> {
+        if feed.inflow <= 0.0 {
+            return Vec::new();
+        }
+        if t < self.flow_t {
+            self.flows.clear();
+        }
+        self.flow_t = t;
+        let dt = dt.max(0.0);
+        // The amount shown eases in and out over about a second, so a new
+        // or dying well's grid never pops.
+        let ease = 1.0 - (-dt / FLOW_EASE).exp();
+        for f in &mut self.flows {
+            f.3 = false;
+        }
+        let out = sinks
+            .iter()
+            .map(|sink| {
+                let hunger = (wells * sink.strength).clamp(0.0, 0.9) / 0.9;
+                let i = match self.flows.iter().position(|f| f.0 == sink.key) {
+                    Some(i) => i,
+                    None => {
+                        self.flows.push((sink.key.clone(), 0.0, 0.0, false));
+                        self.flows.len() - 1
+                    }
+                };
+                let f = &mut self.flows[i];
+                f.3 = true;
+                f.1 = (f.1 + dt * feed.inflow * hunger).fract();
+                let want = (hunger * 4.0).min(1.0);
+                f.2 += (want - f.2) * ease;
+                [f.1, f.2]
+            })
+            .collect();
+        self.flows.retain(|f| f.3);
+        out
     }
 
     /// Advance by `dt` seconds (playhead `t`) and return the spots to draw.
@@ -229,7 +278,25 @@ mod tests {
     use super::*;
 
     fn wide() -> Feed {
-        Feed { rate: 0.5, radius: 1.0, spread: 0.3, fade: 6.0, bright: 0.0, radiate: 0.0, matter: String::new(), wide: 0.5, relax: 20.0 }
+        Feed { rate: 0.5, radius: 1.0, spread: 0.3, fade: 6.0, bright: 0.0, radiate: 0.0, matter: String::new(), wide: 0.5, relax: 20.0, inflow: 0.0, finer: 3.0 }
+    }
+
+    #[test]
+    fn inflow_hungry_wells_flow_faster_quiet_ones_barely() {
+        let feed = Feed { inflow: 0.5, wide: 0.0, ..wide() };
+        let mut st = FeedState::default();
+        // wells 1.5: strength 0.6 = full dent, 0.06 = a tenth of it.
+        let sinks = [SinkState::plain("a", "a", Vec3::ZERO, 0.6, 0.5), SinkState::plain("b", "b", Vec3::X, 0.06, 0.5)];
+        let mut out = Vec::new();
+        for i in 1..=10 {
+            out = st.inflow(&feed, &sinks, 1.5, i as f64 * 0.1, 0.1);
+        }
+        // 1 s: the hungry well's rings moved half a ring, the quiet one's a tenth of that.
+        assert!((out[0][0] - 0.5).abs() < 1e-4 && (out[1][0] - 0.05).abs() < 1e-4, "{out:?}");
+        // Its grid eases in, the quiet well's barely shows.
+        assert!(out[0][1] > 0.75 && out[1][1] < out[0][1] * 0.5);
+        // Off: nothing.
+        assert!(st.inflow(&wide(), &sinks, 1.5, 2.0, 0.1).is_empty());
     }
 
     #[test]

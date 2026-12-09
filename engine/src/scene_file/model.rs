@@ -599,6 +599,15 @@ pub struct Feed {
     /// With `wide`: seconds the whole grid takes to relax from quarter
     /// spacing back to the normal grid once a wave has crossed it.
     pub relax: f32,
+    /// `inflow`: the grid round each pulling well flows into it like a
+    /// river to a waterfall: rings drift in (faster near the core) and
+    /// vanish into it while new ones arrive from outside. Grid cells per
+    /// second at the rim of the hungriest well (a weak pull flows slower);
+    /// 0 = off.
+    pub inflow: f32,
+    /// With `inflow`: how many times cells halve on the way in (0..4):
+    /// rings divide as they near the core, so the grid gets finer there.
+    pub finer: f32,
 }
 
 /// `lattice.terrain`: lifts the grid into mountains around a winding valley

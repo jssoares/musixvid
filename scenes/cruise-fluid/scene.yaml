@@ -292,11 +292,12 @@ lattice:
     speed: { from: level, range: [0.2, 0.6] }   # a very slow ripple
     wavelength: 8
   wells: 1.5                     # keep equal to fluid.dent
-  # The grid grows from swallowed matter: from every well that drinks,
-  # cells split in two, then in four, in a wave that travels out over the
-  # whole grid (its edge glows a little), even after the well is gone.
-  # Once a wave has crossed the grid, all of it relaxes back together, then
-  # the next wave starts. Each fed well also slowly sends faint dust
+  # Spacetime flows into the holes like a river into a waterfall: round
+  # every well the grid's rings drift in, faster near the core, and divide
+  # on the way (halves, quarters, eighths), so the grid is finest at the
+  # hole; a hungry (deep) well flows faster than a quiet one.
+  # (`wide` instead: cells split in waves that travel out over the whole
+  # grid, then all of it relaxes back.) Each fed well also slowly sends faint dust
   # grains back out, so matter circulates.
   feed:
     rate: 2.0           # fed per second per unit of pull (1 = halves, 2 = quarters)
@@ -306,7 +307,9 @@ lattice:
     bright: 0.8         # fresh lines glow this much extra (with wide: the travelling front's edge)
     radiate: 400        # grains per second from a fully fed well
     matter: dust
-    wide: 0.6           # the division travels out from feeding wells over the whole grid, units a second
+    wide: 0             # 0.6 = the division travels out from feeding wells over the whole grid in waves (off: inflow instead)
+    inflow: 0.4         # the grid flows into each hole like a river to a waterfall, cells a second at the rim
+    finer: 3            # cells halve 3 times on the way in (eighths near the core)
     relax: 20           # seconds the whole grid takes to relax back to normal (all of it at once)
 
 palette:

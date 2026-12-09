@@ -617,6 +617,8 @@ lattice:
     matter: dust   # matter state of those grains; looks like the first emitter of that matter
     wide: 0        # units/s a front of finer grid spreads over the WHOLE grid (default 0 = patches only)
     relax: 30      # with `wide`: seconds the whole grid takes to relax back to normal
+    inflow: 0      # grid flows into each well, cells/s at the rim of a hungry well (default 0 = off)
+    finer: 3       # with `inflow`: times the cells halve on the way into a hole, 0..4 (default 3)
 ```
 
 `radiate` (Hawking-like): each fed well becomes a slow, faint emitter circling just outside it,
@@ -631,6 +633,17 @@ front would cross ~15 units), so with enough feeding it covers the entire plane.
 stops, everything relaxes back to the normal spacing over `relax` seconds. `radius`, `spread`
 and `fade` are not used then. The extra lines are fainter than the normal ones and dissolve into
 the distance with `thin`.
+
+`inflow` (> 0) makes spacetime itself flow into every pulling well, like the "river model" of a
+black hole: round each well (out to 2 x its `radius`) the normal grid gives way to rings and
+spokes; the rings drift inward, faster closer in, and vanish into the core while new ones arrive
+at the rim. On the way in the rings divide (`finer` times: halves, quarters, eighths...), fading
+in between the others, so the cells stay about square and get finer towards the hole. A well's
+speed follows its dent (`lattice.wells` x strength): a deep one flows at `inflow` grid cells a
+second at its rim, a shallow one barely moves. The dents are kept. With `inflow` and no `wide`,
+the square patches of finer grid are not drawn (the flowing grid is the finer grid); with both,
+the waves still spread over the plane outside the wells. In the Grid card: "Grid flowing into
+holes" and "How much finer near holes".
 
 ### Terrain: mountains and a winding valley (`lattice.terrain`)
 

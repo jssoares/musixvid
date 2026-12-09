@@ -822,7 +822,7 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
 fn feed(p: &mut Parser, node: &Node) -> Feed {
     let path = "lattice.feed";
     p.entries(node, path);
-    p.check_keys(node, path, &["rate", "radius", "spread", "fade", "bright", "radiate", "matter", "wide", "relax"]);
+    p.check_keys(node, path, &["rate", "radius", "spread", "fade", "bright", "radiate", "matter", "wide", "relax", "inflow", "finer"]);
     // A number if the key is there, else the default.
     let mut num = |key: &str, default: f32| match get(node, key) {
         Some(n) => p.number(n, &join(path, key)),
@@ -836,8 +836,10 @@ fn feed(p: &mut Parser, node: &Node) -> Feed {
     let radiate = num("radiate", 0.0).max(0.0);
     let wide = num("wide", 0.0).max(0.0);
     let relax = num("relax", 30.0).max(0.0);
+    let inflow = num("inflow", 0.0).max(0.0);
+    let finer = num("finer", 3.0).clamp(0.0, 4.0);
     let matter = get(node, "matter").map(|n| p.text(n, &join(path, "matter"))).unwrap_or_default();
-    Feed { rate, radius, spread, fade, bright, radiate, matter, wide, relax }
+    Feed { rate, radius, spread, fade, bright, radiate, matter, wide, relax, inflow, finer }
 }
 
 fn terrain(p: &mut Parser, node: &Node) -> Terrain {

@@ -74,7 +74,23 @@ pub struct LatticeParams {
     pub fine: [u32; 4],
     /// Two per spot: [xyz = centre, w = fed], [x = reach, y = glow, 0, 0].
     pub spots: [[f32; 4]; 2 * MAX_SPOTS],
+    /// `lattice.feed.inflow`: x = wells with a flowing grid (0 = off),
+    /// y = most rings (at rim spacing), z = most spokes per well,
+    /// w = halvings on the way in. Per well, `sinks[i].radius` carries
+    /// [radius, phase 0..1, amount 0..1, reach].
+    pub flow: [u32; 4],
 }
+
+/// `inflow`: segments per ring and per spoke of a well's flowing grid.
+pub const FLOW_RING_SEGMENTS: u32 = 48;
+pub const FLOW_SPOKE_SEGMENTS: u32 = 24;
+/// `inflow`: a well's flowing grid reaches this many times its radius.
+pub const FLOW_REACH: f32 = 2.0;
+/// `inflow`: rings sit at r = reach * (1 - u)^FLOW_POWER for u flowing
+/// 0 -> 1 at a steady rate: below 1, they speed up towards the core.
+pub const FLOW_POWER: f32 = 0.75;
+const FLOW_MAX_RINGS: u32 = 16;
+const FLOW_MAX_SPOKES: u32 = 96;
 
 impl LatticeParams {
     /// Vertices to draw: two per segment, `SEGMENTS` per line.
@@ -85,7 +101,9 @@ impl LatticeParams {
         let fine = spots * 2 * (2 * n + 1) * fine_segments * 2;
         // `feed.wide`: finer lines over the whole plane, like the normal ones.
         let plane = self.fine[3] * lines * self.segments * 2;
-        lines * self.segments * 2 + fine + plane
+        let [wells, rings, spokes, halvings] = self.flow;
+        let flow = wells * (rings * (1 << halvings) * FLOW_RING_SEGMENTS + spokes * FLOW_SPOKE_SEGMENTS) * 2;
+        lines * self.segments * 2 + fine + plane + flow
     }
 }
 
@@ -130,6 +148,19 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
         slot.pos_strength = [s.pos.x, s.pos.y, s.pos.z, s.strength];
         slot.radius = [s.radius, 0.0, 0.0, 0.0];
     }
+    // `inflow`: a flowing grid round each well (see lattice.wgsl). Rings
+    // and spokes as far apart as the normal lines at the rim of the
+    // widest well; smaller wells use fewer (the shader works them out).
+    if !l.inflow.is_empty() {
+        let n = sinks.len().min(MAX_SINKS);
+        let reach = sinks[..n].iter().map(|s| s.radius * FLOW_REACH).fold(0.0, f32::max);
+        let rings = ((FLOW_POWER * reach / spacing).round() as u32).clamp(1, FLOW_MAX_RINGS);
+        let spokes = ((std::f32::consts::TAU * reach / spacing).round() as u32).clamp(8, FLOW_MAX_SPOKES);
+        params.flow = [n as u32, rings, spokes, l.finer.round().clamp(0.0, 4.0) as u32];
+        for (slot, (s, f)) in params.sinks.iter_mut().zip(sinks.iter().zip(&l.inflow)) {
+            slot.radius = [s.radius, f[0], f[1], s.radius * FLOW_REACH];
+        }
+    }
     // Fine lines round fed wells: every patch is as big as the widest
     // reach, in quarter spacings (at least one line, at most FINE_LINES).
     let spots = &l.feed[..l.feed.len().min(MAX_SPOTS)];
@@ -145,7 +176,9 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
             params.spots[2 * i] = [s.pos.x, s.pos.y, s.pos.z, s.fed];
             params.spots[2 * i + 1] = [s.radius, s.glow, crate::scene_file::FEED_FRONT, 0.0];
         }
-    } else if !spots.is_empty() {
+    } else if !spots.is_empty() && l.inflow.is_empty() {
+        // (With `inflow` and no `wide`, the flowing grid round each well
+        // is the finer grid: no square patches on top of it.)
         let reach = spots.iter().map(|s| s.radius).fold(0.0, f32::max);
         let n = ((reach / (spacing * 0.25)).ceil() as u32).clamp(1, FINE_LINES);
         params.fine = [spots.len() as u32, n, FINE_SEGMENTS, 0];
@@ -332,6 +365,7 @@ pub(crate) fn lattice_params_fields() -> Vec<(&'static str, usize)> {
         ("sinks", offset_of!(LatticeParams, sinks)),
         ("fine", offset_of!(LatticeParams, fine)),
         ("spots", offset_of!(LatticeParams, spots)),
+        ("flow", offset_of!(LatticeParams, flow)),
     ]
 }
 

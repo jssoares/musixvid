@@ -570,6 +570,11 @@ impl SceneRuntime {
                 }),
                 _ => None,
             };
+            let wells = eval(&mut l.wells, &cx);
+            let (inflow, finer) = match &l.feed {
+                Some(f) => (feed_state.inflow(f, &sinks, wells, frame.t, frame.dt), f.finer),
+                None => (Vec::new(), 0.0),
+            };
             LatticeState {
                 spacing,
                 color: l.color.map(|c| c * intensity),
@@ -578,11 +583,13 @@ impl SceneRuntime {
                 wave_amplitude: eval(&mut l.wave_amplitude, &cx),
                 wave_speed: eval(&mut l.wave_speed, &cx),
                 wavelength: eval(&mut l.wavelength, &cx),
-                wells: eval(&mut l.wells, &cx),
+                wells,
                 scroll: scroll.0,
                 terrain,
                 feed: feed_spots.clone(),
                 feed_plane,
+                inflow,
+                finer,
                 thin: l.thin,
             }
         });
