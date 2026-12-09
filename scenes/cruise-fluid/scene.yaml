@@ -299,9 +299,9 @@ lattice:
     wavelength: 8
   wells: 1.5                     # keep equal to fluid.dent
   # Spacetime flows into the holes like a river into a waterfall: round
-  # every well the grid's rings drift in, faster near the core, and divide
-  # on the way (halves, quarters, eighths), so the grid is finest at the
-  # hole; a hungry (deep) well flows faster than a quiet one.
+  # every well the grid's own lines slide in and vanish into the core, and
+  # finer lines fade in between them on the way (halves, quarters,
+  # eighths: an endless zoom), so the grid is finest at the hole; a hungry (deep) well flows faster than a quiet one.
   # (`wide` instead: cells split in waves that travel out over the whole
   # grid, then all of it relaxes back.) Each fed well also slowly sends faint dust
   # grains back out, so matter circulates.
@@ -314,7 +314,7 @@ lattice:
     radiate: 400        # grains per second from a fully fed well
     matter: dust
     wide: 0             # 0.6 = the division travels out from feeding wells over the whole grid in waves (off: inflow instead)
-    inflow: 0.4         # the grid flows into each hole like a river to a waterfall, cells a second at the rim
+    inflow: 0.4         # the grid flows into each hole like a river to a waterfall, 2 x 0.4 halvings a second
     finer: 3            # cells halve 3 times on the way in (eighths near the core)
     relax: 20           # seconds the whole grid takes to relax back to normal (all of it at once)
 

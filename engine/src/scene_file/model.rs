@@ -600,13 +600,13 @@ pub struct Feed {
     /// spacing back to the normal grid once a wave has crossed it.
     pub relax: f32,
     /// `inflow`: the grid round each pulling well flows into it like a
-    /// river to a waterfall: rings drift in (faster near the core) and
-    /// vanish into it while new ones arrive from outside. Grid cells per
-    /// second at the rim of the hungriest well (a weak pull flows slower);
-    /// 0 = off.
+    /// river to a waterfall: its own lines slide in and vanish into the
+    /// core while finer ones fade in between them (an endless zoom). A
+    /// hungry well halves its grid 2 x this many times a second (a weak
+    /// pull flows slower); 0 = off.
     pub inflow: f32,
     /// With `inflow`: how many times cells halve on the way in (0..4):
-    /// rings divide as they near the core, so the grid gets finer there.
+    /// finer lines fade in nearer the core, so the grid gets finer there.
     pub finer: f32,
 }
 

@@ -81,16 +81,14 @@ pub struct LatticeParams {
     pub flow: [u32; 4],
 }
 
-/// `inflow`: segments per ring and per spoke of a well's flowing grid.
-pub const FLOW_RING_SEGMENTS: u32 = 48;
-pub const FLOW_SPOKE_SEGMENTS: u32 = 24;
-/// `inflow`: a well's flowing grid reaches this many times its radius.
-pub const FLOW_REACH: f32 = 2.0;
-/// `inflow`: rings sit at r = reach * (1 - u)^FLOW_POWER for u flowing
-/// 0 -> 1 at a steady rate: below 1, they speed up towards the core.
-pub const FLOW_POWER: f32 = 0.75;
-const FLOW_MAX_RINGS: u32 = 16;
-const FLOW_MAX_SPOKES: u32 = 96;
+/// `inflow`: segments per line of a well's flowing grid.
+pub const FLOW_SEGMENTS: u32 = 40;
+/// `inflow`: a well's flowing grid reaches this many times its radius
+/// (the dent is all but flat there).
+pub const FLOW_REACH: f32 = 2.5;
+/// `inflow`: most finer lines either side of a well's centre; past this
+/// the finest levels are not drawn (huge wells, e.g. in a finale).
+const FLOW_MAX_LINES: u32 = 160;
 
 impl LatticeParams {
     /// Vertices to draw: two per segment, `SEGMENTS` per line.
@@ -101,8 +99,9 @@ impl LatticeParams {
         let fine = spots * 2 * (2 * n + 1) * fine_segments * 2;
         // `feed.wide`: finer lines over the whole plane, like the normal ones.
         let plane = self.fine[3] * lines * self.segments * 2;
-        let [wells, rings, spokes, halvings] = self.flow;
-        let flow = wells * (rings * (1 << halvings) * FLOW_RING_SEGMENTS + spokes * FLOW_SPOKE_SEGMENTS) * 2;
+        // `inflow`: per well 2 copies x 2 directions x (2n + 1) lines.
+        let [wells, n, _, _] = self.flow;
+        let flow = wells * 2 * 2 * (2 * n + 1) * FLOW_SEGMENTS * 2;
         lines * self.segments * 2 + fine + plane + flow
     }
 }
@@ -148,15 +147,16 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
         slot.pos_strength = [s.pos.x, s.pos.y, s.pos.z, s.strength];
         slot.radius = [s.radius, 0.0, 0.0, 0.0];
     }
-    // `inflow`: a flowing grid round each well (see lattice.wgsl). Rings
-    // and spokes as far apart as the normal lines at the rim of the
-    // widest well; smaller wells use fewer (the shader works them out).
+    // `inflow`: the grid round each well flows into it (see lattice.wgsl):
+    // the normal lines plus `finer` levels between them, out to the reach
+    // of the widest well. Fewer levels if that would be too many lines.
     if !l.inflow.is_empty() {
         let n = sinks.len().min(MAX_SINKS);
         let reach = sinks[..n].iter().map(|s| s.radius * FLOW_REACH).fold(0.0, f32::max);
-        let rings = ((FLOW_POWER * reach / spacing).round() as u32).clamp(1, FLOW_MAX_RINGS);
-        let spokes = ((std::f32::consts::TAU * reach / spacing).round() as u32).clamp(8, FLOW_MAX_SPOKES);
-        params.flow = [n as u32, rings, spokes, l.finer.round().clamp(0.0, 4.0) as u32];
+        let finer = l.finer.round().clamp(0.0, 4.0) as u32;
+        let lines = |levels: u32| (reach / spacing * (1 << levels) as f32).ceil() as u32;
+        let drawn = (0..=finer).rev().find(|&d| lines(d) <= FLOW_MAX_LINES).unwrap_or(0);
+        params.flow = [n as u32, lines(drawn).clamp(1, FLOW_MAX_LINES), drawn, finer];
         for (slot, (s, f)) in params.sinks.iter_mut().zip(sinks.iter().zip(&l.inflow)) {
             slot.radius = [s.radius, f[0], f[1], s.radius * FLOW_REACH];
         }

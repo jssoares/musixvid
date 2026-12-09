@@ -38,15 +38,17 @@ struct LatticeParams {
     // z = front width (`feed.wide` only), w unused].
     spots: array<vec4f, 16>,
     // `lattice.feed.inflow`: x = wells with a flowing grid (0 = off),
-    // y = most rings, z = most spokes, w = halvings on the way in.
+    // y = finer lines either side of a well's centre, z = levels drawn
+    // (finer lines 2^-z spacings apart), w = `finer`.
     // Per well, sinks[i].radius = [radius, phase 0..1, amount 0..1, reach].
     flow: vec4u,
 }
 
-// `inflow` (see lattice.rs): segments per ring / spoke, ring shape power.
-const FLOW_RING_SEGMENTS: u32 = 48u;
-const FLOW_SPOKE_SEGMENTS: u32 = 24u;
-const FLOW_POWER: f32 = 0.75;
+// `inflow` (see lattice.rs): segments per flowing line; inside FLOW_CORE x
+// reach the zoom is whole; the normal grid hands over from FLOW_RIM x reach.
+const FLOW_SEGMENTS: u32 = 40u;
+const FLOW_CORE: f32 = 0.15;
+const FLOW_RIM: f32 = 0.85;
 
 // Same camera uniform as particles.wgsl (the Rust `ViewUniform`).
 struct View {
@@ -191,17 +193,20 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     let fine = line >= base_lines;
     var fine_gain = 1.0;
     var fine_step = vec3f(0.0); // world offset to the neighbouring fine line
+    var flow_normal = 0.0;
 
     var p: vec2f;
     var main_step = vec3f(0.0); // world offset to the neighbouring normal line (for `thin`)
     // `inflow`: the flowing grids round the wells come after everything else.
     let flow_v0 = base_lines * per_line * (1u + L.fine.w) + L.fine.x * 2u * (2u * L.fine.y + 1u) * L.fine.z * 2u;
+    // (the flowing grids: wells x 2 copies x 2 directions x lines x segments)
     let flow = L.flow.x > 0u && vi >= flow_v0;
     if (flow) {
         let f = flow_line(vi - flow_v0);
         p = f.p;
         fine_gain = f.gain;
         fine_step = f.step;
+        flow_normal = f.normal;
     } else if (fine && L.fine.w > 0u) {
         let f = plane_line(vi - base_lines * per_line, t, (f32(segment) + 0.5) / f32(L.segments), along);
         p = f.p;
@@ -244,15 +249,15 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         h = terrain_height(t, land.x, land.y);
         world.z += h;
     }
-    // `inflow`: the normal (and finer) lines give way to each well's
-    // flowing grid towards its core.
+    // `inflow`: the normal (and finer) lines hand over to each well's
+    // flowing grid near its rim, where both draw the same lines.
     var flow_mask = 1.0;
     if (L.flow.x > 0u && !flow) {
         for (var i = 0u; i < min(L.flow.x, 8u); i++) {
             let s = L.sinks[i];
             let reach = max(s.radius.w, 1e-3);
             let d = length(s.pos_strength.xy - world.xy);
-            flow_mask = min(flow_mask, 1.0 - s.radius.z * (1.0 - smoothstep(0.35 * reach, reach, d)));
+            flow_mask = min(flow_mask, 1.0 - flow_rim(d, reach));
         }
     }
     var offset = vec3f(0.0);
@@ -301,7 +306,14 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         if (out.clip.w > 1e-4 && other.w > 1e-4) {
             footprint = length(out.clip.xy / out.clip.w - other.xy / other.w) * 0.5;
         }
-        out.color *= fine_gain * smoothstep(0.002, 0.005, footprint);
+        // The normal grid's own lines fade just as they do outside (so the
+        // hand-over near the rim can't be seen); finer ones a little sooner.
+        var normal = 1.0;
+        if (L.land_offset.z > 0.0) {
+            normal = smoothstep(0.4 * L.land_offset.z, L.land_offset.z, footprint);
+        }
+        let crowd = mix(smoothstep(0.003, 0.008, footprint), normal, flow_normal);
+        out.color *= fine_gain * crowd;
         if (fine_gain < 0.0) {
             out.clip = vec4f(0.0, 0.0, 0.0, 1.0);
         }
@@ -352,6 +364,7 @@ struct FineVertex {
     p: vec2f,       // grid-local position (like `p` in vs_lattice)
     gain: f32,      // brightness: 0 = invisible
     step: vec3f,    // world offset to the neighbouring line of this level
+    normal: f32,    // `inflow`: 1 = a normal grid line out by the rim
 }
 
 fn fine_line(fi: u32) -> FineVertex {
@@ -431,73 +444,125 @@ fn dent(w: vec3f) -> vec3f {
     return offset;
 }
 
-// `inflow`: one vertex of the grid flowing into a well, like a river to a
-// waterfall. Rings sit at r = reach * (1 - u)^FLOW_POWER, u = 0 at the rim
-// to 1 at the core; u grows steadily with the well's phase, so the rings
-// drift in, faster near the core, and vanish into it while new ones come
-// in at the rim. On the way in the rings divide (`flow.w` times): every
-// ring slot has a level, and a level-n ring fades in where the rings
-// would otherwise be further apart than the spokes, so the cells stay
-// about square and get finer and finer towards the hole. Spokes (as many
-// as fit the normal spacing round the rim) converge on the core.
+// `inflow`: one vertex of the square grid as it flows into a well. There is
+// one grid: inside a well's reach R its lines are the same lattice lines
+// as outside (plus finer levels between them), only pulled in. A lattice
+// point q goes to  c + (q - c) * 2^(-w(rho) * u)  (rho = |q - c|): w is 1
+// at the core and eases to 0 (zero slope) at R, so the far grid is
+// untouched and every line runs on unbroken; u grows with the well's
+// phase, so the lines slide in, one halving per unit of u. The finer
+// levels fade in towards the core (by w) and out where they come too close
+// (by their spacing on the plane), so the pattern repeats itself every
+// halving: an endless zoom into the hole. Two copies half a period apart
+// (u = 2 phase and 2 phase + 1) cross-fade so neither wraps while seen;
+// they are the same picture at the core and far out.
 // gain < 0 = unused slot (nothing drawn).
-fn flow_line(fi: u32) -> FineVertex {
-    let halvings = L.flow.w;
-    let sub = 1u << halvings;
-    let ring_verts = L.flow.y * sub * FLOW_RING_SEGMENTS * 2u;
-    let per_well = ring_verts + L.flow.z * FLOW_SPOKE_SEGMENTS * 2u;
-    let s = L.sinks[fi / per_well];
-    let local = fi % per_well;
-    let reach = max(s.radius.w, 1e-3);
-    let spacing = L.center.w;
-    let rings = clamp(round(FLOW_POWER * reach / spacing), 1.0, f32(L.flow.y));
-    let spokes = clamp(round(TAU * reach / spacing), 8.0, f32(L.flow.z));
-    let centre = s.pos_strength.xy - L.center.xy;
+fn flow_w(rho: f32, reach: f32) -> f32 {
+    let a = 1.0 - smoothstep(FLOW_CORE * reach, reach, rho);
+    return a * a;
+}
 
+fn flow_warp(q: vec2f, c: vec2f, reach: f32, u: f32) -> vec2f {
+    return c + (q - c) * exp2(-flow_w(length(q - c), reach) * u);
+}
+
+fn flow_line(fi: u32) -> FineVertex {
+    let n = L.flow.y;
+    let drawn = L.flow.z;   // levels drawn (lines 2^-drawn spacings apart)
+    let finest = L.flow.w;  // `finer`
+    let lines = 2u * n + 1u;
+    let per_dir = lines * FLOW_SEGMENTS * 2u;
+    let per_copy = 2u * per_dir;
+    let s = L.sinks[fi / (2u * per_copy)];
+    let copy = (fi / per_copy) % 2u;
+    let local = fi % per_copy;
+    let vertical = local < per_dir;
+    let li = local % per_dir;
+    let line = li / (FLOW_SEGMENTS * 2u);
+    let t = f32((li / 2u) % FLOW_SEGMENTS + li % 2u) / f32(FLOW_SEGMENTS);
+
+    let spacing = L.center.w;
+    let reach = max(s.radius.w, 1e-3);
+    let amount = s.radius.z;
+    let sub = f32(1u << drawn);
+    let step = spacing / sub;
+    let time = L.half.z;
+    var scroll = vec2f(L.color.a, L.wave.w);
+    // The zoom's centre sits on a node one level finer than drawn, so the
+    // two copies (a halving apart) draw the very same lines at the core.
+    let c0 = s.pos_strength.xy - L.center.xy;
+    let c = (round((c0 / spacing - scroll) * sub * 2.0) / (sub * 2.0) + scroll) * spacing;
+
+    // Which lattice line: k counts finer spacings from the grid's lines.
+    var across_c = c.x;
+    var along_c = c.y;
+    var sc = scroll.x;
+    if (!vertical) {
+        across_c = c.y;
+        along_c = c.x;
+        sc = scroll.y;
+    }
+    let k = i32(round((across_c / spacing - sc) * sub)) + i32(line) - i32(n);
+    let base = (f32(k) / sub + sc) * spacing;
+    let across = base + sin(time * L.wave.y + base * L.wave.z) * L.wave.x;
+    let dx = across - across_c;
     var out: FineVertex;
-    var r: f32;
-    var gain = 1.0;
-    if (local < ring_verts) {
-        let j = local / (FLOW_RING_SEGMENTS * 2u);
-        let k = (local / 2u) % FLOW_RING_SEGMENTS + local % 2u;
-        let a = TAU * f32(k) / f32(FLOW_RING_SEGMENTS);
-        let u = fract((f32(j) / f32(sub) + s.radius.y) / rings);
-        let left = max(1.0 - u, 1e-4);
-        r = reach * pow(left, FLOW_POWER);
-        let dir = vec2f(cos(a), sin(a));
-        out.p = centre + r * dir;
-        // Level 0 rings' gap here, vs the spokes' gap: how many times
-        // this ring's cells want to halve.
-        let gap = FLOW_POWER * reach * pow(left, FLOW_POWER - 1.0) / rings;
-        let want = log2(gap * spokes / (TAU * max(r, 1e-4)));
-        let low = j % sub;
-        var level = 0.0;
-        if (low != 0u) {
-            level = f32(halvings - countTrailingZeros(low));
-            gain = smoothstep(level - 1.0, level, want);
-        }
-        out.step = vec3f(dir * gap / exp2(level), 0.0);
-        if (f32(j) >= rings * f32(sub)) {
-            gain = -1.0;
-        }
-    } else {
-        let li = local - ring_verts;
-        let j = li / (FLOW_SPOKE_SEGMENTS * 2u);
-        let k = (li / 2u) % FLOW_SPOKE_SEGMENTS + li % 2u;
-        let a = TAU * f32(j) / spokes;
-        r = reach * pow(0.02, f32(k) / f32(FLOW_SPOKE_SEGMENTS));
-        out.p = centre + r * vec2f(cos(a), sin(a));
-        out.step = vec3f(vec2f(-sin(a), cos(a)) * TAU * r / spokes, 0.0);
-        if (f32(j) >= spokes) {
-            gain = -1.0;
-        }
+    if (abs(dx) >= reach) {
+        out.gain = -1.0;
+        out.p = c;
+        return out;
     }
-    if (gain >= 0.0) {
-        // In from the rim (where the normal grid gives way), out into the core.
-        gain *= s.radius.z * (1.0 - smoothstep(0.5 * reach, reach, r)) * smoothstep(0.04 * reach, 0.2 * reach, r);
+    // Only the chord inside the reach (the grid outside is the normal one).
+    let half = sqrt(reach * reach - dx * dx);
+    let along = along_c + mix(-half, half, t);
+    var q = vec2f(across, along);
+    var dir = vec2f(1.0, 0.0);
+    if (!vertical) {
+        q = vec2f(along, across);
+        dir = vec2f(0.0, 1.0);
     }
+    // Level: 0 = a normal line, `drawn` = the finest drawn.
+    var level = 0u;
+    let ku = u32(abs(k));
+    if (k != 0 && (ku & (u32(sub) - 1u)) != 0u) {
+        level = drawn - countTrailingZeros(ku);
+    }
+    let lstep = spacing / exp2(f32(level));
+
+    var u = 2.0 * s.radius.y;
+    if (copy == 1u) {
+        u = 2.0 * fract(s.radius.y + 0.5);
+    }
+    let weight = 1.0 - abs(u - 1.0);
+    u *= amount;
+    out.p = flow_warp(q, c, reach, u);
+    let next = flow_warp(q + dir * lstep, c, reach, u);
+    out.step = vec3f(next - out.p, 0.0);
+
+    let rho = length(q - c);
+    let w = flow_w(rho, reach) * amount;
+    // Out near the rim the normal lines crowd-fade like the normal grid's.
+    out.normal = select(0.0, 1.0 - saturate(4.0 * w), level == 0u);
+    var gain = weight;
+    // Finer levels: in towards the core (by w), out where their lines
+    // would come closer than the finest wanted cells.
+    if (level > 0u) {
+        gain *= saturate(f32(finest + 1u) * w - f32(level) + 1.0);
+    }
+    let gap = length(next - out.p);
+    let finest_gap = spacing / exp2(f32(finest));
+    gain *= smoothstep(0.5 * finest_gap, finest_gap, gap);
+    // The normal grid hands over to this one (same lines there) near the
+    // rim, and the lines vanish into the core.
+    gain *= flow_rim(rho, reach) * smoothstep(0.02 * reach, 0.1 * reach, length(out.p - c));
     out.gain = gain;
     return out;
+}
+
+// `inflow`: how much of the grid at distance `d` from a well its flowing
+// grid draws (the normal lines draw the rest; both are the same there).
+fn flow_rim(d: f32, reach: f32) -> f32 {
+    return 1.0 - smoothstep(FLOW_RIM * reach, reach, d);
 }
 
 // `feed.wide`: one vertex of the finer lines over the whole plane. They

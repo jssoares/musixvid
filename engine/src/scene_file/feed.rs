@@ -75,8 +75,8 @@ pub struct FeedState {
     /// `wide`: how fed the whole plane is (0..2), from fronts that have
     /// crossed it all.
     plane: f32,
-    /// `inflow`: per well (by key) how far its rings have flowed in
-    /// (0..1, in rim rings), how much of its flowing grid shows (0..1),
+    /// `inflow`: per well (by key) how far its grid has flowed in
+    /// (0..1 = one period: two halvings), how much of its flowing grid shows (0..1),
     /// and whether it was seen this frame.
     flows: Vec<(String, f32, f32, bool)>,
     flow_t: f64,
@@ -291,7 +291,7 @@ mod tests {
         for i in 1..=10 {
             out = st.inflow(&feed, &sinks, 1.5, i as f64 * 0.1, 0.1);
         }
-        // 1 s: the hungry well's rings moved half a ring, the quiet one's a tenth of that.
+        // 1 s: the hungry well's grid moved half a period, the quiet one's a tenth of that.
         assert!((out[0][0] - 0.5).abs() < 1e-4 && (out[1][0] - 0.05).abs() < 1e-4, "{out:?}");
         // Its grid eases in, the quiet well's barely shows.
         assert!(out[0][1] > 0.75 && out[1][1] < out[0][1] * 0.5);
