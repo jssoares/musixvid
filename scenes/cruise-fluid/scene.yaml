@@ -109,6 +109,13 @@ fluid:
   push: 0
   dent: 1.5                     # = lattice.wells: matter lies in the grid's dents
   hover: 0.04                   # a thin layer just above the lines
+  # How the matter is shaded (colour and brightness only):
+  doppler: 0.7                  # coming towards the camera: icy blue-white and brighter; going away: amber and dimmer; deep in a well: redder and fading
+  doppler_speed: 0.6            # this speed (against the drifting flow) gives the full shift
+  horizon_fade: 0.75            # far-away matter fades, so the far streams stay calm
+  horizon_start: 5
+  horizon_end: 9.5
+  glow_cap: 0.8                 # piled-up dust is held back, so clumps don't glow like orbs
 
 matter:
   states:

@@ -390,3 +390,41 @@ fn hole_tint_saves_and_loads() {
     let (back, _) = parse_scene(&out, "scene.yaml").unwrap();
     assert_eq!(back.lattice.unwrap().hole_tint, 0.5);
 }
+
+/// The matter shading keys (Scene card) are added on save and load back as
+/// set; default off. And each one's Reset puts the original back.
+#[test]
+fn matter_shading_saves_and_loads() {
+    let text = "fluid:\n  carry: 1\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let f = scene.fluid.as_ref().unwrap();
+    assert_eq!(f.doppler.source, Source::Const(0.0));
+    assert_eq!(f.glow_cap.source, Source::Const(0.0));
+    assert_eq!(f.horizon_fade.source, Source::Const(0.0));
+    let mut edits = Vec::new();
+    for (key, x) in [("doppler", 0.6), ("doppler_speed", 0.8), ("horizon_fade", 0.7), ("horizon_end", 9.0), ("glow_cap", 0.5)] {
+        let path = format!("fluid.{key}");
+        let p = crate::scene_file::with_value(&mut scene, &path, |v| {
+            v.source = Source::Const(x);
+            v.path.clone()
+        })
+        .unwrap();
+        assert_eq!(p, path);
+        edits.push(edit(&path));
+    }
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let f = back.fluid.as_ref().unwrap();
+    assert_eq!(f.doppler.source, Source::Const(0.6));
+    assert_eq!(f.doppler_speed.source, Source::Const(0.8));
+    assert_eq!(f.horizon_fade.source, Source::Const(0.7));
+    assert_eq!(f.horizon_end.source, Source::Const(9.0));
+    assert_eq!(f.glow_cap.source, Source::Const(0.5));
+    // Reset (Scene card): back to the original's (off).
+    let (orig, _) = parse_scene(text, "scene.yaml").unwrap();
+    for key in crate::scene_file::reset::SHADE_KEYS {
+        crate::scene_file::reset::restore_scene(&mut back, &orig, key).unwrap();
+    }
+    assert_eq!(back.fluid.unwrap().doppler.source, Source::Const(0.0));
+}

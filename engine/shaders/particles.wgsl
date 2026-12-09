@@ -507,6 +507,12 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
         // The state's `stretch`: how long its dots are drawn along the motion.
         stretch = state_slot(matter_state(p.matter)).more.y;
     }
+    var shade_gain = 1.0;
+    if (matter_state(p.matter) > 0u && any(F.shade.xzw > vec3f(0.0))) {
+        let sh = shade_matter(p, base_color);
+        base_color = sh.rgb;
+        shade_gain = sh.w;
+    }
     var out: VOut;
     out.uv = corner;
     out.shape = shape_look(p.shape);
@@ -580,7 +586,7 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // towards the fog colour (black fog = simply dimmer).
     let depth = dot(p.pos - V.cam_pos.xyz, V.cam_forward.xyz);
     let fog = exp(-V.fog_density * max(depth - V.cam_forward.w, 0.0));
-    out.color = mix(V.fog_color.rgb, base_color, fog) * weight;
+    out.color = mix(V.fog_color.rgb, base_color, fog) * weight * shade_gain;
     return out;
 }
 

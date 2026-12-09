@@ -99,7 +99,7 @@ impl Particles {
                 storage_entry(2, true),
                 uniform_entry(3, wgpu::ShaderStages::VERTEX, std::mem::size_of::<ViewUniform>() as u64),
                 fluid_params_entry(),
-                buffer_entry(10, wgpu::ShaderStages::FRAGMENT, true, 16),
+                buffer_entry(10, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT, true, 16),
             ],
         });
 

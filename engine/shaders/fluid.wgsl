@@ -47,6 +47,10 @@ struct FluidParams {
     changes: array<Change, MAX_CHANGES>,
     // White-hole spikes (see lattice.wgsl): xy = centre, z = height, w = push.
     spikes: array<vec4f, 4>,
+    // Matter shading, all 0 = off: x = doppler, y = doppler speed,
+    // z = glow cap, w = horizon fade. horizon.xy = fade start, end distance.
+    shade: vec4f,
+    horizon: vec4f,
 }
 
 // The spike shape in lattice.wgsl (spike_base, (1 - rho/base)^3).
@@ -691,11 +695,82 @@ fn cs_resolve(@builtin(global_invocation_id) gid: vec3u) {
     look[u32(n.x * n.y) + k] = vec4f(soft * gain, sums[0] * gain, crowd_wide, 0.0);
 }
 
+// ------------------------------------------------------ matter shading ---
+// `fluid.doppler`, `fluid.glow_cap`, `fluid.horizon_fade`: colour and
+// brightness only. The shift colours come from the scene's palette: the
+// icy flash (#e8f0ff) and the warm embers (#ff9050), in linear RGB.
+const SHIFT_BLUE: vec3f = vec3f(0.807, 0.871, 1.0);
+const SHIFT_RED: vec3f = vec3f(1.0, 0.279, 0.080);
+// How deep in a well (scene units) the gravitational redshift is full.
+const REDSHIFT_DEPTH: f32 = 0.3;
+
+fn luma(c: vec3f) -> f32 {
+    return dot(c, vec3f(0.2126, 0.7152, 0.0722));
+}
+// Turn `c` towards the hue of `to` by `t`, keeping its brightness (so the
+// mix never passes through a purple: blue -> grey -> amber).
+fn shift_to(c: vec3f, to: vec3f, t: f32) -> vec3f {
+    return mix(c, to * (luma(c) / luma(to)), clamp(t, 0.0, 1.0));
+}
+// Soft knee: x up to 1 kept, above it grows ever slower (never past 1.5).
+fn knee(x: f32) -> f32 {
+    let e = max(x - 1.0, 0.0);
+    return min(x, 1.0) + 0.5 * e / (0.5 + e);
+}
+// The horizon fade: 1 near the camera, 1 - horizon_fade far away.
+fn horizon_keep(dist: f32) -> f32 {
+    return 1.0 - F.shade.w * smoothstep(F.horizon.x, F.horizon.y, dist);
+}
+// How crowded it is at a world position, from the read-only look.
+fn crowd_ro(pos: vec3f) -> f32 {
+    let k = look_index(pos);
+    if (k < 0) {
+        return 0.0;
+    }
+    return look_ro[n_look().x * n_look().y + u32(k)].y;
+}
+// The colour and a brightness factor of one particle of matter.
+fn shade_matter(p: Particle, c_in: vec3f) -> vec4f {
+    var c = c_in;
+    var gain = 1.0;
+    let to_cam = V.cam_pos.xyz - p.pos;
+    if (F.shade.x > 0.0) {
+        // Doppler: the speed towards the camera, measured against the
+        // drifting flow (otherwise all the drift would read as "coming").
+        let frame = F.axis_u.xyz * F.wind.x + F.axis_v.xyz * F.wind.y;
+        let towards = dot(p.motion - frame, normalize(to_cam)) / F.shade.y;
+        let s = clamp(towards, -1.0, 1.0) * F.shade.x;
+        // Gravity: deep in a well's dent it reddens and fades; up a white
+        // hole's spike (negative depth) it cools a little.
+        let depth = dent_depth(p.pos) / REDSHIFT_DEPTH;
+        let well = clamp(depth, 0.0, 1.0) * F.shade.x;
+        let spike = clamp(-depth, 0.0, 1.0) * F.shade.x * 0.35;
+        let blue = clamp(max(s, 0.0) + spike, 0.0, 1.0);
+        let red = clamp(max(-s, 0.0) + well, 0.0, 1.0);
+        c = shift_to(shift_to(c, SHIFT_BLUE, blue), SHIFT_RED, red);
+        gain *= (1.0 + 0.35 * blue) * (1.0 - 0.5 * max(-s, 0.0)) * (1.0 - 0.6 * well);
+    }
+    if (F.shade.z > 0.0) {
+        // Each grain is dimmed so the pile's total follows a soft knee: the
+        // stronger the cap, the lower the knee.
+        let t = 3.0 * exp(-3.75 * F.shade.z);
+        let n = crowd_ro(p.pos) / t;
+        if (n > 1.0) {
+            gain *= knee(n) / n;
+        }
+    }
+    if (F.shade.w > 0.0) {
+        gain *= horizon_keep(length(to_cam));
+    }
+    return vec4f(c, gain);
+}
+
 // ------------------------------------------------------- matter drawing ---
 
 struct PlaneOut {
     @builtin(position) clip: vec4f,
     @location(0) q: vec2f,  // plane position
+    @location(1) to_cam: vec3f,  // world offset to the camera (horizon fade)
 }
 
 // One quad covering the plane.
@@ -704,7 +779,9 @@ fn vs_plane(@builtin(vertex_index) vi: u32) -> PlaneOut {
     let corner = CORNERS[vi] * 0.5 + 0.5;
     var out: PlaneOut;
     out.q = corner * plane_size();
-    out.clip = V.view_proj * vec4f(plane_to_world(out.q), 1.0);
+    let world = plane_to_world(out.q);
+    out.clip = V.view_proj * vec4f(world, 1.0);
+    out.to_cam = V.cam_pos.xyz - world;
     return out;
 }
 
@@ -759,8 +836,21 @@ fn fs_plane(in: PlaneOut) -> @location(0) vec4f {
     let inner = mix(1.0, 0.8, smoothstep(0.5, 4.0, t * k));
     let glow = colour.w;
     let albedo = colour.rgb * lit * inner;
-    let rgb = (albedo + colour.rgb * glow) * faded;
+    var rgb = (albedo + colour.rgb * glow) * faded;
     // Glowing matter mostly adds light; plain matter hides what's behind.
-    let alpha = faded / (1.0 + glow);
+    var alpha = faded / (1.0 + glow);
+    if (F.shade.z > 0.0) {
+        // `glow_cap`: a soft knee on the mass's brightness.
+        let t = 4.0 * exp(-3.75 * F.shade.z);
+        let n = luma(rgb) / t;
+        if (n > 1.0) {
+            rgb *= knee(n) / n;
+        }
+    }
+    if (F.shade.w > 0.0) {
+        let keep = horizon_keep(length(in.to_cam));
+        rgb *= keep;
+        alpha *= keep;
+    }
     return vec4f(rgb, alpha);
 }

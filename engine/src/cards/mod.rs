@@ -156,6 +156,17 @@ fn scene_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
     if let Some(l) = &mut scene.lattice {
         number(ui, ed, "grid brightness", &mut l.intensity, 0.0..=2.0);
     }
+    // `fluid.doppler`, `fluid.horizon_fade`, `fluid.glow_cap`: how the
+    // matter is shaded (colour and brightness only).
+    if let Some(f) = &mut scene.fluid {
+        ui.separator();
+        number(ui, ed, "How much the dust's colour follows its motion", &mut f.doppler, 0.0..=1.0);
+        number(ui, ed, "How fast it must move for the full colour change", &mut f.doppler_speed, 0.05..=3.0);
+        number(ui, ed, "How much far-away dust fades out", &mut f.horizon_fade, 0.0..=1.0);
+        number(ui, ed, "How far away the fade starts", &mut f.horizon_start, 0.0..=20.0);
+        number(ui, ed, "How far away the fade is complete", &mut f.horizon_end, 0.0..=30.0);
+        number(ui, ed, "How much bright clumps of dust are held back", &mut f.glow_cap, 0.0..=1.0);
+    }
 }
 
 /// Hover rings, click picking and the open card.

@@ -601,6 +601,18 @@ depth:
 The cards and inspector show a mixed colour as "a mix of two colours" (edit the colours in
 the file; the inspector still edits `by`).
 
+### Matter shading (`fluid:` keys, colour and brightness only)
+
+All default off, so scenes without them look exactly as before. Plain numbers or bindings.
+Scene card (shown when the scene has a `fluid:`), saved on Save, reset with the Scene card.
+
+| key | default | what it does | card label |
+|---|---|---|---|
+| `doppler` | 0 (off) | 0..1. Matter coming towards the camera (measured against the drifting flow) turns icy blue-white (`#e8f0ff`) and a little brighter; going away, red-orange (`#ff9050`) and dimmer. Deep in a well's dent it reddens and fades more (gravitational redshift); up a white hole's spike it cools a little. Hue shifts keep brightness (no violet in between). | *How much the dust's colour follows its motion* |
+| `doppler_speed` | 1 | speed (units/s) that gives the full shift | *How fast it must move for the full colour change* |
+| `horizon_fade` | 0 (off) | 0..1: how much matter fades between `horizon_start` and `horizon_end` (distance from the camera, default 5 and 12) | *How much far-away dust fades out*, *How far away the fade starts*, *How far away the fade is complete* |
+| `glow_cap` | 0 (off) | 0..1: a soft knee on piled-up matter (each grain dimmed by how crowded it is; the soft mass by its brightness), so dense clumps stop glowing like orbs. Higher = a lower, harder knee. | *How much bright clumps of dust are held back* |
+
 ## Lattice (background grid)
 
 An optional faint grid of vertical and horizontal lines behind everything. No `lattice:`

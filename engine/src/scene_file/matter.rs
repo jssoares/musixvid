@@ -65,6 +65,22 @@ pub struct Fluid {
     /// units). Each particle gets its own height up to this, so matter is a
     /// thin layer, not a flat skin.
     pub hover: Value,
+    /// How the matter's colour follows its motion (0 = off): coming towards
+    /// the camera it turns icy blue-white and brighter, going away amber and
+    /// dimmer; deep in a well it reddens and fades; near a white hole's
+    /// spike it cools a little. Colour and brightness only.
+    pub doppler: Value,
+    /// The speed (scene units/s, relative to the drifting flow) that gives
+    /// the full Doppler shift.
+    pub doppler_speed: Value,
+    /// How much matter fades with distance from the camera (0 = off),
+    /// between `horizon_start` and `horizon_end` (scene units).
+    pub horizon_fade: Value,
+    pub horizon_start: Value,
+    pub horizon_end: Value,
+    /// How much piled-up matter's brightness is held back (0 = off): a soft
+    /// knee on how crowded it is, so dense clumps stop glowing like orbs.
+    pub glow_cap: Value,
 }
 
 /// A number field with its YAML path set, so cards can save it even when
@@ -94,6 +110,12 @@ impl Default for Fluid {
             spin: v("spin", 0.0),
             dent: v("dent", 0.0),
             hover: v("hover", 0.03),
+            doppler: v("doppler", 0.0),
+            doppler_speed: v("doppler_speed", 1.0),
+            horizon_fade: v("horizon_fade", 0.0),
+            horizon_start: v("horizon_start", 5.0),
+            horizon_end: v("horizon_end", 12.0),
+            glow_cap: v("glow_cap", 0.0),
         }
     }
 }
@@ -124,6 +146,12 @@ impl Fluid {
             ("spin", &mut self.spin),
             ("dent", &mut self.dent),
             ("hover", &mut self.hover),
+            ("doppler", &mut self.doppler),
+            ("doppler_speed", &mut self.doppler_speed),
+            ("horizon_fade", &mut self.horizon_fade),
+            ("horizon_start", &mut self.horizon_start),
+            ("horizon_end", &mut self.horizon_end),
+            ("glow_cap", &mut self.glow_cap),
         ];
         if let Some(g) = &mut self.ground {
             out.push(("ground", g));
@@ -459,6 +487,12 @@ pub struct FluidFrame {
     pub spin: f32,
     pub dent: f32,
     pub hover: f32,
+    pub doppler: f32,
+    pub doppler_speed: f32,
+    pub horizon_fade: f32,
+    pub horizon_start: f32,
+    pub horizon_end: f32,
+    pub glow_cap: f32,
 }
 
 /// One state evaluated for one frame.
@@ -519,6 +553,12 @@ pub(super) fn eval_fluid(f: &mut Fluid, cx: &Ctx) -> FluidFrame {
         spin: e(&mut f.spin),
         dent: e(&mut f.dent),
         hover: e(&mut f.hover).max(0.0),
+        doppler: e(&mut f.doppler).clamp(0.0, 1.0),
+        doppler_speed: e(&mut f.doppler_speed).max(0.01),
+        horizon_fade: e(&mut f.horizon_fade).clamp(0.0, 1.0),
+        horizon_start: e(&mut f.horizon_start).max(0.0),
+        horizon_end: e(&mut f.horizon_end).max(0.0),
+        glow_cap: e(&mut f.glow_cap).clamp(0.0, 1.0),
     }
 }
 

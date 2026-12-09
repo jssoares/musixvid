@@ -50,6 +50,9 @@ pub fn original_text(scene_file: &Path) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
+/// The matter shading keys (Scene card): each is reset on its own.
+pub const SHADE_KEYS: [&str; 6] = ["fluid.doppler", "fluid.doppler_speed", "fluid.horizon_fade", "fluid.horizon_start", "fluid.horizon_end", "fluid.glow_cap"];
+
 /// Put `section` (see save/restore.rs for the names) of the running scene
 /// back to the original's. Err if there is nothing to go back to.
 pub fn restore_scene(scene: &mut Scene, orig: &Scene, section: &str) -> Result<(), String> {
@@ -87,6 +90,16 @@ pub fn restore_scene(scene: &mut Scene, orig: &Scene, section: &str) -> Result<(
                 l.terrain = o.terrain.clone();
             } else {
                 l.intensity = o.intensity.clone();
+            }
+        }
+        _ if SHADE_KEYS.contains(&section) => {
+            // No matter plane on one side: nothing to put back.
+            let (Some(f), Some(o)) = (&mut scene.fluid, &orig.fluid) else { return Ok(()) };
+            let mut o = o.clone();
+            let key = &section["fluid.".len()..];
+            let src = o.values_mut().into_iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone());
+            if let (Some(src), Some((_, dst))) = (src, f.values_mut().into_iter().find(|(k, _)| *k == key)) {
+                *dst = src;
             }
         }
         _ => return Err(format!("{section}: can't be reset")),
