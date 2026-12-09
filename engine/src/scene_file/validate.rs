@@ -434,6 +434,8 @@ fn for_each_value(s: &Scene, f: &mut dyn FnMut(&Value, bool)) {
         fl.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
     }
     s.matter.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
+    // A white hole's `drain` (an `accumulate`, so its input is checked too).
+    s.spawners.iter().filter_map(|sp| sp.drain.as_ref()).for_each(|v| f(v, false));
 }
 
 fn pos_line(p: &Position) -> usize {

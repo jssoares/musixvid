@@ -201,7 +201,7 @@ your current look the new starting point, delete `scene.original.yaml`. (The map
 | `section` | the current section label, only useful with `map` |
 | `orientation` | `portrait` or `landscape` (square counts as landscape), only useful with `map` |
 | `aspect` | output width / height (1.78 for 16:9, 0.5625 for 9:16) |
-| `age` / `age_s` / `arrival` / `to_event` / `strength` / `seed` / `seed2` | per-instance values, **only inside `spawners[].template`** (see [Spawners](#spawners)); elsewhere they are an error |
+| `age` / `age_s` / `arrival` / `to_event` / `strength` / `seed` / `seed2` / `store` | per-instance values, **only inside `spawners[].template`** (see [Spawners](#spawners)); elsewhere they are an error |
 | `from: focus.x` / `focus.y` / `focus.z` | where the action is: the weighted average of all entity positions, fixed and spawned. Weights: sinks and vortices by \|strength\|, emitters by rate / 500 plus recent bursts (count / 100, fading with a 0.6 s half-life), bodies by intensity; the origin always counts a little (0.05), so an empty scene focuses on 0,0,0 |
 | `from: focus.spread` | weighted radius (scene units) of the action around that centre |
 | `from: focus.activity` | 0..1, how much is happening overall: total weight over its recent peak (the peak relaxes over ~20 s), smoothed over 0.4 s |
@@ -321,6 +321,7 @@ emitters:
     weight: 1.0                           # mass each particle adds to a sink holding it (default 1; read at spawn, 0..255)
     pull: 0.8                             # also pulls like a well of this strength (default 0 = none; negative pushes)
     pull_radius: 0.4                      # how far that pull reaches (default 0.4)
+    bump: 0.0                             # a gentle round hill in the grid under it, this high (default 0 = none; at most 4 drawn; for white holes)
     grounded: false                       # true: wells, swirls and the wind leave its particles alone, only
                                           # `fields` gravity + drag move them (things painted on the land:
                                           # rivers, moss). Card: "Stays on the land".
@@ -452,6 +453,7 @@ Inside a template, besides every normal source and operator:
 | `strength` | strength of the event that spawned it, frozen at spawn (`beat`/`bar`/`section` events have strength 1) |
 | `seed`, `seed2` | two independent random numbers 0..1, fixed per instance |
 | `mass` | a spawned sink's held weight / `absorb_scale` (see [Mass](#mass-weight-mass-absorb_scale-hold)) |
+| `store` | share of the spawner's `store` still held, 1 full .. 0 empty (1 without a store; see [White holes](#white-holes-store-drain-wander-reach)) |
 
 ### Arriving on the hit (`lead`)
 
@@ -508,6 +510,44 @@ Behaviour:
 - A template may orbit `around` a fixed entity; fixed entities cannot refer to
   instances.
 - The inspector does not show or save spawners yet; edit them in the YAML.
+
+### White holes (`store`, `drain`, `wander`, `reach`)
+
+The time-reverse of a well: a spawner whose instances hold a **store** of matter,
+empty it, then close. All four keys are optional and off by default (0), and work
+with any `make`, though they are meant for emitters. "+ Add > White hole" makes one.
+
+```yaml
+  - id: white-holes
+    on: other
+    cooldown: 4bars
+    max: 3
+    life: 64bars                 # a cap only: the store runs out first
+    store: 14                    # how much it holds: seconds of emptying at drain 1 (0 = off)
+    drain: { sum: [0.3, { from: mix.rms, scale: 2.5 }] }   # how fast it empties, per second (default 1)
+    wander: 0.1                  # how fast it wanders (scene units per second; 0 = stays put)
+    reach: 1.3                   # how far it strays from its `pos` (scene units)
+    make: emitter
+    template:
+      pos: [{ from: seed, range: [-3.8, 3.8] }, { from: seed2, range: [-1.2, 4.6] }, 0]
+      rate: { mul: [{ from: store, curve: 0.5 }, { from: level, range: [2500, 9000] }] }
+      bump: { from: store, range: [0, 0.06] }
+      body: { shape: blob, size: { from: store, range: [0.012, 0.035] } }
+```
+
+- `from: store` (template only): the share still held, 1 full .. 0 empty (always 1
+  without a `store`). Tie the rate, size, brightness and `bump` to it so the hole
+  shrinks and dims as it empties, with no pop.
+- The instance retires once the store is empty (or at the end of `life`, whichever
+  comes first), which frees its place under `max`.
+- `drain` follows the same rules as `accumulate` (worked out once from the
+  analysis, so seeking gives the same result): only analysis-known inputs
+  (`mix.rms`, `hits`, `lfo`, ...), not scene `signals`.
+- `wander`/`reach`: each instance follows its own smooth, never-repeating path
+  (three slow sines per axis from its seed), starting at its `pos`. Also works on
+  spawned wells and swirls.
+- On the spawner card: "How much matter it holds", "How fast it wanders",
+  "How far it wanders"; the emitter's hill is "Hill in the grid under it".
 
 ## Fields (global motion)
 

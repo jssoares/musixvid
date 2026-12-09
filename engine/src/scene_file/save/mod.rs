@@ -507,6 +507,9 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
                 ("spawners", "cooldown") => period_y(&scene.spawners.get(i)?.cooldown?),
                 ("spawners", "life") => period_y(&scene.spawners.get(i)?.life),
                 ("spawners", "lead") => period_y(&scene.spawners.get(i)?.lead),
+                ("spawners", "store") => Y::Num(scene.spawners.get(i)?.store),
+                ("spawners", "wander") => Y::Num(scene.spawners.get(i)?.wander),
+                ("spawners", "reach") => Y::Num(scene.spawners.get(i)?.reach),
                 _ => return None,
             }
         }

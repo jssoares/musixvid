@@ -12,7 +12,7 @@
 //! by creation time: a trigger is "reached" once its creation time has passed,
 //! which may be up to `lead` before the event itself (the look-ahead).
 
-use super::eval::{Inst, hash01};
+use super::eval::{Inst, acc_at, hash01};
 use super::grid::Grid;
 use super::model::*;
 
@@ -80,7 +80,7 @@ impl SpawnerRun {
             self.admit(sp, grid, te, strength, self.next);
             self.next += 1;
         }
-        self.instances.retain(|i| !i.merged && age(sp, grid, i.spawn_t, t) < 1.0);
+        self.instances.retain(|i| alive(sp, grid, i, t));
         self.last_t = t;
     }
 
@@ -97,7 +97,7 @@ impl SpawnerRun {
         {
             return;
         }
-        self.instances.retain(|i| !i.merged && age(sp, grid, i.spawn_t, ts) < 1.0);
+        self.instances.retain(|i| alive(sp, grid, i, ts));
         if self.instances.len() >= sp.max {
             if !sp.replace_oldest {
                 return;
@@ -120,9 +120,55 @@ impl SpawnerRun {
             mass: 0.0, // filled in by the runtime (it owns the GPU readback)
             arrival: arrival(sp, grid, inst, t) as f32,
             to_event: (inst.event_t - t) as f32,
+            store: store_left(sp, inst.spawn_t, t),
             born: Some(inst.spawn_t),
         }
     }
+
+    /// `wander`/`reach`: where the instance has strayed to from its `pos`
+    /// at `t` (xy; zero when `wander` is 0). Its own smooth path: three
+    /// slow sines per axis with frequencies and phases from its seed, so
+    /// no two instances move alike and the path never repeats in a song.
+    /// A pure function of time, so seeking gives the same place.
+    pub fn roam(&self, sp: &Spawner, inst: &Instance, t: f64) -> glam::Vec3 {
+        if sp.wander <= 0.0 || sp.reach <= 0.0 {
+            return glam::Vec3::ZERO;
+        }
+        // Distance travelled along the path, in units of `reach`.
+        let s = (t - inst.spawn_t).max(0.0) as f32 * sp.wander / sp.reach;
+        let r = |k: u64| hash01(self.id_hash.wrapping_add((inst.index as u64) * 16 + 100 + k) as i64);
+        let axis = |o: u64| {
+            [(0.5, 0.55), (0.3, 1.13), (0.2, 1.91)]
+                .iter()
+                .enumerate()
+                .map(|(j, &(amp, f))| {
+                    let freq = f * (0.75 + 0.5 * r(o + 2 * j as u64));
+                    let phase = std::f32::consts::TAU * r(o + 2 * j as u64 + 1);
+                    // Each sine starts at 0 so the instance is born at `pos`.
+                    amp * ((freq * s + phase).sin() - phase.sin())
+                })
+                .sum::<f32>()
+        };
+        glam::Vec3::new(axis(0), axis(8), 0.0) * sp.reach
+    }
+}
+
+/// Share of the spawner's `store` an instance born at `spawn_t` still holds
+/// at `t` (1 full .. 0 empty; always 1 without a store).
+pub fn store_left(sp: &Spawner, spawn_t: f64, t: f64) -> f32 {
+    if sp.store <= 0.0 {
+        return 1.0;
+    }
+    let used = match sp.drain.as_ref().map(|d| &d.source) {
+        Some(Source::Accumulate(a)) => acc_at(&a.table, 0.0, t) - acc_at(&a.table, 0.0, spawn_t),
+        _ => (t - spawn_t).max(0.0) as f32,
+    };
+    (1.0 - used / sp.store).clamp(0.0, 1.0)
+}
+
+/// Still around at `t`: not swallowed, within its life, store not empty.
+fn alive(sp: &Spawner, grid: &Grid, i: &Instance, t: f64) -> bool {
+    !i.merged && age(sp, grid, i.spawn_t, t) < 1.0 && (sp.store <= 0.0 || t < i.spawn_t || store_left(sp, i.spawn_t, t) > 0.0)
 }
 
 /// The name a spawned instance's mass is stored under (see `SinkState::key`).
@@ -155,4 +201,79 @@ fn arrival(sp: &Spawner, grid: &Grid, inst: &Instance, t: f64) -> f64 {
     // WHY cycles: they are linear in the lead's unit and differ by exactly
     // 1 between creation and event (see `Grid::before`).
     (grid.cycles(sp.lead, t) - grid.cycles(sp.lead, inst.spawn_t)).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene_file::parse_scene;
+
+    fn white(extra: &str) -> Spawner {
+        let text = format!(
+            "spawners:\n  - id: white\n    on: beat\n    life: 60s\n    max: 3\n    store: 4\n    wander: 0.1\n    reach: 1.0\n{extra}    make: emitter\n    template:\n      pos: [0, 0, 0]\n      rate: {{ from: store, range: [0, 500] }}\n"
+        );
+        parse_scene(&text, "scene.yaml").unwrap().0.spawners.remove(0)
+    }
+
+    /// The store empties at the drain rate, then the instance retires
+    /// (long before its 60 s life); the level left only ever falls.
+    #[test]
+    fn store_drains_to_zero_and_retires() {
+        let sp = white("");
+        let grid = Grid::default();
+        let mut run = SpawnerRun::new(&sp, vec![(1.0, 1.0)]);
+        run.advance(&sp, &grid, 1.0);
+        assert_eq!(run.instances.len(), 1);
+        let mut last = 1.0;
+        for k in 0..30 {
+            let t = 1.0 + k as f64 * 0.1;
+            run.advance(&sp, &grid, t);
+            if let Some(i) = run.instances.first() {
+                let left = run.inst_values(&sp, &grid, i, t).store;
+                assert!(left <= last && left > 0.0, "t {t}: {left}");
+                last = left;
+            }
+        }
+        assert!((store_left(&sp, 1.0, 3.0) - 0.5).abs() < 1e-5);
+        assert_eq!(store_left(&sp, 1.0, 5.0), 0.0);
+        run.advance(&sp, &grid, 5.01);
+        assert!(run.instances.is_empty(), "an empty white hole retires");
+
+        // A music-driven drain: twice as fast where the table climbs at 2/s.
+        let mut sp = white("    drain: { from: level }\n");
+        let Some(Source::Accumulate(a)) = sp.drain.as_mut().map(|d| &mut d.source) else { panic!("drain is an accumulate") };
+        a.table = (0..600).map(|i| 2.0 * i as f32 * ACC_STEP as f32).collect();
+        assert!((store_left(&sp, 1.0, 2.0) - 0.5).abs() < 1e-4);
+        assert_eq!(store_left(&sp, 1.0, 3.5), 0.0);
+
+        // Without a store: always full, and no wandering without `wander`.
+        let mut plain = white("");
+        plain.store = 0.0;
+        assert_eq!(store_left(&plain, 0.0, 100.0), 1.0);
+        plain.wander = 0.0;
+        let inst = &run_one(&plain).instances[0];
+        assert_eq!(SpawnerRun::new(&plain, vec![]).roam(&plain, inst, 30.0), glam::Vec3::ZERO);
+    }
+
+    fn run_one(sp: &Spawner) -> SpawnerRun {
+        let mut run = SpawnerRun::new(sp, vec![(0.0, 1.0)]);
+        run.advance(sp, &Grid::default(), 0.0);
+        run
+    }
+
+    /// Wandering starts at `pos`, stays within about `reach`, moves smoothly.
+    #[test]
+    fn roam_is_smooth_and_bounded() {
+        let sp = white("");
+        let run = run_one(&sp);
+        let inst = &run.instances[0];
+        assert!(run.roam(&sp, inst, 0.0).length() < 1e-6);
+        let mut prev = glam::Vec3::ZERO;
+        for k in 1..2000 {
+            let p = run.roam(&sp, inst, k as f64 * 0.05);
+            assert!(p.length() <= 2.0 * 1.5 + 1e-3);
+            assert!((p - prev).length() < 0.05 * 0.1 * 3.0, "step {k}");
+            prev = p;
+        }
+    }
 }

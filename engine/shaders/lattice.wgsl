@@ -42,6 +42,24 @@ struct LatticeParams {
     // (finer lines 2^-z spacings apart), w = `finer`.
     // Per well, sinks[i].radius = [radius, phase 0..1, amount 0..1, reach].
     flow: vec4u,
+    // White holes: hills in the grid, xy = centre, z = height (0 = unused).
+    bumps: array<vec4f, 4>,
+}
+
+// White holes (`emitters[].bump`): a gentle round hill towards the viewer,
+// the opposite of a well's dent. Height 0 slots add nothing.
+fn hills(w: vec3f) -> vec3f {
+    var offset = vec3f(0.0);
+    for (var i = 0u; i < 4u; i++) {
+        let b = L.bumps[i];
+        if (b.z > 0.0) {
+            let r = 0.25 + 1.5 * b.z;
+            let d = w.xy - b.xy;
+            let f = exp(-dot(d, d) / (r * r));
+            offset += vec3f(d * (0.3 * b.z * f), b.z * f);
+        }
+    }
+    return offset;
 }
 
 // `inflow` (see lattice.rs): segments per flowing line; inside FLOW_CORE x
@@ -271,7 +289,7 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         offset += vec3f(d * pull, -pull * r);
         glow += abs(pull);
     }
-    world += offset;
+    world += offset + hills(world);
 
     var out: VOut;
     // Lines are clipped by the GPU in clip space, so no divide-by-w here:
@@ -441,7 +459,7 @@ fn dent(w: vec3f) -> vec3f {
         let pull = clamp(L.half.w * s.pos_strength.w, -0.9, 0.9) * exp(-dot(d, d) / (r * r));
         offset += vec3f(d * pull, -pull * r);
     }
-    return offset;
+    return offset + hills(w);
 }
 
 // `inflow`: one vertex of the square grid as it flows into a well. There is

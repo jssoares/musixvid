@@ -91,7 +91,7 @@ fn check_emitter_matter(p: &mut Parser, root: &Node, scene: &Scene) {
 /// without an `id` (instances are named after the spawner).
 fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
     p.entries(node, path);
-    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "lead", "make", "template"]);
+    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "lead", "make", "template", "store", "drain", "wander", "reach"]);
     let id = id(p, node, path);
     let on = match get(node, "on").map(|n| p.text(n, &join(path, "on"))) {
         Some(s) if s == "beat" => SpawnOn::Beat,
@@ -154,7 +154,22 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
             Template::Vortex(Vortex { id: id.clone(), ..vortex(p, tnode, &tp) })
         }
     };
-    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, line: node.line }
+    // White holes (all optional, 0 = off): a store that drains, then retires.
+    let num0 = |p: &mut Parser, k: &str| get(node, k).map_or(0.0, |n| p.number(n, &join(path, k)).max(0.0));
+    let store = num0(p, "store");
+    let wander = num0(p, "wander");
+    let reach = num0(p, "reach");
+    let drain = get(node, "drain").map(|n| {
+        let dp = join(path, "drain");
+        let input = p.value(n, &dp);
+        Value {
+            source: Source::Accumulate(Box::new(Accumulate { input, decay: 0.0, table: Vec::new(), built_from: None })),
+            line: n.line,
+            path: dp,
+            ..Value::constant(0.0)
+        }
+    });
+    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, store, drain, wander, reach, line: node.line }
 }
 
 /// Parse a list of entities (`emitters:` etc.) with a size limit.
@@ -305,6 +320,7 @@ fn emitter(p: &mut Parser, node: &Node, path: &str) -> Emitter {
         weight: Value::constant(0.0),
         pull: Value::constant(0.0),
         pull_radius: Value::constant(0.0),
+        bump: Value::constant(0.0),
         color,
         shape: particle_shape(p, node, path),
         body: body(p, node, path),

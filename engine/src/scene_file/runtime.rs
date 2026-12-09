@@ -420,10 +420,12 @@ impl SceneRuntime {
                 let mut iv = run.inst_values(sp, grid, &run.instances[i], frame.t);
                 iv.mass = mass;
                 let icx = Ctx { inst: Some(iv), ..cx };
+                // `wander`: its own smooth path away from `pos` (zero if off).
+                let roam = run.roam(sp, &run.instances[i], frame.t);
                 // Borrow the two fields separately so both can be used below.
                 let inst = &mut run.instances[i];
                 let inst_key = &inst.key;
-                let drift = inst.drift;
+                let drift = inst.drift + roam;
                 let entity = inst.entity.get_or_insert_with(|| sp.template.clone());
                 let mut well = None;
                 // Each arm: skip (and count) if that list is full, else evaluate.
@@ -437,13 +439,13 @@ impl SceneRuntime {
                         (pos, &mut s.body)
                     }
                     Template::Emitter(e) if emitters.len() < MAX_EMITTERS => {
-                        let pos = position(&mut e.pos, &icx, positions);
+                        let pos = position(&mut e.pos, &icx, positions) + roam;
                         let index = emitters.len();
                         emitters.push(emitter_state(e, pos, index, &icx, positions, &mut bursts));
                         (pos, &mut e.body)
                     }
                     Template::Vortex(v) if vortices.len() < MAX_VORTICES => {
-                        let pos = position(&mut v.pos, &icx, positions);
+                        let pos = position(&mut v.pos, &icx, positions) + roam;
                         vortices.push(vortex_state(v, pos, &icx));
                         (pos, &mut v.body)
                     }
@@ -591,6 +593,8 @@ impl SceneRuntime {
                 inflow,
                 finer,
                 thin: l.thin,
+                // White holes: a gentle hill under each emitter with a `bump`.
+                bumps: emitters.iter().filter(|e| e.bump > 0.0).take(crate::lattice::MAX_BUMPS).map(|e| [e.pos.x, e.pos.y, e.bump, 0.0]).collect(),
             }
         });
 
@@ -812,6 +816,7 @@ fn emitter_state(
         shape: e.shape,
         grounded: e.grounded,
         matter: e.matter.clone(),
+        bump: eval(&mut e.bump, cx).max(0.0),
     }
 }
 
@@ -1183,6 +1188,7 @@ mod tests {
             pull_radius: 0.4,
             color: Hsvi::default(),
             shape: ParticleShape::default(),
+            bump: 0.0,
             grounded: false,
             matter: String::new(),
         }

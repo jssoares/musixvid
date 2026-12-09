@@ -78,7 +78,7 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
                         if scene.lattice.is_none() {
                             menu.push(("Grid", "lattice"));
                         }
-                        menu.extend([("Well that appears on a sound", "spawn-well"), ("Spark burst on a sound", "spawn-spark"), ("Swirl on a sound", "spawn-swirl")]);
+                        menu.extend([("Well that appears on a sound", "spawn-well"), ("Spark burst on a sound", "spawn-spark"), ("Swirl on a sound", "spawn-swirl"), ("White hole", "spawn-white")]);
                         for (label, kind) in menu {
                             if kind == "spawn-well" {
                                 ui.separator();
@@ -397,6 +397,17 @@ mod tests {
     }
 
     /// Clicking a spawned instance opens its spawner's card.
+    /// "+ Add > White hole" makes a valid emitter spawner with a store.
+    #[test]
+    fn white_hole_template_parses() {
+        let yaml = spawner_template("spawn-white", "white", "other", [0.0; 3]);
+        let text = format!("spawners:\n{}", yaml.lines().map(|l| format!("  {l}\n")).collect::<String>());
+        let (scene, _) = parse_scene(&text, "x").unwrap();
+        let sp = &scene.spawners[0];
+        assert!(sp.store > 0.0 && sp.wander > 0.0 && sp.reach > 0.0 && sp.drain.is_some());
+        assert!(matches!(sp.template, Template::Emitter(_)));
+    }
+
     #[test]
     fn picking_an_instance_resolves_to_its_spawner() {
         let mut yaml = String::from("sinks:\n");

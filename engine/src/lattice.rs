@@ -79,7 +79,12 @@ pub struct LatticeParams {
     /// w = halvings on the way in. Per well, `sinks[i].radius` carries
     /// [radius, phase 0..1, amount 0..1, reach].
     pub flow: [u32; 4],
+    /// White holes: hills in the grid, [x, y, height, 0] (height 0 = unused).
+    pub bumps: [[f32; 4]; MAX_BUMPS],
 }
+
+/// The shader has room for this many hills (`emitters[].bump`).
+pub const MAX_BUMPS: usize = 4;
 
 /// `inflow`: segments per line of a well's flowing grid.
 pub const FLOW_SEGMENTS: u32 = 40;
@@ -140,6 +145,9 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
         params.low = rgb(t.low);
         params.high = rgb(t.high);
         params.snow = rgb(t.snow);
+    }
+    for (slot, b) in params.bumps.iter_mut().zip(&l.bumps) {
+        *slot = *b;
     }
     // `lattice.thin` rides in the spare z (0 = off: the shader skips it).
     params.land_offset[2] = l.thin;

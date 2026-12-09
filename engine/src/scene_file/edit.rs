@@ -61,6 +61,9 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
             Template::Emitter(e) => emitter_values(e, &p, f),
             Template::Vortex(v) => vortex_values(v, &p, f),
         }
+        if let Some(d) = &mut sp.drain {
+            value(d, &format!("spawners[{}].drain", sp.id), f);
+        }
     }
     let fl = &mut scene.fields;
     value(&mut fl.flow_scale, "fields.flow_scale", f);

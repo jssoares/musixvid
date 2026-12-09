@@ -239,6 +239,8 @@ pub struct Emitter {
     pub grounded: bool,
     /// The `matter:` state its particles start in (`matter:`, "" = none).
     pub matter: String,
+    /// A gentle hill in the grid under the emitter (height; 0 = none).
+    pub bump: Value,
 }
 
 /// The look of one particle. Fixed per scene (not bindable), because it is
@@ -841,7 +843,7 @@ pub struct Scene {
 /// frame late, see `focus.rs`), `moves.*` from `camera.moves` (see `moves.rs`).
 pub const FOCUS_SOURCES: [&str; 7] = ["focus.x", "focus.y", "focus.z", "focus.spread", "focus.activity", "moves.lane", "moves.side"];
 
-pub const INSTANCE_SOURCES: [&str; 8] = ["age", "age_s", "strength", "seed", "seed2", "mass", "arrival", "to_event"];
+pub const INSTANCE_SOURCES: [&str; 9] = ["age", "age_s", "strength", "seed", "seed2", "mass", "arrival", "to_event", "store"];
 
 /// What makes a spawner fire.
 #[derive(Debug, Clone, PartialEq)]
@@ -882,5 +884,18 @@ pub struct Spawner {
     /// and can let a thing travel in and arrive exactly on the hit.
     pub lead: Period,
     pub template: Template,
+    /// White holes: how much matter each instance holds, in seconds of
+    /// emptying at `drain` 1 (0 = off: instances live their `life`). The
+    /// instance retires once it is empty; `from: store` reads what's left.
+    pub store: f32,
+    /// How fast the store empties (per second; analysis-only inputs, like
+    /// `accumulate`). Kept as an `accumulate` of the input so the level
+    /// left is a pure function of time. None = 1 per second.
+    pub drain: Option<Value>,
+    /// Wandering: speed of each instance's own smooth noise path (scene
+    /// units per second, roughly); 0 = off.
+    pub wander: f32,
+    /// ...and how far it strays from its `pos` (scene units).
+    pub reach: f32,
     pub line: usize,
 }

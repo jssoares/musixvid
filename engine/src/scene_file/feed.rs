@@ -266,6 +266,7 @@ pub fn radiation_emitters(feed: &Feed, spots: &[FeedSpot], like: Option<&Emitter
                 size: like.size * 0.6, // tiny
                 pull: 0.0,
                 pull_radius: 0.0,
+                bump: 0.0,
                 matter: feed.matter.clone(),
                 ..like.clone()
             }

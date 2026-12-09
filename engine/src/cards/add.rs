@@ -18,6 +18,14 @@ pub(super) fn spawner_template(kind: &str, id: &str, on: &str, at: [f32; 3]) -> 
             "emitter",
             "rate: 400\n    spread: 360\n    speed: [0.2, 0.6]\n    life: [0.5, 1.5]\n    size: 2.0\n    color: { hue: 0.08, sat: 0.7, value: 1.0, intensity: 1.5 }",
         ),
+        // The time-reverse of a well: holds a store of matter, sprays it
+        // out (faster when the music is busy) while it wanders, shrinks and
+        // dims as it empties, then closes.
+        "spawn-white" => (
+            "threshold: 0.3\n  cooldown: 4bars\n  max: 3\n  life: 64bars\n  store: 16\n  drain: { sum: [0.3, { from: level }] }\n  wander: 0.12\n  reach: 1.2",
+            "emitter",
+            "rate: { mul: [{ from: store, curve: 0.5 }, { from: level, range: [150, 900] }] }\n    spread: 360\n    speed: [0.05, 0.2]\n    life: [6, 10]\n    size: 1.5\n    bump: { from: store, range: [0, 0.08] }\n    color: { hue: 0.6, sat: 0.1, value: 1.0, intensity: { from: store, range: [0.2, 1.2] } }\n    body: { shape: blob, size: { from: store, range: [0.01, 0.05] }, color: { hue: 0.6, sat: 0.05, value: 1.0, intensity: { from: store, range: [0, 2.0] } } }",
+        ),
         _ => ("threshold: 0.3\n  cooldown: 1bar\n  max: 3\n  life: 2bars", "vortex", "strength: 2.0\n    radius: 0.5"),
     };
     format!("- id: {id}\n  on: {on}\n  {rule}\n  make: {make}\n  template:\n    pos: {pos}\n    {body}\n")
@@ -50,6 +58,7 @@ pub(super) fn add(scene: &mut Scene, insp: &mut Inspector, kind: &str, centre: [
         let want = match kind {
             "spawn-well" => "bass",
             "spawn-spark" => "drums",
+            "spawn-white" => "other",
             _ => "other",
         };
         let on = if voices.iter().any(|v| v == want) { want } else { voices.first().map_or("beat", |v| v.as_str()) };

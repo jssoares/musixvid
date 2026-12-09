@@ -38,6 +38,8 @@ pub struct EmitterState {
     pub grounded: bool,
     /// The matter state id its particles start in ("" = none).
     pub matter: String,
+    /// Height of the hill it raises in the grid (0 = none).
+    pub bump: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -219,6 +221,9 @@ pub struct LatticeState {
     /// `lattice.thin`: dim lines closer than this on screen (fraction of
     /// the screen height); 0 = off.
     pub thin: f32,
+    /// Hills in the grid under emitters with `bump` (white holes):
+    /// [x, y, height, unused]; empty = none.
+    pub bumps: Vec<[f32; 4]>,
 }
 
 /// One patch of finer grid around a well that swallowed matter.

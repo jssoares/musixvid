@@ -40,6 +40,8 @@ pub struct Inst {
     pub mass: f32,
     pub arrival: f32,
     pub to_event: f32,
+    /// Share of a spawner's `store` left (1 full .. 0 empty; 1 without a store).
+    pub store: f32,
     /// Spawn time of a spawned instance (None for fixed sinks): where an
     /// `accumulate` inside a template starts counting.
     pub born: Option<f64>,
@@ -56,6 +58,7 @@ impl Inst {
             "mass" => Some(self.mass),
             "arrival" => Some(self.arrival),
             "to_event" => Some(self.to_event),
+            "store" => Some(self.store),
             _ => None,
         }
     }

@@ -720,6 +720,16 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
     period(ui, ed, "lives for", format!("{p}.life"), &mut sp.life, &[0, 1, 2]);
     // WHY: things created early can travel in and land exactly on the hit.
     period_min(ui, ed, "arrives early by", format!("{p}.lead"), &mut sp.lead, &[0, 1, 2], 0.0);
+    // White holes: a store that empties (then it closes) and a wandering path.
+    for (key, label, v, max) in [
+        ("store", "How much matter it holds (0 = off)", &mut sp.store, 60.0),
+        ("wander", "How fast it wanders", &mut sp.wander, 0.5),
+        ("reach", "How far it wanders", &mut sp.reach, 4.0),
+    ] {
+        if ui.add(egui::Slider::new(v, 0.0..=max).text(label)).changed() {
+            ed.mark_field(format!("{p}.{key}"));
+        }
+    }
     ui.separator();
     match &mut sp.template {
         Template::Sink(s) => {

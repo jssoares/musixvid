@@ -178,17 +178,8 @@ emitters:
     shape: streak
     color: { hue: 0.58, sat: 0.6, value: 1.0, intensity: { hits: drums, envelope: [0.005, 0.25], range: [0.5, 1.6] } }
 
-  # Dust: four sources sweeping back and forth across the plane (once a
-  # beat each, a quarter apart) AND up and down its depth (unrelated
-  # periods), so the grains are laid over the whole sheet, not along one
-  # line: no "front" of fresh dust ahead of the ship. The flow brings them
-  # in with the grid, so the sheet is thin far away and fuller near the
-  # ship. The wells sweep it up as they pass. Denser when the track is
-  # fuller, thin when quiet.
-  - { id: dust1, pos: [{ lfo: tri, period: 1beat, phase: 0, range: [-4.2, 4.2] }, { lfo: tri, period: 0.37, range: [-2.3, 4.8] }, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
-  - { id: dust2, pos: [{ lfo: tri, period: 1beat, phase: 0.25, range: [-4.2, 4.2] }, { lfo: tri, period: 0.53, range: [-2.3, 4.8] }, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
-  - { id: dust3, pos: [{ lfo: tri, period: 1beat, phase: 0.5, range: [-4.2, 4.2] }, { lfo: tri, period: 0.71, range: [-2.3, 4.8] }, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
-  - { id: dust4, pos: [{ lfo: tri, period: 1beat, phase: 0.75, range: [-4.2, 4.2] }, { lfo: tri, period: 0.89, range: [-2.3, 4.8] }, 0], matter: dust, spread: 360, speed: [0.0, 0.08], life: [18, 24], rate: { from: level, curve: 1.2, range: [2200, 7500] } }
+  # (No fixed dust sources: the dust comes from the white holes, see
+  # spawner `white-holes`.)
 
 # The finale: a supermassive black hole ahead of the ship. It does not
 # exist (no pull, no size) until `finale` starts, then grows over the last
@@ -259,6 +250,41 @@ spawners:
       spread: 360
       speed: [0.02, 0.12]
       life: [3, 5]
+
+  # White holes: the time-reverse of the wells. Nothing goes in; each one
+  # opens on a bar line somewhere on the plane (near or far; bars, not a
+  # voice, so every track gets them, quiet stretches too), holding a
+  # store of dust that it sprays out, faster when the track is loud. It
+  # wanders slowly on its own smooth path while it empties, shrinking and
+  # dimming with its store, then closes. The wells drink what they spray:
+  # white holes give, black holes take.
+  - id: white-holes
+    on: bar
+    cooldown: 3bars               # a new one at most every 3 bars...
+    max: 3                        # ...and never more than 3 at once
+    when_full: skip
+    life: 64bars                  # a cap only: the store runs out first
+    store: 20                     # seconds of emptying at drain 1
+    drain: { sum: [0.3, { from: mix.rms, scale: 2.5, clamp: [0, 1.2] }] }   # loud = empties faster
+    wander: 0.1                   # units per second along its path
+    reach: 1.3                    # how far it strays from where it opened
+    make: emitter
+    template:
+      pos: [{ from: seed, range: [-3.8, 3.8] }, { from: seed2, range: [-1.2, 4.6] }, 0]
+      matter: dust
+      # Sprays harder when the track is fuller; fades as the store empties
+      # (square root: it keeps going until near the end, then closes).
+      rate: { mul: [{ from: store, curve: 0.5 }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }, { from: level, curve: 1.2, range: [2500, 9000] }] }
+      spread: 360
+      speed: [0.03, 0.18]
+      life: [18, 24]
+      # A gentle hill in the grid, settling as it empties.
+      bump: { mul: [{ from: store, range: [0, 0.12] }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }] }
+      # The source itself: a small calm white point, shrinking and dimming.
+      body:
+        shape: blob
+        size: { mul: [{ from: store, range: [0.02, 0.06] }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }] }
+        color: { hue: 0.6, sat: 0.05, value: 1.0, intensity: { mul: [{ from: store, curve: 0.7, range: [0, 1.6] }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }] } }
 
   # Vocals (rare): a slow swirl opens up, stirring the matter around it.
   - id: voice-swirls
