@@ -72,17 +72,23 @@ signals:
   bass:  { from: bass.rms, envelope: [0.03, 0.4] }
   # How much is playing.
   energy:   { sum: [{ from: bass.rms }, { from: drums.rms }, { from: vocals.rms }, { from: other.rms }], scale: 0.4, curve: 1.5, smooth: 0.8 }
-  # The finale: 0 for most of the song, rising to 1 exactly at the end.
+  # The finale: 0 for most of the song, rising to ~0.87 exactly at the end.
   # It follows the LAST section, but never starts before 85 % of the song
   # (a long last section would start it too early) and always by 95 %
   # (a very short one would leave too little time):
-  #   max( ramp 95%..100%, min( last-section progress, ramp 85%..100% ) )
+  #   0.867 * max( ramp 95%..100%, min( last-section progress, ramp 85%..100% ) )
+  # Everything past 0.85 happens inside the hole, where the picture is
+  # black, so the whole thing is scaled by 0.867: the camera crosses the rim
+  # (0.85) at ~99.7 % of the song (about 1 s before the end), instead of at
+  # 97.75 %, which left 7-8 s of music over a black screen on a 5.5 min track.
   finale:
-    max:
-      - { from: song.progress, range: [-19, 1], clamp: [0, 1] }          # 0 at 95 %, 1 at the end
-      - min:
-          - { mul: [section.last, section.progress] }                   # 0..1 through the last section
-          - { from: song.progress, range: [-5.667, 1], clamp: [0, 1] }  # 0 at 85 %, 1 at the end
+    mul:
+      - 0.867
+      - max:
+          - { from: song.progress, range: [-19, 1], clamp: [0, 1] }          # 0 at 95 %, 1 at the end
+          - min:
+              - { mul: [section.last, section.progress] }                   # 0..1 through the last section
+              - { from: song.progress, range: [-5.667, 1], clamp: [0, 1] }  # 0 at 85 %, 1 at the end
 
 # The flowing matter lives on the grid's plane: 9 wide, 7.5 deep, from
 # behind the ship (y = -2.5) to well past where the wells appear (y = 5).
