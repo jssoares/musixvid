@@ -46,15 +46,15 @@ camera:
   roll: { from: bass, smooth: 0.6, range: [0, 2] }
   # Stereo leaning (relative to the last 4 s): bank gently towards that
   # side, then come home. No full rolls, no sideways picture: just a slow
-  # lean of at most 14 degrees either way, and home most of the time.
+  # lean of at most 20 degrees either way, and home most of the time.
   moves:
     steer_by: stereo
     views: [top_down, banked]   # "top_down" is just the name of the home view (the front view above)
     every: 1bar          # changes start on a bar line
     turn_time: 5          # a slow swing round, settling within a few bars
-    tilt: 8
-    swing: 11
-    roll: 14             # at most 14 degrees left or right
+    tilt: 12
+    swing: 18
+    roll: 20             # at most 20 degrees left or right
     flat: 0.75           # 75 % of the time at home
     calmness: 0.8        # calm passages only tilt gently
   # Drift gently towards wells as they form; kept mild so it never feels seasick.
