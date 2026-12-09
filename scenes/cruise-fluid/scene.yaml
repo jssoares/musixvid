@@ -319,6 +319,12 @@ lattice:
   # band; fade each line as its gap to the next shrinks below this
   # (a fraction of the screen height), so the grid dissolves into the dark.
   thin: 0.012
+  # Colour near the holes, from the particles' own palette: down a black
+  # hole's funnel the lines warm towards the disc dust's amber (redshift),
+  # up a white hole's spike they cool to the flash's icy white (blueshift).
+  hole_tint: 0.75
+  well_color: "#ffb070"
+  spike_color: "#e8f0ff"
   wave:
     amplitude: { from: level, range: [0, 0.03] }
     speed: { from: level, range: [0.2, 0.6] }   # a very slow ripple

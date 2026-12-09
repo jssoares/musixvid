@@ -82,6 +82,11 @@ pub struct LatticeParams {
     pub bumps: [[f32; 4]; MAX_BUMPS],
     /// White holes: spikes in the grid, [x, y, height, push] (both 0 = unused).
     pub spikes: [[f32; 4]; MAX_BUMPS],
+    /// `lattice.hole_tint`: rgb = colour down a well (x intensity), w = how
+    /// much (0 = off, the shader skips it).
+    pub tint_well: [f32; 4],
+    /// rgb = colour at a spike's tip (x intensity), w = how much.
+    pub tint_spike: [f32; 4],
 }
 
 /// The shader has room for this many hills (`emitters[].bump`).
@@ -147,6 +152,13 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
     }
     for (slot, b) in params.spikes.iter_mut().zip(&l.spikes) {
         *slot = *b;
+    }
+    // `lattice.hole_tint`: the colour shift down wells and up spikes.
+    if l.hole_tint > 0.0 {
+        let [r, g, b] = l.well_color;
+        params.tint_well = [r, g, b, l.hole_tint];
+        let [r, g, b] = l.spike_color;
+        params.tint_spike = [r, g, b, l.hole_tint];
     }
     // `lattice.thin` rides in the spare z (0 = off: the shader skips it).
     params.land_offset[2] = l.thin;
@@ -368,6 +380,8 @@ pub(crate) fn lattice_params_fields() -> Vec<(&'static str, usize)> {
         ("fine", offset_of!(LatticeParams, fine)),
         ("spots", offset_of!(LatticeParams, spots)),
         ("flow", offset_of!(LatticeParams, flow)),
+        ("tint_well", offset_of!(LatticeParams, tint_well)),
+        ("tint_spike", offset_of!(LatticeParams, tint_spike)),
     ]
 }
 

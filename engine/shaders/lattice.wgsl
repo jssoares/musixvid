@@ -45,6 +45,10 @@ struct LatticeParams {
     // White holes: spikes in the grid, xy = centre, z = height, w = push
     // (0..1); both 0 = unused.
     spikes: array<vec4f, 4>,
+    // `lattice.hole_tint`: rgb = colour at the bottom of a well / the tip
+    // of a spike (x intensity), w = how much (0 = off).
+    tint_well: vec4f,
+    tint_spike: vec4f,
 }
 
 // White holes (`emitters[].spike` / `push`): how wide a spike's base is
@@ -83,6 +87,62 @@ fn hills(w: vec3f) -> vec3f {
     }
     return offset;
 }
+
+// `hole_tint`: how far up the highest spike a point sits, 0 at the base ..
+// 1 at the tip, eased so the flanks (not just the tip) take the colour.
+// A spike still rising (height < 0.3) tints less.
+fn spike_up(w: vec2f) -> f32 {
+    var up = 0.0;
+    for (var i = 0u; i < 4u; i++) {
+        let b = L.spikes[i];
+        if (b.z > 0.0) {
+            let k = 1.0 - min(length(w - b.xy) / spike_base(b.z), 1.0);
+            up = max(up, pow(k, SPIKE_TINT_EASE) * min(b.z / 0.3, 1.0));
+        }
+    }
+    return up;
+}
+const SPIKE_TINT_EASE: f32 = 1.0;
+// `hole_tint`: spike flanks also brighten by up to this much (x hole_tint):
+// steep lines there are thinned by the crowd fade and hard to see.
+const SPIKE_LIFT: f32 = 0.8;
+
+// `hole_tint` mixes colours in Oklab: blue -> amber then passes through a
+// soft grey, not the violet a plain RGB mix gives. Linear RGB in and out.
+fn to_oklab(c: vec3f) -> vec3f {
+    let l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+    let m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+    let s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+    let q = pow(max(vec3f(l, m, s), vec3f(0.0)), vec3f(1.0 / 3.0));
+    return vec3f(
+        0.2104542553 * q.x + 0.7936177850 * q.y - 0.0040720468 * q.z,
+        1.9779984951 * q.x - 2.4285922050 * q.y + 0.4505937099 * q.z,
+        0.0259040371 * q.x + 0.7827717662 * q.y - 0.8086757660 * q.z,
+    );
+}
+fn from_oklab(c: vec3f) -> vec3f {
+    let l = c.x + 0.3963377774 * c.y + 0.2158037573 * c.z;
+    let m = c.x - 0.1055613458 * c.y - 0.0638541728 * c.z;
+    let s = c.x - 0.0894841775 * c.y - 1.2914855480 * c.z;
+    let q = vec3f(l * l * l, m * m * m, s * s * s);
+    return max(vec3f(
+        4.0767416621 * q.x - 3.3077108236 * q.y + 0.2309691193 * q.z,
+        -1.2684380046 * q.x + 2.6097574011 * q.y - 0.3413193965 * q.z,
+        -0.0041960863 * q.x - 0.7034186147 * q.y + 1.7076147010 * q.z,
+    ), vec3f(0.0));
+}
+// `keep` (0..1): how much of a's lightness to keep. The redshift keeps it
+// (only the hue warms: the funnel's bunched lines would otherwise add up
+// to white); the blueshift doesn't (the tip whitens).
+fn mix_oklab(a: vec3f, b: vec3f, t: f32, keep: f32) -> vec3f {
+    let la = to_oklab(a);
+    var m = mix(la, to_oklab(b), t);
+    m.x = mix(m.x, la.x, keep);
+    return from_oklab(m);
+}
+// `hole_tint`: a well's dent tints as (pull / most pull)^this: the colour
+// gathers towards the bottom of the funnel, the rim stays grid blue.
+const WELL_TINT_EASE: f32 = 1.0;
 
 // White holes: the reverse of the `inflow` squeeze. A grid point q goes to
 // c + (q - c) 2^(+a^2 v), a = 1 - smoothstep(SQUEEZE_CORE R, R, rho),
@@ -304,6 +364,7 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     }
     var offset = vec3f(0.0);
     var glow = 0.0;
+    var sunk = 0.0; // `hole_tint`: how deep into the dents, 0..1
     for (var i = 0u; i < min(L.sink_count, 8u); i++) {
         let s = L.sinks[i];
         let r = max(s.radius.x, 1e-3);
@@ -312,6 +373,11 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         let pull = clamp(L.half.w * s.pos_strength.w, -0.9, 0.9) * falloff;
         offset += vec3f(d * pull, -pull * r);
         glow += abs(pull);
+        sunk += max(pull, 0.0);
+    }
+    var up = 0.0;
+    if (L.tint_well.w > 0.0) {
+        up = spike_up(world.xy);
     }
     world += offset + hills(world);
 
@@ -336,6 +402,14 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         if (snow_line > 0.0) {
             color = mix(color, L.snow.rgb, smoothstep(snow_line * 0.92, snow_line, h));
         }
+    }
+    if (L.tint_well.w > 0.0) {
+        // `hole_tint`: redshift down a well's funnel (towards the warm dust),
+        // blueshift up a white hole's spike (towards the icy flash).
+        let down = pow(min(sunk / 0.9, 1.0), WELL_TINT_EASE);
+        color = mix_oklab(color, L.tint_well.rgb, L.tint_well.w * down, 1.0);
+        color = mix_oklab(color, L.tint_spike.rgb, L.tint_spike.w * up, 0.0)
+            * (1.0 + SPIKE_LIFT * L.tint_spike.w * up);
     }
     out.color = color * edge_fade * (1.0 + glow) * fog;
     if (fine) {

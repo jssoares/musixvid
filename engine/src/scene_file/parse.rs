@@ -802,7 +802,7 @@ fn post(p: &mut Parser, node: Option<&Node>) -> Post {
 fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     let path = "lattice";
     p.entries(node, path);
-    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain", "feed", "thin"]);
+    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain", "feed", "thin", "hole_tint", "well_color", "spike_color"]);
     let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
     let wave = get(node, "wave").unwrap_or(&empty);
     p.check_keys(wave, "lattice.wave", &["amplitude", "speed", "wavelength"]);
@@ -833,7 +833,16 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
         terrain: get(node, "terrain").map(|n| terrain(p, n)),
         feed: get(node, "feed").map(|n| feed(p, n)),
         thin: get(node, "thin").map(|n| p.number(n, "lattice.thin").max(0.0)).unwrap_or(0.0),
+        hole_tint: get(node, "hole_tint").map(|n| p.number(n, "lattice.hole_tint").clamp(0.0, 1.0)).unwrap_or(0.0),
+        // From the particles' own palette: the warm disc dust, the white flash.
+        well_color: get(node, "well_color").map(|n| p.color(n, "lattice.well_color")).unwrap_or_else(|| hex_default("#ffb070")),
+        spike_color: get(node, "spike_color").map(|n| p.color(n, "lattice.spike_color")).unwrap_or_else(|| hex_default("#e8f0ff")),
     }
+}
+
+/// A built-in default colour, written as hex like in a scene file.
+fn hex_default(hex: &str) -> [f32; 3] {
+    super::parse_value::parse_hex(hex).expect("valid built-in colour")
 }
 
 /// `lattice.feed`: plain numbers, each with a default.

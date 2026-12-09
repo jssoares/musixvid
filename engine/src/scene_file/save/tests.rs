@@ -370,3 +370,23 @@ fn grounded_checkbox_saves_and_loads() {
     let (again, _) = save_edits(&out, &back, [edit("emitters[0].grounded")].iter()).unwrap();
     assert_eq!(again, "emitters:\n  - id: river\n    pos: [0, 0, 0]   # here\n    grounded: false\n");
 }
+
+/// `lattice.hole_tint` and its two colours (Grid card) are added on save
+/// and load back as set; default off with palette colours.
+#[test]
+fn hole_tint_saves_and_loads() {
+    let text = "lattice:\n  spacing: 0.2\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let l = scene.lattice.as_mut().unwrap();
+    assert_eq!(l.hole_tint, 0.0);
+    assert_eq!(hex(&l.well_color), Y::Str("#ffb070".into()));
+    assert_eq!(hex(&l.spike_color), Y::Str("#e8f0ff".into()));
+    l.hole_tint = 0.5;
+    l.well_color = crate::scene_file::parse_value::parse_hex("#ff9050").unwrap();
+    let edits = [edit("lattice.hole_tint"), edit("lattice.well_color")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(out, "lattice:\n  spacing: 0.2\n  well_color: \"#ff9050\"\n  hole_tint: 0.5\n");
+    let (back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.lattice.unwrap().hole_tint, 0.5);
+}

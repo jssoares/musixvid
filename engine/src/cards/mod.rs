@@ -258,6 +258,26 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                     ui.label("colour");
                 });
                 number(ui, &mut ed, "sag into wells", &mut l.wells, 0.0..=1.0);
+                // `lattice.hole_tint`: colour shift down wells and up spikes.
+                if ui
+                    .add(egui::Slider::new(&mut l.hole_tint, 0.0..=1.0).text("How much the lines change colour near holes"))
+                    .on_hover_text("down a black hole's funnel the lines warm towards the first colour below, up a white hole's spike they cool towards the second; 0 = off")
+                    .changed()
+                {
+                    ed.mark_field("lattice.hole_tint".into());
+                }
+                ui.horizontal(|ui| {
+                    if ui.color_edit_button_rgb(&mut l.well_color).changed() {
+                        ed.mark_field("lattice.well_color".into());
+                    }
+                    ui.label("Colour deep in a black hole");
+                });
+                ui.horizontal(|ui| {
+                    if ui.color_edit_button_rgb(&mut l.spike_color).changed() {
+                        ed.mark_field("lattice.spike_color".into());
+                    }
+                    ui.label("Colour at a white hole's tip");
+                });
                 number(ui, &mut ed, "sway", &mut l.wave_amplitude, 0.0..=0.1);
                 number(ui, &mut ed, "sway speed (slower ← → faster)", &mut l.wave_speed, 0.0..=4.0);
                 // Drift: where the grid sits (follow the music to make it

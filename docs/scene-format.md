@@ -640,6 +640,13 @@ lattice:
   way), following the beat grid. It wraps after one line spacing, so it looks endless (no need
   for an `lfo: saw` on `pos`). Bindable, e.g. `scroll: [{ from: mix.rms, range: [0, 1] }, 0]`
   scrolls faster when it's loud. Pauses with playback.
+- **Colour near holes** (`hole_tint: 0..1`, default 0 = off; plain number): down a well's
+  dent the lines warm towards `well_color` (default `"#ffb070"`, the warm dust: a redshift),
+  up a white hole's spike (`emitters[].spike`) they cool towards `spike_color` (default
+  `"#e8f0ff"`, icy white: a blueshift) and brighten a little. Mixed in Oklab (no violet in
+  between); the redshift keeps the line's brightness. Colour only: the shape doesn't change.
+  Grid card: *How much the lines change colour near holes*, *Colour deep in a black hole*,
+  *Colour at a white hole's tip*.
 - Lines are 1 pixel wide. See `scenes/lattice-demo/` for a full scene.
 
 ### The grid grows from swallowed matter (`lattice.feed`)

@@ -596,6 +596,9 @@ impl SceneRuntime {
                 bumps: emitters.iter().filter(|e| e.bump > 0.0).take(crate::lattice::MAX_BUMPS).map(|e| [e.pos.x, e.pos.y, e.bump, 0.0]).collect(),
                 // ...and a spike (and an outward push) under each with `spike` / `push`.
                 spikes: emitters.iter().filter(|e| e.spike > 0.0 || e.push > 0.0).take(crate::lattice::MAX_BUMPS).map(|e| [e.pos.x, e.pos.y, e.spike, e.push]).collect(),
+                hole_tint: l.hole_tint,
+                well_color: l.well_color.map(|c| c * intensity),
+                spike_color: l.spike_color.map(|c| c * intensity),
             }
         });
 

@@ -229,6 +229,11 @@ pub struct LatticeState {
     /// Spikes under emitters with `spike` / `push` (white holes):
     /// [x, y, height, push]; empty = none.
     pub spikes: Vec<[f32; 4]>,
+    /// `lattice.hole_tint` (0 = off) and the well / spike end colours
+    /// (linear RGB already multiplied by the intensity).
+    pub hole_tint: f32,
+    pub well_color: [f32; 3],
+    pub spike_color: [f32; 3],
 }
 
 /// One patch of finer grid around a well that swallowed matter.

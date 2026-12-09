@@ -573,6 +573,14 @@ pub struct Lattice {
     /// dim, gone at 40 % of it). 0 = off. Hides the bright band the far
     /// grid makes at a grazing angle.
     pub thin: f32,
+    /// Colour shift near holes (`hole_tint:`, 0..1, 0 = off): down a well's
+    /// dent the lines turn towards `well_color` (redshift), up a white
+    /// hole's spike towards `spike_color` (blueshift). Colour only.
+    pub hole_tint: f32,
+    /// Linear RGB at the bottom of a well (`well_color:`).
+    pub well_color: [f32; 3],
+    /// Linear RGB at the tip of a spike (`spike_color:`).
+    pub spike_color: [f32; 3],
 }
 
 /// `lattice.feed`: wells that swallow matter feed the grid around them.
