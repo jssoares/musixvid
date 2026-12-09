@@ -156,6 +156,11 @@ fn scene_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
     if let Some(l) = &mut scene.lattice {
         number(ui, ed, "grid brightness", &mut l.intensity, 0.0..=2.0);
     }
+    // `world:`: the very big, very gentle saddle the whole world bends into.
+    ui.separator();
+    number(ui, ed, "How much the world bends", &mut scene.world.bend, 0.0..=1.0);
+    number(ui, ed, "How big the bend is (bigger is gentler)", &mut scene.world.bend_radius, 5.0..=500.0);
+    number(ui, ed, "Which way the world bends up (degrees from ahead)", &mut scene.world.bend_angle, -180.0..=180.0);
     // `fluid.doppler`, `fluid.horizon_fade`, `fluid.glow_cap`: how the
     // matter is shaded (colour and brightness only).
     if let Some(f) = &mut scene.fluid {

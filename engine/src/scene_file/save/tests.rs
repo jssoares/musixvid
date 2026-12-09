@@ -428,3 +428,34 @@ fn matter_shading_saves_and_loads() {
     }
     assert_eq!(back.fluid.unwrap().doppler.source, Source::Const(0.0));
 }
+
+/// The `world:` saddle keys (Scene card) are added on save and load back as
+/// set; default flat. Reset ("world") puts the original back.
+#[test]
+fn world_bend_saves_and_loads() {
+    let text = "depth:\n  size_attenuation: true\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    assert_eq!(scene.world.bend.source, Source::Const(0.0));
+    let mut edits = Vec::new();
+    for (key, x) in [("bend", 0.8), ("bend_radius", 120.0), ("bend_angle", 30.0)] {
+        let path = format!("world.{key}");
+        let p = crate::scene_file::with_value(&mut scene, &path, |v| {
+            v.source = Source::Const(x);
+            v.path.clone()
+        })
+        .unwrap();
+        assert_eq!(p, path);
+        edits.push(edit(&path));
+    }
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.world.bend.source, Source::Const(0.8));
+    assert_eq!(back.world.bend_radius.source, Source::Const(120.0));
+    assert_eq!(back.world.bend_angle.source, Source::Const(30.0));
+    let (orig, _) = parse_scene(text, "scene.yaml").unwrap();
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "world").unwrap();
+    assert_eq!(back.world.bend.source, Source::Const(0.0));
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "").unwrap();
+    assert_eq!(back.world, orig.world);
+}

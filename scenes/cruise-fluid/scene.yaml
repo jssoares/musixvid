@@ -67,6 +67,15 @@ depth:
   fog: { density: 0.11, color: "#000000" }   # light (lower since the camera sits further back): far wells still emerge from the dark, but the grid reaches the top
   size_attenuation: true
 
+# The whole world lies on a very big, very gentle saddle: flat-looking up
+# close, the grid ahead lifting a little and the sides falling away towards
+# the horizon. Centred on the camera, so it looks the same wherever we go;
+# drawing only (the matter and the wells move exactly as on the flat grid).
+world:
+  bend: 1               # the full curvature of bend_radius
+  bend_radius: 120      # scene units: the camera is ~4 from the ship
+  bend_angle: 0         # bends up along the way we travel (+y)
+
 signals:
   level: { from: mix.rms, smooth: 0.25 }
   bass:  { from: bass.rms, envelope: [0.03, 0.4] }

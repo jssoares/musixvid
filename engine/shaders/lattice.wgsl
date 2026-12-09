@@ -198,10 +198,26 @@ struct View {
     proj_scale: f32,
     size_ref_w: f32,
     _pad: f32,
+    bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up
 }
 
 @group(0) @binding(0) var<uniform> L: LatticeParams;
 @group(0) @binding(1) var<uniform> V: View;
+
+// `world.bend`: the whole world drawn on a very big saddle (the curved-world
+// trick). Up towards the camera side (+z) along the axis V.bend.yz, down
+// across it, centred on the camera's ground position so it looks the same
+// wherever it travels. Applied only at the world -> clip step: the
+// simulation stays flat. Off (x = 0): the point is untouched.
+fn bend(p: vec3f) -> vec3f {
+    if (V.bend.x == 0.0) {
+        return p;
+    }
+    let d = p.xy - V.cam_pos.xy;
+    let a = dot(d, V.bend.yz);
+    let b = dot(d, vec2f(V.bend.z, -V.bend.y));
+    return vec3f(p.xy, p.z + V.bend.x * (a * a - b * b));
+}
 
 // ---------------------------------------------------------------------------
 // Terrain: a winding valley with mountains either side.
@@ -405,7 +421,7 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     var out: VOut;
     // Lines are clipped by the GPU in clip space, so no divide-by-w here:
     // that keeps lines that pass behind a perspective camera correct.
-    out.clip = V.view_proj * vec4f(world, 1.0);
+    out.clip = V.view_proj * vec4f(bend(world), 1.0);
 
     // Same exponential depth fog as the particles, as plain dimming: a
     // faint line blended towards the fog colour would just tint the screen.
@@ -437,7 +453,7 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     if (fine) {
         // Fade fine lines out where they would be closer than a few pixels
         // on screen (far away or seen at a grazing angle): no shimmer.
-        let other = V.view_proj * vec4f(neighbour(world, pre, h, fine_step), 1.0);
+        let other = V.view_proj * vec4f(bend(neighbour(world, pre, h, fine_step)), 1.0);
         var footprint = 0.0;
         if (out.clip.w > 1e-4 && other.w > 1e-4) {
             let a = out.clip.xy / out.clip.w;
@@ -465,7 +481,7 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         // bright band; dim them as their gap shrinks below `thin`.
         // With `inflow` the same fade keeps a squeezed core from turning
         // into a solid blob (lines fade as the squeeze bunches them).
-        let other = V.view_proj * vec4f(neighbour(world, pre, h, main_step), 1.0);
+        let other = V.view_proj * vec4f(bend(neighbour(world, pre, h, main_step)), 1.0);
         var footprint = 0.0;
         if (out.clip.w > 1e-4 && other.w > 1e-4) {
             footprint = length(out.clip.xy / out.clip.w - other.xy / other.w) * 0.5;

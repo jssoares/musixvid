@@ -3,7 +3,7 @@
 //!
 //! | card            | what its Reset puts back                                    |
 //! |-----------------|-------------------------------------------------------------|
-//! | Scene           | `render`, `post`, `palette`, `lattice.intensity` (grid brightness) and the matter shading keys (`SHADE_KEYS`) |
+//! | Scene           | `render`, `post`, `palette`, `lattice.intensity` (grid brightness) the matter shading keys (`SHADE_KEYS`) and `world` |
 //! | Camera          | `camera` (position, aim, lens, up, camera moves)            |
 //! | Grid            | `lattice` (all of it, the Land's mountains included)        |
 //! | Land            | `lattice.terrain`                                           |
@@ -28,7 +28,7 @@ pub const HOVER: &str = "Back to how this scene came";
 pub fn sections(open: Thing, scene: &Scene) -> Vec<String> {
     let item = |list: &str, id: Option<&String>| id.map(|id| vec![format!("{list}[{id}]")]).unwrap_or_default();
     match open {
-        Thing::Scene => ["render", "post", "palette", "lattice.intensity"].into_iter().chain(crate::scene_file::reset::SHADE_KEYS).map(String::from).collect(),
+        Thing::Scene => ["render", "post", "palette", "lattice.intensity", "world"].into_iter().chain(crate::scene_file::reset::SHADE_KEYS).map(String::from).collect(),
         Thing::Camera => vec!["camera".into()],
         Thing::Grid => vec!["lattice".into()],
         Thing::Terrain => vec!["lattice.terrain".into()],

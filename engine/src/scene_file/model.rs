@@ -483,6 +483,29 @@ pub struct Follow {
     pub smooth: Value,
 }
 
+/// `world:`: the whole world's shape. Only drawing changes (the final
+/// world -> clip step); the simulation and all motion stay flat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct World {
+    /// How much the world bends into a saddle (0 = flat, off; 1 = the full
+    /// curvature of `bend_radius`). Height is offset by
+    /// bend * (a^2 - b^2) / (2 bend_radius), with (a, b) the offset from the
+    /// camera's ground position along / across `bend_angle`: up (towards the
+    /// camera side, +z) along that axis, down across it.
+    pub bend: Value,
+    /// The saddle's radius of curvature (scene units): the bigger, the gentler.
+    pub bend_radius: Value,
+    /// The axis that bends up, in degrees from +y (ahead), turning towards +x.
+    pub bend_angle: Value,
+}
+
+impl Default for World {
+    fn default() -> World {
+        let v = |k: &str, x: f32| Value { path: format!("world.{k}"), ..Value::constant(x) };
+        World { bend: v("bend", 0.0), bend_radius: v("bend_radius", 100.0), bend_angle: v("bend_angle", 0.0) }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Depth {
     pub fog_density: Value,
@@ -821,6 +844,8 @@ pub struct Scene {
     pub file: String,
     pub camera: Camera,
     pub depth: Depth,
+    /// `world:` (the saddle bend); default flat.
+    pub world: World,
     /// Scene signals in the order written (the runtime sorts them).
     pub signals: Vec<(String, Value)>,
     pub emitters: Vec<Emitter>,

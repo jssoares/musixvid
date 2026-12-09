@@ -773,13 +773,19 @@ struct PlaneOut {
     @location(1) to_cam: vec3f,  // world offset to the camera (horizon fade)
 }
 
-// One quad covering the plane.
+// One quad covering the plane. With `world.bend` on, the plane is drawn as
+// PLANE_TILES x PLANE_TILES quads (one instance each), so it follows the
+// saddle like the grid's segmented lines.
+const PLANE_TILES: u32 = 48u;
 @vertex
-fn vs_plane(@builtin(vertex_index) vi: u32) -> PlaneOut {
-    let corner = CORNERS[vi] * 0.5 + 0.5;
+fn vs_plane(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> PlaneOut {
+    var corner = CORNERS[vi] * 0.5 + 0.5;
+    if (V.bend.x != 0.0) {
+        corner = (vec2f(f32(ii % PLANE_TILES), f32(ii / PLANE_TILES)) + corner) / f32(PLANE_TILES);
+    }
     var out: PlaneOut;
     out.q = corner * plane_size();
-    let world = plane_to_world(out.q);
+    let world = bend(plane_to_world(out.q));
     out.clip = V.view_proj * vec4f(world, 1.0);
     out.to_cam = V.cam_pos.xyz - world;
     return out;

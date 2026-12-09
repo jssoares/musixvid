@@ -165,6 +165,10 @@ pub struct DepthState {
     pub fog_density: f32,
     pub fog_color: [f32; 3],
     pub size_attenuation: bool,
+    /// `world.bend`, `world.bend_radius`, `world.bend_angle` (degrees).
+    pub bend: f32,
+    pub bend_radius: f32,
+    pub bend_angle: f32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

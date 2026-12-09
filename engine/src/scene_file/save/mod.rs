@@ -473,6 +473,8 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
         "camera.up" => Y::Seq(scene.camera.up.iter().map(|&x| Y::Num(x)).collect()),
         "depth.size_attenuation" => Y::Bool(scene.depth.size_attenuation),
         "depth.fog_color" => hex(&scene.depth.fog_color),
+        // The whole `world:` block, written when the file has none yet.
+        "world" => Y::Map(["bend", "bend_radius", "bend_angle"].iter().filter_map(|k| Some((k.to_string(), values.get(&format!("world.{k}"))?.clone()))).collect()),
         "render.background" => hex(&scene.render.background),
         "lattice.color" => hex(&scene.lattice.as_ref()?.color),
         "lattice.hole_tint" => Y::Num(scene.lattice.as_ref()?.hole_tint),
@@ -564,6 +566,20 @@ pub fn save_edits<'a>(text: &str, scene: &Scene, edits: impl Iterator<Item = &'a
                     }
                 }
                 None if in_new_block(&e.yaml_path) => {}
+                // A `world:` key in a file with no `world:` block: add the block.
+                None if e.yaml_path.starts_with("world.") && find(&root, "world").is_none() => {
+                    // Still at the defaults: nothing to write.
+                    let before = original.get_or_insert_with(|| super::parse::parse_scene(text, "scene.yaml").ok().map(|(s, _)| value_map(&s)));
+                    let unchanged = before.as_ref().is_some_and(|m| m.get(&e.yaml_path) == values.get(&e.yaml_path));
+                    if unchanged {
+                        continue;
+                    }
+                    if let Some((at, new_line, key)) = insert_missing(&root, &chars, &values, scene, "world")
+                        && inserted.insert(key.clone())
+                    {
+                        patches.push((at, at, new_line, key));
+                    }
+                }
                 None => skipped.push(format!("{}: not written in the file (uses its default) - add it by hand", e.yaml_path)),
             },
         }

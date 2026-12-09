@@ -106,6 +106,7 @@ struct View {
     proj_scale: f32,     // clip y units per scene unit at clip w = 1
     size_ref_w: f32,     // 0: size by each particle's own w; else this w
     _pad: f32,
+    bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up
 }
 
 @group(0) @binding(0) var<uniform> P: Params;
@@ -114,6 +115,21 @@ struct View {
 @group(0) @binding(1) var<storage, read_write> particles_rw: array<Particle>;
 @group(0) @binding(2) var<storage, read> particles_ro: array<Particle>;
 @group(0) @binding(3) var<uniform> V: View;
+
+// `world.bend`: the whole world drawn on a very big saddle (the curved-world
+// trick). Up towards the camera side (+z) along the axis V.bend.yz, down
+// across it, centred on the camera's ground position so it looks the same
+// wherever it travels. Applied only at the world -> clip step: the
+// simulation stays flat. Off (x = 0): the point is untouched.
+fn bend(p: vec3f) -> vec3f {
+    if (V.bend.x == 0.0) {
+        return p;
+    }
+    let d = p.xy - V.cam_pos.xy;
+    let a = dot(d, V.bend.yz);
+    let b = dot(d, vec2f(V.bend.z, -V.bend.y));
+    return vec3f(p.xy, p.z + V.bend.x * (a * a - b * b));
+}
 // Entries 0..MAX_EMITTERS are unused (spawning uses ring slots, see try_spawn).
 // Entries MAX_EMITTERS.. count the particles each sink slot holds this frame (zeroed
 // by the CPU, read back as the sinks' `mass`, see src/mass.rs).
@@ -466,7 +482,7 @@ fn behind_ball(pos: vec3f, clip: vec4f) -> bool {
         if (r <= 0.0) {
             continue;
         }
-        let sc = V.view_proj * vec4f(s.pos.xyz, 1.0);
+        let sc = V.view_proj * vec4f(bend(s.pos.xyz), 1.0);
         if (sc.w <= 1e-4) {
             continue; // the ball is behind the camera
         }
@@ -519,7 +535,7 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     out.ratio = 1.0;
 
     // Project the particle centre: world -> clip -> NDC (divide by w).
-    let clip = V.view_proj * vec4f(p.pos, 1.0);
+    let clip = V.view_proj * vec4f(bend(p.pos), 1.0);
     // Behind a perspective camera, or hidden behind a solid ball (so the far
     // side of an accretion disc goes behind its black hole): emit a
     // degenerate, off-screen quad.
@@ -540,7 +556,7 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // Streak direction: project a point a little ahead along the motion and
     // take the on-screen difference. Works for any camera angle.
     let speed = length(p.motion);
-    let ahead = V.view_proj * vec4f(p.pos + p.motion * (P.streak * stretch), 1.0);
+    let ahead = V.view_proj * vec4f(bend(p.pos + p.motion * (P.streak * stretch)), 1.0);
     var tail = vec2f(0.0);
     if (ahead.w > 1e-4) {
         tail = (ahead.xy / ahead.w * vec2f(aspect, 1.0)) - centre;

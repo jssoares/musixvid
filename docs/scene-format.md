@@ -613,6 +613,23 @@ Scene card (shown when the scene has a `fluid:`), saved on Save, reset with the 
 | `horizon_fade` | 0 (off) | 0..1: how much matter fades between `horizon_start` and `horizon_end` (distance from the camera, default 5 and 12) | *How much far-away dust fades out*, *How far away the fade starts*, *How far away the fade is complete* |
 | `glow_cap` | 0 (off) | 0..1: a soft knee on piled-up matter (each grain dimmed by how crowded it is; the soft mass by its brightness), so dense clumps stop glowing like orbs. Higher = a lower, harder knee. | *How much bright clumps of dust are held back* |
 
+### The world's shape (`world:`)
+
+The whole world can be drawn on a very big, very gentle saddle: flat up close, the bend
+showing only at scale, towards the horizon. Height is offset by
+`bend * (a^2 - b^2) / (2 * bend_radius)`, where (a, b) is a point's offset from the camera's
+ground position along / across the `bend_angle` axis: up (towards the camera side, +z) along
+it, down across it. Centred on the camera, it looks the same wherever the camera travels.
+It applies to everything drawn in the world (grid lines, wells and spikes, matter, particles,
+bodies) at the final drawing step only: the simulation and all motion stay flat. Default off.
+Plain numbers or bindings; Scene card, saved on Save, reset with the Scene card.
+
+| key | default | what it does | card label |
+|---|---|---|---|
+| `bend` | 0 (flat) | 0..1: how much of the curvature of `bend_radius` is used | *How much the world bends* |
+| `bend_radius` | 100 | radius of curvature in scene units: bigger is gentler | *How big the bend is (bigger is gentler)* |
+| `bend_angle` | 0 | the axis that bends up, in degrees from +y (ahead), turning towards +x. A fixed world direction, so the saddle does not swing round when the camera turns. | *Which way the world bends up (degrees from ahead)* |
+
 ## Lattice (background grid)
 
 An optional faint grid of vertical and horizontal lines behind everything. No `lattice:`

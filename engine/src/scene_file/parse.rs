@@ -39,7 +39,7 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
     p.check_keys(
         root,
         "",
-        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale", "fluid", "matter"],
+        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale", "fluid", "matter", "world"],
     );
     let signals = match get(root, "signals") {
         Some(n) => p.entries(n, "signals").iter().map(|(k, v)| (k.clone(), p.value(v, &join("signals", k)))).collect(),
@@ -49,6 +49,7 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
         file: p.file.clone(),
         camera: camera(p, get(root, "camera")),
         depth: depth(p, get(root, "depth")),
+        world: world(p, get(root, "world")),
         signals,
         emitters: list(p, root, "emitters", crate::scene::MAX_EMITTERS, emitter),
         sinks: list(p, root, "sinks", 8, sink),
@@ -694,6 +695,18 @@ fn follow(p: &mut Parser, node: &Node) -> Follow {
         }
     };
     Follow { amount: val(p, node, "amount", path, 0.7), zoom, smooth: val(p, node, "smooth", path, 1.5) }
+}
+
+fn world(p: &mut Parser, node: Option<&Node>) -> World {
+    let mut w = World::default();
+    let Some(node) = node else { return w };
+    p.check_keys(node, "world", &["bend", "bend_radius", "bend_angle"]);
+    for (key, dst) in [("bend", &mut w.bend), ("bend_radius", &mut w.bend_radius), ("bend_angle", &mut w.bend_angle)] {
+        if let Some(n) = get(node, key) {
+            *dst = p.value(n, &join("world", key));
+        }
+    }
+    w
 }
 
 fn depth(p: &mut Parser, node: Option<&Node>) -> Depth {

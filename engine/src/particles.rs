@@ -39,6 +39,8 @@ pub struct Particles {
     fluid_pipelines: FluidPipelines,
     /// Draws soft matter as one mass on the fluid's plane.
     plane_pipeline: wgpu::RenderPipeline,
+    /// The last view written had `world.bend` on.
+    bent: std::cell::Cell<bool>,
     /// The fluid packed last (its grid sizes, whether it runs).
     fluid_params: GpuFluid,
 }
@@ -126,6 +128,7 @@ impl Particles {
             fluid,
             fluid_pipelines: pipelines.fluid,
             plane_pipeline: pipelines.plane,
+            bent: std::cell::Cell::new(false),
             fluid_params: GpuFluid::default(),
         }
     }
@@ -194,6 +197,7 @@ impl Particles {
 
     pub fn write_view(&self, queue: &wgpu::Queue, view: &ViewUniform) {
         queue.write_buffer(&self.view, 0, bytemuck::bytes_of(view));
+        self.bent.set(view.bend[0] != 0.0);
     }
 
     /// Kill every particle (a seek): all-zero bytes mean "dead, never spawned".
@@ -267,7 +271,8 @@ impl Particles {
         if self.fluid_runs() && self.fluid_params.flags[0] > 0.0 {
             pass.set_pipeline(&self.plane_pipeline);
             pass.set_bind_group(0, &self.render_group, &[]);
-            pass.draw(0..6, 0..1);
+            // `world.bend`: the plane as PLANE_TILES^2 quads (fluid.wgsl).
+            pass.draw(0..6, 0..if self.bent.get() { 48 * 48 } else { 1 });
         }
         pass.set_pipeline(&self.render_pipeline);
         pass.set_bind_group(0, &self.render_group, &[]);

@@ -38,6 +38,9 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
         value(&mut m.shift, "camera.moves.shift", f);
     }
     value(&mut scene.depth.fog_density, "depth.fog_density", f);
+    value(&mut scene.world.bend, "world.bend", f);
+    value(&mut scene.world.bend_radius, "world.bend_radius", f);
+    value(&mut scene.world.bend_angle, "world.bend_angle", f);
     if let Some(m) = &mut scene.depth.fog_mix {
         value(&mut m.by, "depth.fog_color.by", f);
     }

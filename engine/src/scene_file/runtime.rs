@@ -528,6 +528,9 @@ impl SceneRuntime {
             fog_density: eval(&mut d.fog_density, &cx).max(0.0),
             fog_color: mixed(d.fog_color, &mut d.fog_mix, &cx),
             size_attenuation: d.size_attenuation,
+            bend: eval(&mut scene.world.bend, &cx).max(0.0),
+            bend_radius: eval(&mut scene.world.bend_radius, &cx),
+            bend_angle: eval(&mut scene.world.bend_angle, &cx),
         };
         let f = &mut scene.fields;
         let fields = FieldsState {

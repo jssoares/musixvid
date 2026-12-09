@@ -178,11 +178,15 @@ pub struct DepthParams {
     pub fog_color: [f32; 3],
     /// Perspective only: far particles are drawn smaller.
     pub size_attenuation: bool,
+    /// `world:` saddle bend: strength (0 = flat), radius, axis angle (degrees).
+    pub bend: f32,
+    pub bend_radius: f32,
+    pub bend_angle: f32,
 }
 
 impl Default for DepthParams {
     fn default() -> Self {
-        DepthParams { fog_density: 0.0, fog_color: [0.0; 3], size_attenuation: true }
+        DepthParams { fog_density: 0.0, fog_color: [0.0; 3], size_attenuation: true, bend: 0.0, bend_radius: 100.0, bend_angle: 0.0 }
     }
 }
 
@@ -207,6 +211,10 @@ pub struct ViewUniform {
     /// every particle gets the size it would have at the target.
     pub size_ref_w: f32,
     pub _pad: f32,
+    /// `world.bend` (the saddle): x = bend / (2 radius) (0 = flat), yz = the
+    /// unit axis that bends up (world xy), w unused. Shaders add
+    /// x * (a^2 - b^2) to z, (a, b) = offset from the camera along / across yz.
+    pub bend: [f32; 4],
 }
 
 impl ViewUniform {
@@ -230,6 +238,11 @@ impl ViewUniform {
             proj_scale: proj.y_axis.y,
             size_ref_w,
             _pad: 0.0,
+            bend: {
+                let k = if depth.bend > 0.0 && depth.bend_radius > 1e-3 { depth.bend / (2.0 * depth.bend_radius) } else { 0.0 };
+                let (s, c) = depth.bend_angle.to_radians().sin_cos();
+                [k, s, c, 0.0]
+            },
         }
     }
 }

@@ -78,6 +78,7 @@ pub fn restore_scene(scene: &mut Scene, orig: &Scene, section: &str) -> Result<(
         }
         "camera" => scene.camera = orig.camera.clone(),
         "depth" => scene.depth = orig.depth.clone(),
+        "world" => scene.world = orig.world.clone(),
         "render" => scene.render = orig.render.clone(),
         "post" => scene.post = orig.post.clone(),
         "palette" => scene.palette = orig.palette.clone(),

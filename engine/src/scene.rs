@@ -323,6 +323,9 @@ pub fn depth_from_state(state: &SceneState) -> DepthParams {
         fog_density: state.depth.fog_density.max(0.0),
         fog_color: state.depth.fog_color,
         size_attenuation: state.depth.size_attenuation,
+        bend: state.depth.bend,
+        bend_radius: state.depth.bend_radius,
+        bend_angle: state.depth.bend_angle,
     }
 }
 

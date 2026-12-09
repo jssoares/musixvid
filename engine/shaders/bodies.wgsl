@@ -35,10 +35,26 @@ struct View {
     proj_scale: f32,
     size_ref_w: f32,
     _pad: f32,
+    bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up
 }
 
 @group(0) @binding(0) var<uniform> P: BodyParams;
 @group(0) @binding(1) var<uniform> V: View;
+
+// `world.bend`: the whole world drawn on a very big saddle (the curved-world
+// trick). Up towards the camera side (+z) along the axis V.bend.yz, down
+// across it, centred on the camera's ground position so it looks the same
+// wherever it travels. Applied only at the world -> clip step: the
+// simulation stays flat. Off (x = 0): the point is untouched.
+fn bend(p: vec3f) -> vec3f {
+    if (V.bend.x == 0.0) {
+        return p;
+    }
+    let d = p.xy - V.cam_pos.xy;
+    let a = dot(d, V.bend.yz);
+    let b = dot(d, vec2f(V.bend.z, -V.bend.y));
+    return vec3f(p.xy, p.z + V.bend.x * (a * a - b * b));
+}
 
 const PI: f32 = 3.14159265;
 
@@ -82,7 +98,7 @@ fn vs_body(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     var out: VOut;
     out.local = local;
     out.index = ii;
-    let clip = V.view_proj * vec4f(b.pos_size.xyz, 1.0);
+    let clip = V.view_proj * vec4f(bend(b.pos_size.xyz), 1.0);
     if (clip.w <= 1e-4 || ii >= P.count) {
         // Behind the camera (or unused): park the vertex off screen.
         out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
