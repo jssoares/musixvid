@@ -45,7 +45,16 @@ struct FluidParams {
     dents: vec4f,   // x = wells spin the flow, y = matter sinks into the dents, z = hover height
     states: array<MatterState, MAX_STATES>,
     changes: array<Change, MAX_CHANGES>,
+    // White-hole spikes (see lattice.wgsl): xy = centre, z = height, w = push.
+    spikes: array<vec4f, 4>,
 }
+
+// The spike shape in lattice.wgsl (spike_base, (1 - rho/base)^3).
+fn spike_base(h: f32) -> f32 {
+    return 0.35 + 0.6 * h;
+}
+// White holes: matter on a spike slides down it, this hard per unit of slope.
+const SPIKE_SLIDE: f32 = 0.25;
 
 @group(0) @binding(5) var<uniform> F: FluidParams;
 // Velocity: [cells] = the flow (A), then [cells] = a scratch copy (B).
@@ -239,6 +248,14 @@ fn dent_depth(pos: vec3f) -> f32 {
         let fall = exp(-dot(d, d) / (r * r));
         depth += clamp(F.dents.y * s.pos.w, -0.9, 0.9) * fall * r;
     }
+    // White holes lift the sheet into a spike (as the lattice draws it).
+    for (var k = 0u; k < 4u; k++) {
+        let b = F.spikes[k];
+        if (b.z > 0.0) {
+            let x = min(length(pos.xy - b.xy) / spike_base(b.z), 1.0);
+            depth -= b.z * (1.0 - x) * (1.0 - x) * (1.0 - x);
+        }
+    }
     return depth;
 }
 
@@ -309,6 +326,19 @@ fn step_matter(i: u32, p: ptr<function, Particle>, dt: f32) {
         let goal = F.centre.z - dent_depth((*p).pos) + F.dents.z * fract((*p).seed * 23.17);
         (*p).pos.z = mix(goal, (*p).pos.z, exp(-8.0 * dt));
         (*p).vel.z = 0.0;
+        // ...and slides down the white holes' spikes, outward.
+        for (var k = 0u; k < 4u; k++) {
+            let b = F.spikes[k];
+            if (b.z > 0.0) {
+                let d = (*p).pos.xy - b.xy;
+                let base = spike_base(b.z);
+                let x = length(d) / base;
+                if (x < 1.0) {
+                    let slope = 3.0 * b.z / base * (1.0 - x) * (1.0 - x);
+                    (*p).vel += vec3f(d / max(length(d), 1e-4) * SPIKE_SLIDE * slope * dt, 0.0);
+                }
+            }
+        }
     }
     (*p).age += dt;
 

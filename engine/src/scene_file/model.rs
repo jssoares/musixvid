@@ -241,6 +241,10 @@ pub struct Emitter {
     pub matter: String,
     /// A gentle hill in the grid under the emitter (height; 0 = none).
     pub bump: Value,
+    /// White hole: an upward spike in the grid under it (height; 0 = none).
+    pub spike: Value,
+    /// White hole: how hard it pushes the grid lines outward (0 = none, 1 = most).
+    pub push: Value,
 }
 
 /// The look of one particle. Fixed per scene (not bindable), because it is

@@ -24,7 +24,7 @@ pub(super) fn spawner_template(kind: &str, id: &str, on: &str, at: [f32; 3]) -> 
         "spawn-white" => (
             "threshold: 0.3\n  cooldown: 4bars\n  max: 3\n  life: 64bars\n  store: 16\n  drain: { sum: [0.3, { from: level }] }\n  wander: 0.12\n  reach: 1.2",
             "emitter",
-            "rate: { mul: [{ from: store, curve: 0.5 }, { from: level, range: [150, 900] }] }\n    spread: 360\n    speed: [0.05, 0.2]\n    life: [6, 10]\n    size: 1.5\n    bump: { from: store, range: [0, 0.08] }\n    color: { hue: 0.6, sat: 0.1, value: 1.0, intensity: { from: store, range: [0.2, 1.2] } }\n    body: { shape: blob, size: { from: store, range: [0.01, 0.05] }, color: { hue: 0.6, sat: 0.05, value: 1.0, intensity: { from: store, range: [0, 2.0] } } }",
+            "rate: { mul: [{ from: store, curve: 0.5 }, { from: level, range: [150, 900] }] }\n    spread: 360\n    speed: [0.05, 0.2]\n    life: [6, 10]\n    size: 1.5\n    spike: { from: store, curve: 0.7, range: [0, 0.7] }\n    push: { from: store, curve: 0.7, range: [0, 0.9] }\n    color: { hue: 0.6, sat: 0.1, value: 1.0, intensity: { from: store, range: [0.2, 1.2] } }",
         ),
         _ => ("threshold: 0.3\n  cooldown: 1bar\n  max: 3\n  life: 2bars", "vortex", "strength: 2.0\n    radius: 0.5"),
     };

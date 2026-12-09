@@ -40,6 +40,10 @@ pub struct EmitterState {
     pub matter: String,
     /// Height of the hill it raises in the grid (0 = none).
     pub bump: f32,
+    /// Height of the spike it raises in the grid (0 = none).
+    pub spike: f32,
+    /// How hard it pushes the grid lines outward (0..1).
+    pub push: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -222,6 +226,9 @@ pub struct LatticeState {
     /// Hills in the grid under emitters with `bump` (white holes):
     /// [x, y, height, unused]; empty = none.
     pub bumps: Vec<[f32; 4]>,
+    /// Spikes under emitters with `spike` / `push` (white holes):
+    /// [x, y, height, push]; empty = none.
+    pub spikes: Vec<[f32; 4]>,
 }
 
 /// One patch of finer grid around a well that swallowed matter.

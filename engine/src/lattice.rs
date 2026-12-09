@@ -80,6 +80,8 @@ pub struct LatticeParams {
     pub flow: [u32; 4],
     /// White holes: hills in the grid, [x, y, height, 0] (height 0 = unused).
     pub bumps: [[f32; 4]; MAX_BUMPS],
+    /// White holes: spikes in the grid, [x, y, height, push] (both 0 = unused).
+    pub spikes: [[f32; 4]; MAX_BUMPS],
 }
 
 /// The shader has room for this many hills (`emitters[].bump`).
@@ -141,6 +143,9 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
         params.snow = rgb(t.snow);
     }
     for (slot, b) in params.bumps.iter_mut().zip(&l.bumps) {
+        *slot = *b;
+    }
+    for (slot, b) in params.spikes.iter_mut().zip(&l.spikes) {
         *slot = *b;
     }
     // `lattice.thin` rides in the spare z (0 = off: the shader skips it).

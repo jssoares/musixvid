@@ -42,7 +42,20 @@ struct LatticeParams {
     flow: vec4u,
     // White holes: hills in the grid, xy = centre, z = height (0 = unused).
     bumps: array<vec4f, 4>,
+    // White holes: spikes in the grid, xy = centre, z = height, w = push
+    // (0..1); both 0 = unused.
+    spikes: array<vec4f, 4>,
 }
+
+// White holes (`emitters[].spike` / `push`): how wide a spike's base is
+// for its height (scene units), and how far past that its push reaches.
+fn spike_base(h: f32) -> f32 {
+    return 0.35 + 0.6 * h;
+}
+const PUSH_REACH: f32 = 1.3;
+// Most halvings undone at a pushing hole's core. The push map
+// rho -> rho 2^(a^2 v) stays monotonic (no folds) for v < ~1.33.
+const PUSH_MAX: f32 = 1.2;
 
 // White holes (`emitters[].bump`): a gentle round hill towards the viewer,
 // the opposite of a well's dent. Height 0 slots add nothing.
@@ -57,7 +70,35 @@ fn hills(w: vec3f) -> vec3f {
             offset += vec3f(d * (0.3 * b.z * f), b.z * f);
         }
     }
+    // Spikes: the mirror of a well's funnel, pointing up. Height
+    // z = H (1 - rho/base)^3: sharp at the tip (a cusp), flat with zero
+    // slope and curvature at the base, so no edge shows.
+    for (var i = 0u; i < 4u; i++) {
+        let b = L.spikes[i];
+        if (b.z > 0.0) {
+            let x = min(length(w.xy - b.xy) / spike_base(b.z), 1.0);
+            let k = 1.0 - x;
+            offset.z += b.z * k * k * k;
+        }
+    }
     return offset;
+}
+
+// White holes: the reverse of the `inflow` squeeze. A grid point q goes to
+// c + (q - c) 2^(+a^2 v), a = 1 - smoothstep(SQUEEZE_CORE R, R, rho),
+// R = PUSH_REACH x the spike's base, v = PUSH_MAX x push: cells near the
+// tip get wider (spacetime pouring out), the far grid is untouched.
+fn push(q: vec2f) -> vec2f {
+    var p = q;
+    for (var i = 0u; i < 4u; i++) {
+        let b = L.spikes[i];
+        if (b.w > 0.0) {
+            let reach = PUSH_REACH * spike_base(b.z);
+            let a = 1.0 - smoothstep(SQUEEZE_CORE * reach, reach, length(p - b.xy));
+            p = b.xy + (p - b.xy) * exp2(a * a * PUSH_MAX * min(b.w, 1.0));
+        }
+    }
+    return p;
 }
 
 // `inflow`: inside SQUEEZE_CORE x reach a well squeezes the grid evenly
@@ -246,6 +287,8 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     var world = L.center.xyz + vec3f(p, 0.0);
     // `inflow`: each pulling well squeezes the grid in towards its core.
     let pre = world;
+    // White holes push it outward first (nothing without `push`).
+    world = vec3f(push(world.xy), world.z);
     if (L.flow.x > 0u) {
         world = vec3f(squeeze(world.xy), world.z);
     }
@@ -453,7 +496,7 @@ fn neighbour(world: vec3f, pre: vec3f, h: f32, step: vec3f) -> vec3f {
     if (L.flow.x == 0u) {
         return world + step;
     }
-    let q = vec3f(squeeze(pre.xy + step.xy), pre.z + h);
+    let q = vec3f(squeeze(push(pre.xy + step.xy)), pre.z + h);
     return q + dent(q);
 }
 

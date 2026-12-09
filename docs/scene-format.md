@@ -322,6 +322,12 @@ emitters:
     pull: 0.8                             # also pulls like a well of this strength (default 0 = none; negative pushes)
     pull_radius: 0.4                      # how far that pull reaches (default 0.4)
     bump: 0.0                             # a gentle round hill in the grid under it, this high (default 0 = none; at most 4 drawn; for white holes)
+    spike: 0.0                            # white hole: the grid rises into a sharp upward spike under it, this high (the mirror of a well's dent:
+                                          # height (1 - r/base)^3, base = 0.35 + 0.6 x height; default 0 = none; at most 4 with `push`).
+                                          # Matter lying in the dents (`fluid.dent`) rides up it and slides down its slopes, outward
+    push: 0.0                             # white hole: how hard it pushes the grid lines outward, 0..1 (the reverse of `inflow`'s squeeze:
+                                          # cells near the tip up to 2.3x wider, eased off to nothing at 1.3 x the spike's base; never folds).
+                                          # Emitters with `bump`, `spike` or `push` are left out of `focus.*` (the camera follows the wells)
     grounded: false                       # true: wells, swirls and the wind leave its particles alone, only
                                           # `fields` gravity + drag move them (things painted on the land:
                                           # rivers, moss). Card: "Stays on the land".
@@ -529,15 +535,15 @@ with any `make`, though they are meant for emitters. "+ Add > White hole" makes 
     reach: 1.3                   # how far it strays from its `pos` (scene units)
     make: emitter
     template:
-      pos: [{ from: seed, range: [-3.8, 3.8] }, { from: seed2, range: [-1.2, 4.6] }, 0]
-      rate: { mul: [{ from: store, curve: 0.5 }, { from: level, range: [2500, 9000] }] }
-      bump: { from: store, range: [0, 0.06] }
-      body: { shape: blob, size: { from: store, range: [0.012, 0.035] } }
+      pos: [{ from: seed, range: [-3.8, 3.8] }, { from: seed2, range: [-1.2, 4.6] }, { from: store, curve: 0.7, range: [0, 0.7] }]   # z: spray from the spike's tip
+      rate: { mul: [{ from: store, curve: 0.5 }, { from: level, range: [6000, 20000] }] }
+      spike: { from: store, curve: 0.7, range: [0, 0.7] }
+      push: { from: store, curve: 0.7, range: [0, 0.9] }
 ```
 
 - `from: store` (template only): the share still held, 1 full .. 0 empty (always 1
-  without a `store`). Tie the rate, size, brightness and `bump` to it so the hole
-  shrinks and dims as it empties, with no pop.
+  without a `store`). Tie the rate, `spike` and `push` to it so the hole
+  sinks back and stops pushing as it empties, with no pop.
 - The instance retires once the store is empty (or at the end of `life`, whichever
   comes first), which frees its place under `max`.
 - `drain` follows the same rules as `accumulate` (worked out once from the

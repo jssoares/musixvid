@@ -56,6 +56,9 @@ pub struct GpuFluid {
     pub dents: [f32; 4],
     pub states: [GpuState; MAX_STATES],
     pub changes: [GpuChange; MAX_CHANGES],
+    /// White-hole spikes in the grid (`emitters[].spike`): [x, y, height,
+    /// push]; height 0 = unused. Matter lying in the dents rides up them.
+    pub spikes: [[f32; 4]; crate::lattice::MAX_BUMPS],
 }
 
 impl Default for GpuFluid {
@@ -124,6 +127,13 @@ pub fn pack(state: &SceneState, cells: u32, count: u32) -> GpuFluid {
     // facing front can follow them.
     let dent = if f.facing == Facing::Front { f.dent } else { 0.0 };
     g.dents = [f.spin, dent, f.hover, 0.0];
+    if dent != 0.0 {
+        if let Some(l) = &state.lattice {
+            for (slot, s) in g.spikes.iter_mut().zip(&l.spikes) {
+                *slot = *s;
+            }
+        }
+    }
     g
 }
 
@@ -265,10 +275,10 @@ mod tests {
 
     #[test]
     fn gpu_fluid_layout() {
-        // 9 vec4 header + states + changes, all 16-byte rows.
+        // 9 vec4 header + states + changes + spikes, all 16-byte rows.
         assert_eq!(std::mem::size_of::<GpuState>(), 64);
         assert_eq!(std::mem::size_of::<GpuChange>(), 32);
-        assert_eq!(std::mem::size_of::<GpuFluid>(), 9 * 16 + MAX_STATES * 64 + MAX_CHANGES * 32);
+        assert_eq!(std::mem::size_of::<GpuFluid>(), 9 * 16 + MAX_STATES * 64 + MAX_CHANGES * 32 + crate::lattice::MAX_BUMPS * 16);
     }
 
     #[test]

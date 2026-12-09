@@ -270,21 +270,21 @@ spawners:
     reach: 1.3                    # how far it strays from where it opened
     make: emitter
     template:
-      pos: [{ from: seed, range: [-3.8, 3.8] }, { from: seed2, range: [-1.2, 4.6] }, 0]
+      # Sprays from the tip of its spike (z = the spike's height).
+      pos: [{ from: seed, range: [-3.8, 3.8] }, { from: seed2, range: [-1.2, 4.6] }, { mul: [{ from: store, curve: 0.7, range: [0, 0.7] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }]
       matter: dust
       # Sprays harder when the track is fuller; fades as the store empties
       # (square root: it keeps going until near the end, then closes).
-      rate: { mul: [{ from: store, curve: 0.5 }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }, { from: level, curve: 1.2, range: [2500, 9000] }] }
+      rate: { mul: [{ from: store, curve: 0.5 }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }, { from: level, curve: 1.2, range: [6000, 20000] }] }
       spread: 360
-      speed: [0.03, 0.18]
+      speed: [0.3, 1.4]
       life: [18, 24]
-      # A gentle hill in the grid, settling as it empties.
-      bump: { mul: [{ from: store, range: [0, 0.12] }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }] }
-      # The source itself: a small calm white point, shrinking and dimming.
-      body:
-        shape: blob
-        size: { mul: [{ from: store, range: [0.02, 0.06] }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }] }
-        color: { hue: 0.6, sat: 0.05, value: 1.0, intensity: { mul: [{ from: store, curve: 0.7, range: [0, 1.6] }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }] } }
+      # The mirror of a well: the grid rises into a sharp upward spike
+      # under it, growing as it opens (over 3 s) and sinking back as the
+      # store drains, and its lines are pushed outward (cells wider near
+      # the tip). No orb: the spray itself is the glow at the tip.
+      spike: { mul: [{ from: store, curve: 0.7, range: [0, 0.7] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }
+      push: { mul: [{ from: store, curve: 0.7, range: [0, 0.9] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }
 
   # Vocals (rare): a slow swirl opens up, stirring the matter around it.
   - id: voice-swirls

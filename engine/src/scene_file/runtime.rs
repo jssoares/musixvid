@@ -594,6 +594,8 @@ impl SceneRuntime {
                 thin: l.thin,
                 // White holes: a gentle hill under each emitter with a `bump`.
                 bumps: emitters.iter().filter(|e| e.bump > 0.0).take(crate::lattice::MAX_BUMPS).map(|e| [e.pos.x, e.pos.y, e.bump, 0.0]).collect(),
+                // ...and a spike (and an outward push) under each with `spike` / `push`.
+                spikes: emitters.iter().filter(|e| e.spike > 0.0 || e.push > 0.0).take(crate::lattice::MAX_BUMPS).map(|e| [e.pos.x, e.pos.y, e.spike, e.push]).collect(),
             }
         });
 
@@ -816,6 +818,8 @@ fn emitter_state(
         grounded: e.grounded,
         matter: e.matter.clone(),
         bump: eval(&mut e.bump, cx).max(0.0),
+        spike: eval(&mut e.spike, cx).max(0.0),
+        push: eval(&mut e.push, cx).clamp(0.0, 1.0),
     }
 }
 
@@ -1188,6 +1192,8 @@ mod tests {
             color: Hsvi::default(),
             shape: ParticleShape::default(),
             bump: 0.0,
+            spike: 0.0,
+            push: 0.0,
             grounded: false,
             matter: String::new(),
         }
