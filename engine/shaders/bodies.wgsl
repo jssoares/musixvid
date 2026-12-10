@@ -34,8 +34,9 @@ struct View {
     fog_density: f32,
     proj_scale: f32,
     size_ref_w: f32,
-    _pad: f32,
+    core_count: f32,  // `lattice.core`: cores in `cores`
     bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up
+    cores: array<vec4f, 16>,  // `lattice.core`: per core [xyz centre (bent), w radius], [rgb ring, w unused]
 }
 
 @group(0) @binding(0) var<uniform> P: BodyParams;
@@ -438,4 +439,65 @@ fn fs_body(in: VOut) -> @location(0) vec4f {
         shade = inside * in.fog;
     }
     return vec4f(rgb, shade);
+}
+
+// `lattice.core`: a black hole's core, one instance per V.cores entry.
+// Drawn FIRST in the pass, as an exact sphere silhouette: the quad lies in
+// the plane of the circle where the camera's sight lines just graze the
+// sphere (centre S - n r^2/d, radius r sqrt(d^2 - r^2)/d), so `local`
+// length 1 is the true outline from any angle and perspective. Inside it is
+// opaque black (alpha 1 wipes the background); the passes drawn after test
+// themselves against the same sphere (core_hides) and skip what it hides.
+// Just outside the edge: a thin photon ring (V.cores[2k + 1].rgb).
+struct CoreOut {
+    @builtin(position) clip: vec4f,
+    @location(0) local: vec2f,
+    @location(1) @interpolate(flat) ring: vec3f,
+}
+
+const CORE_REACH: f32 = 1.6; // quad half-size in silhouette radii (room for the ring)
+
+@vertex
+fn vs_core(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> CoreOut {
+    var corners = array<vec2f, 6>(
+        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+        vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0),
+    );
+    let k = min(ii, 7u);
+    let s = V.cores[2u * k];
+    var out: CoreOut;
+    out.local = corners[vi] * CORE_REACH;
+    out.ring = V.cores[2u * k + 1u].rgb;
+    let v = s.xyz - V.cam_pos.xyz;
+    let d = length(v);
+    if (d <= s.w * 1.001 || ii >= u32(V.core_count)) {
+        out.clip = vec4f(2.0, 2.0, 2.0, 1.0); // camera inside, or unused
+        return out;
+    }
+    let n = v / d;
+    let up = select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), abs(n.z) > 0.9);
+    let u = normalize(cross(n, up));
+    let w = cross(u, n);
+    let centre = s.xyz - n * (s.w * s.w / d);
+    let rho = s.w * sqrt(d * d - s.w * s.w) / d;
+    let world = centre + rho * (out.local.x * u + out.local.y * w);
+    out.clip = V.view_proj * vec4f(world, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_core(in: CoreOut) -> @location(0) vec4f {
+    let l = length(in.local);
+    let aa = max(fwidth(l), 1e-4);
+    // Opaque black up to the outline (antialiased over about a pixel).
+    let inside = 1.0 - smoothstep(1.0 - aa, 1.0 + 0.5 * aa, l);
+    // Photon ring: a thin gaussian band just outside the outline, 3 % of the
+    // radius wide but never under ~a pixel (so it never flickers away) nor
+    // over ~3 pixels (a huge core still gets a hairline). When a pixel is
+    // wider than 3 %, the band dims by as much: a small (far) core gets a
+    // faint hairline, not a fat bright circle.
+    let rw = max(0.8 * aa, min(0.03, 3.0 * aa));
+    let x = (l - 1.0 - rw) / rw;
+    let ring = exp(-x * x) * min(1.0, 0.03 / rw) * (1.0 - smoothstep(CORE_REACH - 0.3, CORE_REACH, l));
+    return vec4f(in.ring * ring * (1.0 - inside), inside);
 }

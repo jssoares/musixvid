@@ -105,7 +105,11 @@ pub struct Bodies {
     layout: wgpu::BindGroupLayout,
     group: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
+    /// `lattice.core`: the black-hole cores (vs_core / fs_core).
+    core_pipeline: wgpu::RenderPipeline,
     count: u32,
+    /// Black-hole cores in this frame's view (`ViewUniform::core_count`).
+    cores: u32,
     /// Wobble phase per body slot (see `pack`).
     phases: Vec<f32>,
     /// Track time of the previous frame, for the wobble's time step.
@@ -142,14 +146,17 @@ impl Bodies {
                 wgpu::BindGroupEntry { binding: 1, resource: view.as_entire_binding() },
             ],
         });
-        let pipeline = shaders::build_at_startup("bodies.wgsl", shaders, |s| build_pipeline(device, s, &layout));
-        Bodies { params, view, layout, group, pipeline, count: 0, phases: Vec::new(), last_time: None }
+        let pipeline = shaders::build_at_startup("bodies.wgsl", shaders, |s| build_pipeline(device, s, &layout, "vs_body", "fs_body"));
+        let core_pipeline = shaders::build_at_startup("bodies.wgsl", shaders, |s| build_pipeline(device, s, &layout, "vs_core", "fs_core"));
+        Bodies { params, view, layout, group, pipeline, core_pipeline, count: 0, cores: 0, phases: Vec::new(), last_time: None }
     }
 
     /// Rebuild the pipeline from the (edited) shader on disk. On any error
     /// the old pipeline stays in use and the error is returned for logging.
     pub fn reload(&mut self, device: &wgpu::Device, shaders: &Shaders) -> Result<(), String> {
-        self.pipeline = build_pipeline(device, shaders, &self.layout)?;
+        let pipeline = build_pipeline(device, shaders, &self.layout, "vs_body", "fs_body")?;
+        self.core_pipeline = build_pipeline(device, shaders, &self.layout, "vs_core", "fs_core")?;
+        self.pipeline = pipeline;
         Ok(())
     }
 
@@ -161,8 +168,11 @@ impl Bodies {
         self.last_time = Some(time);
         let params = pack(bodies, &mut self.phases, dt, aspect);
         self.count = params.count;
+        self.cores = view.core_count as u32;
         if self.count > 0 {
             queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        }
+        if self.count > 0 || self.cores > 0 {
             queue.write_buffer(&self.view, 0, bytemuck::bytes_of(view));
         }
     }
@@ -176,12 +186,27 @@ impl Bodies {
         pass.set_bind_group(0, &self.group, &[]);
         pass.draw(0..6, 0..self.count);
     }
+
+    /// `lattice.core`: draw the black-hole cores, FIRST in the pass (before
+    /// the grid): opaque black discs plus their photon rings. Everything
+    /// drawn after tests itself against the same spheres and skips what lies
+    /// inside or behind one, so only what is in front shows over a core.
+    pub fn draw_cores(&self, pass: &mut wgpu::RenderPass) {
+        if self.cores == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.core_pipeline);
+        pass.set_bind_group(0, &self.group, &[]);
+        pass.draw(0..6, 0..self.cores);
+    }
 }
 
 fn build_pipeline(
     device: &wgpu::Device,
     shaders: &Shaders,
     layout: &wgpu::BindGroupLayout,
+    vs: &str,
+    fs: &str,
 ) -> Result<wgpu::RenderPipeline, String> {
     let source = shaders.load("bodies.wgsl");
     // Same two-step safety net as the particles: CPU check, then error scope.
@@ -208,13 +233,13 @@ fn build_pipeline(
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &module,
-                entry_point: Some("vs_body"),
+                entry_point: Some(vs),
                 buffers: &[],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some("fs_body"),
+                entry_point: Some(fs),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: HDR_FORMAT,
                     blend: Some(wgpu::BlendState { color: blend, alpha: blend }),

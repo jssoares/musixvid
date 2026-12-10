@@ -99,7 +99,7 @@ impl Particles {
             entries: &[
                 params_entry(wgpu::ShaderStages::VERTEX),
                 storage_entry(2, true),
-                uniform_entry(3, wgpu::ShaderStages::VERTEX, std::mem::size_of::<ViewUniform>() as u64),
+                uniform_entry(3, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT, std::mem::size_of::<ViewUniform>() as u64),
                 fluid_params_entry(),
                 buffer_entry(10, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT, true, 16),
             ],
@@ -289,6 +289,8 @@ impl Particles {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        // `lattice.core`: black-hole cores first; the rest skips what they hide.
+        bodies.draw_cores(&mut pass);
         lattice.draw(&mut pass);
         // Bodies after the grid (their shade darkens it), before the particles.
         bodies.draw(&mut pass);

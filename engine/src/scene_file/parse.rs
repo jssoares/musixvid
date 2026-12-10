@@ -845,7 +845,7 @@ fn post(p: &mut Parser, node: Option<&Node>) -> Post {
 fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     let path = "lattice";
     p.entries(node, path);
-    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain", "feed", "thin", "thin_even", "hole_tint", "well_color", "spike_color"]);
+    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain", "feed", "thin", "thin_even", "core", "hole_tint", "well_color", "spike_color"]);
     let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
     let wave = get(node, "wave").unwrap_or(&empty);
     p.check_keys(wave, "lattice.wave", &["amplitude", "speed", "wavelength"]);
@@ -861,7 +861,19 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     {
         p.error(n, "lattice.spacing", "must be greater than 0");
     }
+    let core = get(node, "core");
+    if let Some(c) = core {
+        p.check_keys(c, "lattice.core", &["size", "ring"]);
+    }
+    let core_num = |p: &mut Parser, key: &str, default: f32| match core.and_then(|c| get(c, key)) {
+        Some(n) => p.number(n, &join("lattice.core", key)).max(0.0),
+        None => default,
+    };
+    let core_size = core_num(p, "size", 0.0);
+    let core_ring = core_num(p, "ring", 0.5);
     Lattice {
+        core_size,
+        core_ring,
         spacing,
         // A cool, dim blue: faint by default, it is a background.
         color: get(node, "color").map(|n| p.color(n, "lattice.color")).unwrap_or([0.25, 0.4, 0.8]),

@@ -210,12 +210,20 @@ pub struct ViewUniform {
     /// particle's own w (signalled by 0 here). Otherwise a fixed value, so
     /// every particle gets the size it would have at the target.
     pub size_ref_w: f32,
-    pub _pad: f32,
+    /// `lattice.core`: how many black-hole cores `cores` holds (0 = none).
+    pub core_count: f32,
     /// `world.bend` (the saddle): x = bend / (2 radius) (0 = flat), yz = the
     /// unit axis that bends up (world xy), w unused. Shaders add
     /// x * (a^2 - b^2) to z, (a, b) = offset from the camera along / across yz.
     pub bend: [f32; 4],
+    /// `lattice.core`: two rows per black-hole core: [xyz = centre (already
+    /// bent by `world.bend`), w = radius], [rgb = photon ring colour x
+    /// brightness, w unused]. Every pass tests what it draws against these.
+    pub cores: [[f32; 4]; 2 * MAX_CORES],
 }
+
+/// Most black-hole cores drawn (one per sink the grid sees).
+pub const MAX_CORES: usize = 8;
 
 impl ViewUniform {
     pub fn new(camera: &Camera, depth: &DepthParams, aspect: f32) -> ViewUniform {
@@ -237,13 +245,37 @@ impl ViewUniform {
             fog_density: depth.fog_density,
             proj_scale: proj.y_axis.y,
             size_ref_w,
-            _pad: 0.0,
+            core_count: 0.0,
+            cores: [[0.0; 4]; 2 * MAX_CORES],
             bend: {
                 let k = if depth.bend > 0.0 && depth.bend_radius > 1e-3 { depth.bend / (2.0 * depth.bend_radius) } else { 0.0 };
                 let (s, c) = depth.bend_angle.to_radians().sin_cos();
                 [k, s, c, 0.0]
             },
         }
+    }
+
+    /// Add one black-hole core (`lattice.core`): `centre` in world space
+    /// (unbent), `radius` in scene units, `ring` = photon ring colour x
+    /// brightness. Ignored past `MAX_CORES`.
+    pub fn add_core(&mut self, centre: Vec3, radius: f32, ring: [f32; 3]) {
+        let k = self.core_count as usize;
+        if k >= MAX_CORES || radius <= 0.0 {
+            return;
+        }
+        // `world.bend`, as the shaders' bend(): z rises with the saddle.
+        let mut c = centre;
+        let [b, ax, ay, _] = self.bend;
+        if b != 0.0 {
+            let dx = c.x - self.cam_pos[0];
+            let dy = c.y - self.cam_pos[1];
+            let a = dx * ax + dy * ay;
+            let q = dx * ay - dy * ax;
+            c.z += b * (a * a - q * q);
+        }
+        self.cores[2 * k] = [c.x, c.y, c.z, radius];
+        self.cores[2 * k + 1] = [ring[0], ring[1], ring[2], 0.0];
+        self.core_count = (k + 1) as f32;
     }
 }
 

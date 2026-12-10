@@ -264,7 +264,7 @@ impl Lattice {
             label: Some("lattice layout"),
             entries: &[
                 uniform_entry(0, wgpu::ShaderStages::VERTEX, std::mem::size_of::<LatticeParams>() as u64),
-                uniform_entry(1, wgpu::ShaderStages::VERTEX, std::mem::size_of::<ViewUniform>() as u64),
+                uniform_entry(1, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT, std::mem::size_of::<ViewUniform>() as u64),
             ],
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -385,6 +385,49 @@ pub(crate) fn lattice_params_fields() -> Vec<(&'static str, usize)> {
         ("tint_well", offset_of!(LatticeParams, tint_well)),
         ("tint_spike", offset_of!(LatticeParams, tint_spike)),
     ]
+}
+
+/// `lattice.core`: one solid black sphere per black hole (a sink that pulls
+/// and dents the grid), centred on the bottom of its funnel, its radius
+/// `core.size` x the funnel's depth, so it grows and shrinks with the hole.
+/// The funnel bottom is the same dent the shader works out (every sink's
+/// pull, at this sink's centre). Nothing is added when `core.size` is 0.
+pub fn add_cores(view: &mut ViewUniform, l: Option<&LatticeState>, sinks: &[SinkState]) {
+    let Some(l) = l else { return };
+    if l.core_size <= 0.0 || l.wells == 0.0 {
+        return;
+    }
+    let sinks = &sinks[..sinks.len().min(MAX_SINKS)];
+    let pull = |s: &SinkState| (l.wells * s.strength).clamp(-0.9, 0.9);
+    // Photon ring: a warm white, towards amber.
+    let ring = [1.0, 0.78, 0.5].map(|c| c * l.core_ring);
+    for s in sinks.iter().filter(|s| pull(s) > 0.0) {
+        let (p, r) = (pull(s), s.radius.max(1e-3));
+        let radius = l.core_size * p * r;
+        // The ball rests in the funnel like a marble in a cone: its centre
+        // sits where the funnel wall is as wide as the ball. A grid point at
+        // distance q from the centre is pulled in to q (1 - p g) and down by
+        // p r g (g = exp(-q^2 / r^2)); that only grows with q, so bisect.
+        // (Not the very tip: the lines fade out before they reach it, so a
+        // ball there would sit below the funnel you can see.)
+        let (mut lo, mut hi) = (0.0f32, 3.0 * r);
+        for _ in 0..30 {
+            let q = 0.5 * (lo + hi);
+            if q * (1.0 - p * (-(q * q) / (r * r)).exp()) < radius {
+                lo = q;
+            } else {
+                hi = q;
+            }
+        }
+        let mut z = l.pos.z - p * r * (-(lo * lo) / (r * r)).exp();
+        // The other wells' dents there.
+        for o in sinks.iter().filter(|o| !std::ptr::eq(*o, s)) {
+            let rr = o.radius.max(1e-3);
+            let d = o.pos.truncate() - s.pos.truncate();
+            z -= pull(o) * (-d.length_squared() / (rr * rr)).exp() * rr;
+        }
+        view.add_core(glam::Vec3::new(s.pos.x, s.pos.y, z), radius, ring);
+    }
 }
 
 #[cfg(test)]

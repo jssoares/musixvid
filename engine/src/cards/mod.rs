@@ -290,6 +290,21 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 {
                     ed.mark_field("lattice.hole_tint".into());
                 }
+                // `lattice.core`: the black sphere at the bottom of every black hole.
+                if ui
+                    .add(egui::Slider::new(&mut l.core_size, 0.0..=1.0).text("How big a black hole's dark core is"))
+                    .on_hover_text("a solid black ball at the bottom of every black hole's funnel that hides everything inside and behind it; its radius as a share of the funnel's depth, so it grows with the hole; 0 = off")
+                    .changed()
+                {
+                    ed.mark_field("lattice.core".into());
+                }
+                if ui
+                    .add(egui::Slider::new(&mut l.core_ring, 0.0..=2.0).text("How bright the ring at its edge is"))
+                    .on_hover_text("a thin warm-white ring of light just outside the dark core's edge; 0 = none")
+                    .changed()
+                {
+                    ed.mark_field("lattice.core".into());
+                }
                 ui.horizontal(|ui| {
                     if ui.color_edit_button_rgb(&mut l.well_color).changed() {
                         ed.mark_field("lattice.well_color".into());

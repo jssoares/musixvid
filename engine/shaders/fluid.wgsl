@@ -771,6 +771,7 @@ struct PlaneOut {
     @builtin(position) clip: vec4f,
     @location(0) q: vec2f,  // plane position
     @location(1) to_cam: vec3f,  // world offset to the camera (horizon fade)
+    @location(2) wpos: vec3f,    // bent world position (`lattice.core` test)
 }
 
 // One quad covering the plane. With `world.bend` on, the plane is drawn as
@@ -788,6 +789,7 @@ fn vs_plane(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let world = bend(plane_to_world(out.q));
     out.clip = V.view_proj * vec4f(world, 1.0);
     out.to_cam = V.cam_pos.xyz - world;
+    out.wpos = world;
     return out;
 }
 
@@ -814,7 +816,7 @@ fn look_at(q: vec2f, layer: u32) -> vec4f {
 fn fs_plane(in: PlaneOut) -> @location(0) vec4f {
     let cell = plane_size() / vec2f(n_look());
     let t = look_at(in.q, 1u).x;
-    if (t <= 1e-4) {
+    if (t <= 1e-4 || core_hides(in.wpos)) {
         discard;
     }
     let colour = look_at(in.q, 0u);

@@ -198,12 +198,47 @@ struct View {
     fog_density: f32,
     proj_scale: f32,
     size_ref_w: f32,
-    _pad: f32,
+    core_count: f32,  // `lattice.core`: cores in `cores`
     bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up
+    cores: array<vec4f, 16>,  // `lattice.core`: per core [xyz centre (bent), w radius], [rgb ring, w unused]
 }
 
 @group(0) @binding(0) var<uniform> L: LatticeParams;
 @group(0) @binding(1) var<uniform> V: View;
+
+// `lattice.core`: is the world point `p` (already bent) hidden by a black
+// hole's core? There is no depth buffer, so every pass tests itself against
+// the cores' spheres (V.cores): hidden if the straight line from the camera
+// to `p` enters a sphere before reaching `p`, i.e. `p` lies inside a core or
+// behind it from this camera. Cores are drawn first (bodies.wgsl), so what
+// survives in front of one is simply drawn over its black.
+fn core_hides(p: vec3f) -> bool {
+    let n = u32(V.core_count);
+    if (n == 0u) {
+        return false;
+    }
+    let c = V.cam_pos.xyz;
+    let d = p - c;
+    let a = dot(d, d);
+    for (var k = 0u; k < min(n, 8u); k++) {
+        let s = V.cores[2u * k];
+        let f = c - s.xyz;
+        let cc = dot(f, f) - s.w * s.w;
+        if (cc <= 0.0) {
+            continue; // the camera is inside this core: it hides nothing
+        }
+        let b = dot(f, d);
+        let disc = b * b - a * cc;
+        if (disc <= 0.0) {
+            continue;
+        }
+        let t = (-b - sqrt(disc)) / a; // where the line first enters it
+        if (t > 0.0 && t < 1.0) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // `world.bend`: the whole world drawn on a very big saddle (the curved-world
 // trick). Up towards the camera side (+z) along the axis V.bend.yz, down
@@ -310,6 +345,7 @@ fn terrain_height(t: Terrain, tx: f32, ty: f32) -> f32 {
 struct VOut {
     @builtin(position) clip: vec4f,
     @location(0) color: vec3f,
+    @location(1) wpos: vec3f,  // bent world position (`lattice.core` test)
 }
 
 @vertex
@@ -422,7 +458,8 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
     var out: VOut;
     // Lines are clipped by the GPU in clip space, so no divide-by-w here:
     // that keeps lines that pass behind a perspective camera correct.
-    out.clip = V.view_proj * vec4f(bend(world), 1.0);
+    out.wpos = bend(world);
+    out.clip = V.view_proj * vec4f(out.wpos, 1.0);
 
     // Same exponential depth fog as the particles, as plain dimming: a
     // faint line blended towards the fog colour would just tint the screen.
@@ -696,5 +733,9 @@ fn plane_line(pi: u32, t: f32, t_mid: f32, along: vec2f) -> FineVertex {
 
 @fragment
 fn fs_lattice(in: VOut) -> @location(0) vec4f {
+    // `lattice.core`: lines inside or behind a black hole's core are hidden.
+    if (core_hides(in.wpos)) {
+        discard;
+    }
     return vec4f(in.color, 0.0);
 }

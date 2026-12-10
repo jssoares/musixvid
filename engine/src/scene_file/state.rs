@@ -229,6 +229,10 @@ pub struct LatticeState {
     pub thin: f32,
     /// `lattice.thin_even`: fade by the cell's smaller side, both directions.
     pub thin_even: bool,
+    /// `lattice.core`: black-hole core radius as a share of the funnel depth
+    /// (0 = off) and its photon ring's brightness.
+    pub core_size: f32,
+    pub core_ring: f32,
     /// Hills in the grid under emitters with `bump` (white holes):
     /// [x, y, height, unused]; empty = none.
     pub bumps: Vec<[f32; 4]>,

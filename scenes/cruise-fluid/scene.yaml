@@ -201,10 +201,10 @@ sinks:
     body:
       shape: blob
       size: { from: finale, curve: 1.5, scale: 1.3 }    # 0 = no rim: nothing can merge with it yet
-      # No drawn rim (intensity 0): only the dark ball, ringed by the
-      # matter that swirls into it.
+      # No drawn rim (intensity 0): the body only sets how near other
+      # wells must come to merge; the dark ball is `lattice.core`.
       color: { hue: 0.08, sat: 0.4, value: 1.0, intensity: 0 }
-      sphere: true
+      sphere: false              # its dark ball is now the grid's black-hole core (lattice.core)
       line_width: 0.05
       wobble: 0.04
       wobble_speed: 0.15
@@ -343,6 +343,12 @@ lattice:
   # Judge the fade by the cell, not the line: the lines towards the
   # horizon fade where the lines across do, so far squares fade as one.
   thin_even: true
+  # Every black hole gets a solid black core at the bottom of its funnel
+  # (radius = this share of the funnel's depth, so it grows with the hole,
+  # the finale's supermassive one included): grid, funnel lines, dust and
+  # white-hole spikes inside or behind it are hidden from every angle;
+  # a thin warm photon ring marks its edge.
+  core: { size: 0.4, ring: 0.35 }
   # Colour near the holes, from the particles' own palette: down a black
   # hole's funnel the lines warm towards the disc dust's amber (redshift),
   # up a white hole's spike they cool to the flash's icy white (blueshift).

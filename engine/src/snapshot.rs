@@ -314,7 +314,8 @@ impl Renderer {
                 if let Some(eaten) = self.eaten.poll(device) {
                     self.runtime.add_sink_eaten(&eaten);
                 }
-                let view = ViewUniform::new(&camera_from_state(&state), &depth_from_state(&state), self.aspect);
+                let mut view = ViewUniform::new(&camera_from_state(&state), &depth_from_state(&state), self.aspect);
+                lattice::add_cores(&mut view, state.lattice.as_ref(), &state.sinks);
                 self.bodies.write(queue, &state.bodies, &view, self.aspect, t as f32);
             }
             self.ctx = ctx;
@@ -328,7 +329,8 @@ impl Renderer {
         let state = &self.state;
         let t = self.ctx.t as f32;
         let camera = camera_from_state(state);
-        let view = ViewUniform::new(&camera, &depth_from_state(state), self.aspect);
+        let mut view = ViewUniform::new(&camera, &depth_from_state(state), self.aspect);
+        lattice::add_cores(&mut view, state.lattice.as_ref(), &state.sinks);
         self.particles.write_view(queue, &view);
         let packed = state.lattice.as_ref().map(|l| lattice::pack(l, &state.sinks, &camera, self.aspect, t));
         self.lattice.write(queue, packed.as_ref(), &view);

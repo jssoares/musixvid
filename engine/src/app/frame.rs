@@ -125,7 +125,8 @@ impl Engine {
 
         // 3. record the drawing. A command encoder collects commands; nothing
         // runs on the GPU until the finished buffer is submitted to the queue.
-        let view = ViewUniform::new(&camera, &depth, aspect);
+        let mut view = ViewUniform::new(&camera, &depth, aspect);
+        lattice::add_cores(&mut view, state.lattice.as_ref(), &state.sinks);
         self.particles.write_view(queue, &view);
         let time = self.last_ctx.t as f32;
         let lattice = state.lattice.as_ref().map(|l| lattice::pack(l, &state.sinks, &camera, aspect, time));

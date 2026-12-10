@@ -531,3 +531,27 @@ fn thin_even_saves_and_loads() {
     let (back, _) = parse_scene(&out, "scene.yaml").unwrap();
     assert!(back.lattice.unwrap().thin_even);
 }
+
+/// `lattice.core` (Grid card) is off by default, is added on save as one
+/// map and loads back as set.
+#[test]
+fn core_saves_and_loads() {
+    let text = "lattice:\n  spacing: 0.2\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let l = scene.lattice.as_mut().unwrap();
+    assert_eq!(l.core_size, 0.0);
+    l.core_size = 0.4;
+    l.core_ring = 0.7;
+    let edits = [edit("lattice.core")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let b = back.lattice.unwrap();
+    assert_eq!((b.core_size, b.core_ring), (0.4, 0.7), "{out}");
+    // Changing it again rewrites the same map.
+    let (mut scene2, _) = parse_scene(&out, "scene.yaml").unwrap();
+    scene2.lattice.as_mut().unwrap().core_ring = 0.0;
+    let (out2, _) = save_edits(&out, &scene2, edits.iter()).unwrap();
+    let (back2, _) = parse_scene(&out2, "scene.yaml").unwrap();
+    assert_eq!(back2.lattice.unwrap().core_ring, 0.0, "{out2}");
+}

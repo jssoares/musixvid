@@ -737,6 +737,15 @@ lattice:
   next parallel line, so the lines across the view fade long before the lines towards the
   horizon. `thin_even` fades both by the cell's smaller on-screen side, so the far grid fades
   out as whole squares.
+- **Black-hole cores** (`core: { size, ring }`, plain numbers; default off; Grid card *How big a
+  black hole's dark core is* and *How bright the ring at its edge is*): every sink that pulls
+  (a black hole, with `wells` > 0) gets a solid black sphere resting in its funnel, its
+  radius `size` x the funnel's depth (`wells` x strength, at most 0.9, x radius), so it grows
+  and shrinks with the hole. It hides everything inside and behind it from every angle (grid
+  and funnel lines, white-hole spikes, dust, soft matter, spray); what is in front still draws
+  over it. `ring` (default 0.5, 0 = none) is a thin warm-white photon ring just outside its
+  edge. At most 8 cores. E.g. `core: { size: 0.4, ring: 0.35 }`. Bodies (`body:`) are not
+  hidden by a core.
 - **Colour near holes** (`hole_tint: 0..1`, default 0 = off; plain number): down a well's
   dent the lines warm towards `well_color` (default `"#ffb070"`, the warm dust: a redshift),
   up a white hole's spike (`emitters[].spike`) they cool towards `spike_color` (default

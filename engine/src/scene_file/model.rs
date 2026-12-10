@@ -601,6 +601,13 @@ pub struct Lattice {
     /// lines towards the horizon fade where the lines across do). Off by
     /// default: each line fades by its own gap to the next parallel line.
     pub thin_even: bool,
+    /// `core: { size, ring }`: every black hole (a well that pulls) gets a
+    /// solid black sphere at the bottom of its funnel that hides everything
+    /// inside and behind it. `size` = its radius as a share of the funnel's
+    /// depth (0 = off, the default); `ring` = brightness of the thin photon
+    /// ring at its edge (0 = none).
+    pub core_size: f32,
+    pub core_ring: f32,
     /// Colour shift near holes (`hole_tint:`, 0..1, 0 = off): down a well's
     /// dent the lines turn towards `well_color` (redshift), up a white
     /// hole's spike towards `spike_color` (blueshift). Colour only.
