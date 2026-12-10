@@ -13,7 +13,7 @@ use super::grid::Grid;
 use super::edit::fit_state;
 use super::model::*;
 use super::moves::{MovesNow, MovesState, turn_offset};
-use super::spawn::{SpawnerRun, instance_key};
+use super::spawn::{Grow, SpawnerRun, Swallowed, instance_key};
 use super::state::*;
 use crate::terrain::Land;
 use super::validate::{EntityRef, Names, Plan, validate};
@@ -469,6 +469,22 @@ impl SceneRuntime {
                             st.radius *= kr;
                             st.fade = (1.0 - tau * tau * (3.0 - 2.0 * tau)).max(0.0);
                         }
+                        // `swallow`: a survivor grows by what it swallowed
+                        // (and rings); a swallowed hole shrinks to nothing
+                        // as it is drawn in (`step_wells` moves it).
+                        if sp.swallow > 0.0 {
+                            if !inst.grows.is_empty() {
+                                let (ds, dr, w) = super::spawn::growth(sp, &inst.grows, frame.t);
+                                st.strength = (st.strength + ds) * (1.0 + 0.6 * w);
+                                st.radius = (st.radius + dr) * (1.0 + 0.25 * w);
+                            }
+                            if let Some(sw) = &inst.swallowed {
+                                let e = super::spawn::swallow_ease(sp, sw.t0, frame.t);
+                                st.strength *= 1.0 - e;
+                                st.radius *= 1.0 - 0.7 * e;
+                                st.fade = st.fade.min(1.0 - e);
+                            }
+                        }
                         sinks.push(st);
                         (pos, &mut s.body)
                     }
@@ -508,7 +524,15 @@ impl SceneRuntime {
             }
         }
         // Wells pull on each other and merge where their rims touch.
-        let merges = step_wells(&mut sinks, &mut bodies, &links, well_drift, spawn_runs, frame.dt);
+        // `swallow`: a well without a body uses its visible dark core
+        // (`lattice.core`) as its rim. Cloned so the scene's own values
+        // are evaluated exactly as before.
+        let core = match scene.lattice.as_ref() {
+            Some(l) if l.core_size > 0.0 && scene.spawners.iter().any(|sp| sp.swallow > 0.0) => Some((l.core_size, eval(&mut l.wells.clone(), &cx))),
+            _ => None,
+        };
+        let swallow: Vec<f32> = scene.spawners.iter().map(|sp| sp.swallow).collect();
+        let merges = step_wells(&mut sinks, &mut bodies, &links, well_drift, spawn_runs, Swallow { core, secs: &swallow, t: frame.t }, frame.dt);
 
         // Emitters with `pull` also act as wells, after the real ones.
         dropped += add_pull_sinks(&mut sinks, &emitters);
@@ -901,6 +925,16 @@ fn sink_state(s: &mut Sink, pos: Vec3, cx: &Ctx, key: String) -> SinkState {
     }
 }
 
+/// `swallow` settings for `step_wells`.
+struct Swallow<'a> {
+    /// `lattice.core` size and `lattice.wells`, if the dark cores are on
+    /// and some spawner swallows.
+    core: Option<(f32, f32)>,
+    /// Each spawner's `swallow` (seconds; 0 = off).
+    secs: &'a [f32],
+    t: f64,
+}
+
 /// Which entity a real well came from (see `step_wells`).
 #[derive(Debug, Clone, Copy)]
 enum WellOwner {
@@ -933,6 +967,7 @@ fn step_wells(
     links: &[WellLink; MAX_SINKS],
     well_drift: &mut [Vec3],
     runs: &mut [SpawnerRun],
+    sw: Swallow,
     dt: f32,
 ) -> Vec<(String, String)> {
     let n = sinks.len().min(MAX_SINKS);
@@ -948,8 +983,64 @@ fn step_wells(
         };
         // `s.pos` already has the drift in it; the step wants it apart.
         ws[k] = Well { pos: s.pos - drift, drift, strength: s.strength, rim: s.rim, mass: s.mass, attract: s.attract, merge: s.merge, spawned, gone_into: None };
+        if let WellOwner::Spawned(a, b) = links[k].owner
+            && sw.secs[a] > 0.0
+        {
+            if runs[a].instances[b].swallowed.is_some() {
+                // Already on its way in: out of the game (no pull, no rim).
+                (ws[k].attract, ws[k].merge, ws[k].rim) = (0.0, false, 0.0);
+            } else if let (0.0, Some((size, lw))) = (s.rim, sw.core) {
+                // No body: its horizon is the dark core drawn for it
+                // (as `lattice::add_cores` sizes it).
+                ws[k].rim = size * (lw * s.strength).clamp(0.0, 0.9) * s.radius.max(1e-3);
+            }
+        }
     }
     wells::step(&mut ws[..n], dt);
+    // `swallow`: a new merge of a swallow well does not remove it yet; it
+    // starts being drawn in, and a spawned survivor starts growing.
+    let mut finished = [false; MAX_SINKS];
+    for k in 0..n {
+        let WellOwner::Spawned(a, b) = links[k].owner else { continue };
+        if sw.secs[a] <= 0.0 {
+            continue;
+        }
+        if let Some(into) = ws[k].gone_into {
+            ws[k].gone_into = None;
+            ws[k].mass = sinks[k].mass;
+            if let WellOwner::Spawned(c, d) = links[into].owner {
+                ws[into].mass -= sinks[k].mass;
+                let (rb, rs) = (sinks[into].radius, sinks[k].radius);
+                let g = Grow { t0: sw.t, strength: sinks[k].strength, radius: (rb * rb + rs * rs).sqrt() - rb };
+                runs[c].instances[d].grows.push(g);
+            } else {
+                ws[into].mass -= sinks[k].mass;
+            }
+            runs[a].instances[b].swallowed = Some(Swallowed { t0: sw.t, into: sinks[into].key.clone() });
+            if std::env::var_os("MUSIXVID_LOG_SWALLOW").is_some() {
+                eprintln!("[swallow] t={:.2} {} -> {}", sw.t, sinks[k].key, sinks[into].key);
+            }
+        }
+    }
+    // Wells being swallowed glide from their own path into the survivor's
+    // centre; when done they go (and hand their matter over).
+    for k in 0..n {
+        let WellOwner::Spawned(a, b) = links[k].owner else { continue };
+        let Some(s) = runs[a].instances[b].swallowed.clone() else { continue };
+        let u = ((sw.t - s.t0) / sw.secs[a].max(1e-3) as f64).clamp(0.0, 1.0) as f32;
+        let e = u * u * (3.0 - 2.0 * u);
+        if let Some(j) = (0..n).find(|&j| j != k && sinks[j].key == s.into) {
+            let target = ws[j].at();
+            ws[k].drift += (target - ws[k].at()) * e;
+            if u >= 1.0 {
+                ws[j].mass += sinks[k].mass;
+                ws[k].gone_into = Some(j);
+            }
+        } else if u >= 1.0 {
+            // Its survivor is gone already: it just vanishes, shrunk to nothing.
+            finished[k] = true;
+        }
+    }
 
     let mut merges = Vec::new();
     for k in 0..n {
@@ -958,8 +1049,12 @@ fn step_wells(
             WellOwner::Authored(i) => well_drift[i] = w.drift,
             WellOwner::Spawned(a, b) => {
                 let inst = &mut runs[a].instances[b];
-                inst.drift = w.drift;
-                inst.merged = w.gone_into.is_some();
+                // A swallowed well's glide is not kept as drift (it is
+                // redone from its own path each frame).
+                if inst.swallowed.is_none() {
+                    inst.drift = w.drift;
+                }
+                inst.merged = w.gone_into.is_some() || finished[k];
             }
         }
         sinks[k].pos = w.at();
@@ -974,7 +1069,7 @@ fn step_wells(
     // Remove the merged ones, last first so the earlier indices stay valid
     // (body indices grow with the well index, so the same holds for them).
     for k in (0..n).rev() {
-        if ws[k].gone_into.is_some() {
+        if ws[k].gone_into.is_some() || finished[k] {
             sinks.remove(k);
             if let Some(b) = links[k].body {
                 bodies.remove(b);

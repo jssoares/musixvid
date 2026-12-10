@@ -38,6 +38,55 @@ pub struct Instance {
     pub drift: glam::Vec3,
     /// Swallowed by another well: ends early (dropped on the next advance).
     pub merged: bool,
+    /// `swallow`: being drawn into the well that swallowed it (it shrinks
+    /// on the way and is gone `swallow` seconds after `t0`).
+    pub swallowed: Option<Swallowed>,
+    /// `swallow`: holes this one has swallowed; it grows by each over
+    /// `swallow` seconds, with a ringdown wobble.
+    pub grows: Vec<Grow>,
+}
+
+/// A hole being swallowed (see `Instance::swallowed`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Swallowed {
+    /// When its rim touched the bigger one's.
+    pub t0: f64,
+    /// The survivor's mass key.
+    pub into: String,
+}
+
+/// What a hole gains from one it swallowed (see `Instance::grows`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grow {
+    pub t0: f64,
+    /// Pull added (the swallowed hole's, when they touched).
+    pub strength: f32,
+    /// Reach added, so the areas add up: sqrt(r1^2 + r2^2) - r1.
+    pub radius: f32,
+}
+
+/// `swallow`: how far (0..1, smooth) a swallow that started at `t0` is.
+pub fn swallow_ease(sp: &Spawner, t0: f64, t: f64) -> f32 {
+    let u = (((t - t0) / sp.swallow.max(1e-3) as f64) as f32).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// `swallow`: a survivor's (pull added, reach added, wobble) at `t` from its
+/// swallows: each gain eases in over `swallow` seconds, and each merge
+/// rings it like a struck bell (`ringdown` x `ring_freq`, or a gentle
+/// default), starting from zero so nothing jumps.
+pub fn growth(sp: &Spawner, grows: &[Grow], t: f64) -> (f32, f32, f32) {
+    let (ring, freq) = if sp.ringdown > 0.0 { (sp.ringdown, sp.ring_freq.max(0.5)) } else { (0.3, 1.0) };
+    let mut out = (0.0, 0.0, 0.0);
+    for g in grows.iter().filter(|g| t >= g.t0) {
+        let e = swallow_ease(sp, g.t0, t);
+        let s = (t - g.t0) as f32;
+        out.0 += g.strength * e;
+        out.1 += g.radius * e;
+        out.2 += ring * (std::f32::consts::TAU * freq * s).sin() * (-1.5 * s / sp.swallow.max(1e-3)).exp();
+    }
+    out.2 = out.2.clamp(-1.0, 1.0);
+    out
 }
 
 /// The running state of one spawner.
@@ -132,7 +181,7 @@ impl SpawnerRun {
             self.instances.remove(0);
         }
         self.last_spawn = Some(te);
-        self.instances.push(Instance { spawn_t: ts, event_t: te, index, strength, entity: None, key: None, drift: glam::Vec3::ZERO, merged: false });
+        self.instances.push(Instance { spawn_t: ts, event_t: te, index, strength, entity: None, key: None, drift: glam::Vec3::ZERO, merged: false, swallowed: None, grows: Vec::new() });
     }
 
     /// The per-instance source values for `inst` at time `t`.
@@ -376,6 +425,23 @@ mod tests {
 
     /// `fade_out`: a dying hole starts whole, ends at nothing, never jumps
     /// between frames, and a weak one does not wobble.
+    #[test]
+    fn swallow_grows_smoothly_and_rings() {
+        let sp = Spawner { swallow: 1.5, ringdown: 0.45, ring_freq: 0.9, ..white("") };
+        let g = [Grow { t0: 10.0, strength: 0.4, radius: 0.2 }];
+        assert_eq!(growth(&sp, &g, 9.0), (0.0, 0.0, 0.0));
+        assert_eq!(growth(&sp, &g, 10.0), (0.0, 0.0, 0.0));
+        let (ds, dr, _) = growth(&sp, &g, 11.5);
+        assert!((ds - 0.4).abs() < 1e-6 && (dr - 0.2).abs() < 1e-6);
+        // No jumps frame to frame (120 Hz), and the wobble dies away.
+        for k in 1..1200 {
+            let (a, b) = (growth(&sp, &g, 10.0 + k as f64 / 120.0), growth(&sp, &g, 10.0 + (k - 1) as f64 / 120.0));
+            assert!((a.0 - b.0).abs() < 0.01 && (a.2 - b.2).abs() < 0.03, "{k}");
+        }
+        assert!(growth(&sp, &g, 20.0).2.abs() < 0.001);
+        assert!((swallow_ease(&sp, 10.0, 10.75) - 0.5).abs() < 1e-6);
+    }
+
     #[test]
     fn death_shape_is_smooth() {
         let sp = Spawner { fade_out: 5.0, ringdown: 1.0, ring_freq: 1.0, ..white("") };

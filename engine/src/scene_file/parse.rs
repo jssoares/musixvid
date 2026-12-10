@@ -92,7 +92,7 @@ fn check_emitter_matter(p: &mut Parser, root: &Node, scene: &Scene) {
 /// without an `id` (instances are named after the spawner).
 fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
     p.entries(node, path);
-    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "lead", "make", "template", "store", "drain", "wander", "reach", "formation", "fade_out", "ringdown", "ring_freq"]);
+    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "lead", "make", "template", "store", "drain", "wander", "reach", "formation", "fade_out", "ringdown", "ring_freq", "swallow"]);
     let id = id(p, node, path);
     let on = match get(node, "on").map(|n| p.text(n, &join(path, "on"))) {
         Some(s) if s == "beat" => SpawnOn::Beat,
@@ -164,6 +164,7 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
     let fade_out = num0(p, "fade_out");
     let ringdown = num0(p, "ringdown").min(1.0);
     let ring_freq = num0(p, "ring_freq");
+    let swallow = num0(p, "swallow");
     let drain = get(node, "drain").map(|n| {
         let dp = join(path, "drain");
         let input = p.value(n, &dp);
@@ -204,7 +205,7 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
         }
         crate::scene_file::model::Formation { shapes, hold, size, count, faint, off_centre, speed, scatter, charge, leak, release, spread }
     });
-    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, store, drain, wander, reach, formation, fade_out, ringdown, ring_freq, line: node.line }
+    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, store, drain, wander, reach, formation, fade_out, ringdown, ring_freq, swallow, line: node.line }
 }
 
 /// Parse a list of entities (`emitters:` etc.) with a size limit.

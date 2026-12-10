@@ -393,7 +393,8 @@ All three are opt-in per sink and also work in `spawners[].template`.
   so authored motion (e.g. spawned wells gliding down their lanes) still works. It starts
   from zero when a spawned well appears and after a backwards seek.
 - **`merge: true`**: event horizons never overlap. The horizon is the visible rim, i.e. the
-  `body` size (a sink without a body has no horizon and never merges). When two rims touch
+  `body` size (a sink without a body has no horizon and never merges, unless its spawner
+  has `swallow`: then its dark core is the horizon, see "Black holes swallowing smaller ones"). When two rims touch
   and either well has `merge`:
   - a **spawned** well is swallowed: the bigger rim (then the larger mass) survives and takes
     the smaller one's held particles and mass (summed); the swallowed instance ends early. An
@@ -561,6 +562,34 @@ with any `make`, though they are meant for emitters. "+ Add > White hole" makes 
   spawned wells and swirls.
 - On the spawner card: "How much matter it holds", "How fast it wanders",
   "How far it wanders"; the emitter's hill is "Hill in the grid under it".
+
+### Black holes swallowing smaller ones (`swallow`)
+
+Spawned wells with `merge: true` normally merge only where their `body` rims
+touch, and vanish at once. With `swallow` (seconds, default 0 = off) on the
+spawner, black holes swallow smaller ones they touch, smoothly:
+
+```yaml
+spawners:
+  - id: wells
+    swallow: 1.5     # seconds a swallow takes (card: "How long a black hole takes to swallow a smaller one it touches")
+    make: sink
+    template: { merge: true, attract: 0.001, ... }
+```
+
+- Horizon: a well without a body uses its visible dark core (`lattice.core`:
+  `core.size` x clamp(`lattice.wells` x strength, 0, 0.9) x radius) as its rim.
+  When rims touch, the bigger rim survives (as for `merge`).
+- The swallowed hole is drawn from its own path into the survivor's centre
+  over `swallow` seconds (smoothstep), its pull (funnel, core, squeeze)
+  falling to nothing and its reach to 30 %; then it is gone and its matter and
+  mass are handed over. It takes no further part in pulls or merges.
+- A spawned survivor grows over the same time by the swallowed hole's pull
+  (added) and reach (areas added: sqrt(r1^2 + r2^2)), and rings like a struck
+  bell: pull x (1 + 0.6 w), reach x (1 + 0.25 w), w = `ringdown` x sin(2 pi
+  `ring_freq` t) x exp(-1.5 t / `swallow`) (`ringdown` 0: a gentle 0.3 at 1 /s).
+  An authored survivor does not grow this way (its `mass` still does).
+- Merge times are printed with `MUSIXVID_LOG_SWALLOW=1`.
 
 ### Black holes dying away (`fade_out`, `ringdown`, `ring_freq`)
 

@@ -968,6 +968,11 @@ pub struct Spawner {
     pub ringdown: f32,
     /// ...this many per second.
     pub ring_freq: f32,
+    /// Black holes swallowing smaller ones (sink spawners with `merge`;
+    /// 0 = off): seconds a swallowed hole takes to be drawn into the
+    /// survivor while shrinking, and the survivor to grow. When on, a well
+    /// without a body uses its visible dark core (`lattice.core`) as its rim.
+    pub swallow: f32,
     pub line: usize,
 }
 

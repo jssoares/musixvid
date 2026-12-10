@@ -225,6 +225,10 @@ spawners:
     fade_out: 5
     ringdown: 0.45
     ring_freq: 0.9
+    # Swallowing: when two holes' dark cores touch, the bigger one draws
+    # the smaller into its centre over 1.5 s (it shrinks away on the way)
+    # and grows by it, ringing like a struck bell (`ringdown`).
+    swallow: 1.5
     make: sink
     template:
       # x: a random lane per well. Speed: 3.36 units per 7 bars, matching the grid.
@@ -233,7 +237,7 @@ spawners:
       # No body, no disc: the well is only a dent in the grid plus the
       # matter it drinks and swirls. Wells drift slowly towards each other
       # and merge; in the finale they fall into `supermassive`.
-      attract: { sum: [0.006, { from: finale, scale: 0.08 }] }
+      attract: { sum: [0.001, { from: finale, scale: 0.08 }] }
       merge: true
       # Pull: the hit's strength (curve 2: most wells small, strong hits
       # big). A third of cruise's pull, with 3x `lattice.wells` and

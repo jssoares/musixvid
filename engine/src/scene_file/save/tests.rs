@@ -597,3 +597,22 @@ fn fade_out_saves_and_loads() {
     crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[wells]").unwrap();
     assert_eq!(back.spawners, orig.spawners);
 }
+
+/// Black holes swallowing smaller ones (`swallow`) edited on the spawner
+/// card is saved and Reset brings it back; a spawner without it gets no line.
+#[test]
+fn swallow_saves_and_loads() {
+    let text = "spawners:\n  - id: wells\n    on: bass\n    life: 2bars\n    make: sink\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n      merge: true\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    assert_eq!(scene.spawners[0].swallow, 0.0);
+    let (same, _) = save_scene_text(text, &scene, &[], &[]).unwrap();
+    assert_eq!(same, text);
+    scene.spawners[0].swallow = 1.5;
+    let (out, skipped) = save_scene_text(text, &scene, &[edit("spawners[0].swallow")], &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.spawners[0].swallow, 1.5, "{out}");
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[wells]").unwrap();
+    assert_eq!(back.spawners, orig.spawners);
+}

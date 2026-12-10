@@ -525,6 +525,7 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
                 ("spawners", "fade_out") => Y::Num(scene.spawners.get(i)?.fade_out),
                 ("spawners", "ringdown") => Y::Num(scene.spawners.get(i)?.ringdown),
                 ("spawners", "ring_freq") => Y::Num(scene.spawners.get(i)?.ring_freq),
+                ("spawners", "swallow") => Y::Num(scene.spawners.get(i)?.swallow),
                 ("spawners", "formation.hold") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.hold),
                 ("spawners", "formation.size") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.size),
                 ("spawners", "formation.count") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.count),
