@@ -172,7 +172,7 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
     });
     let formation = get(node, "formation").map(|n| {
         let fp = join(path, "formation");
-        p.check_keys(n, &fp, &["shapes", "hold", "size", "count", "faint", "off_centre", "speed", "scatter"]);
+        p.check_keys(n, &fp, &["shapes", "hold", "size", "count", "faint", "off_centre", "speed", "scatter", "charge", "leak", "release", "spread"]);
         if !matches!(template, Template::Emitter(_)) {
             p.error(n, &fp, "`formation` needs `make: emitter`");
         }
@@ -181,6 +181,8 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
         let (hold, size, count) = (num("hold", d.hold, 0.0, 16.0), num("size", d.size, 0.01, 4.0), num("count", d.count, 1.0, 5000.0));
         let (faint, off_centre) = (num("faint", d.faint, 0.0, 1.0), num("off_centre", d.off_centre, 0.0, 1.0));
         let (speed, scatter) = (num("speed", d.speed, 0.0, 10.0), num("scatter", d.scatter, 0.0, 2.0));
+        let (charge, leak) = (num("charge", d.charge, 0.0, 100.0), num("leak", d.leak, 0.0, 100.0));
+        let (release, spread) = (num("release", d.release, 0.01, 1000.0), num("spread", d.spread, 0.0, 80.0));
         let mut shapes = Vec::new();
         if let Some(sn) = get(n, "shapes") {
             if let Kind::Seq(items) = &sn.kind {
@@ -196,7 +198,7 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
                 p.error(sn, &join(&fp, "shapes"), "expected a list of shape names");
             }
         }
-        crate::scene_file::model::Formation { shapes, hold, size, count, faint, off_centre, speed, scatter }
+        crate::scene_file::model::Formation { shapes, hold, size, count, faint, off_centre, speed, scatter, charge, leak, release, spread }
     });
     Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, store, drain, wander, reach, formation, line: node.line }
 }

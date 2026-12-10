@@ -965,12 +965,24 @@ pub struct Formation {
     pub off_centre: f32,
     /// Forward speed (scene units per second).
     pub speed: f32,
-    /// Speed of the pieces when it breaks up.
+    /// How fast its specks drift apart while it holds (it diffuses
+    /// into dust gradually, no sudden break).
     pub scatter: f32,
+    /// Build-up per hit (times the hit's strength); 0 = every hit throws
+    /// a shape. Above 0, hits only fill a store, and one shape leaves
+    /// when the store reaches `release` (the store then empties).
+    pub charge: f32,
+    /// How much of the store leaks away per second.
+    pub leak: f32,
+    /// The store level that releases a shape.
+    pub release: f32,
+    /// Cone half-angle (degrees) of the directions shapes leave in
+    /// (0 = straight ahead and a little down).
+    pub spread: f32,
 }
 
 impl Default for Formation {
     fn default() -> Self {
-        Formation { shapes: Vec::new(), hold: 1.0, size: 0.5, count: 800.0, faint: 0.6, off_centre: 0.5, speed: 1.0, scatter: 0.08 }
+        Formation { shapes: Vec::new(), hold: 1.0, size: 0.5, count: 800.0, faint: 0.6, off_centre: 0.5, speed: 1.0, scatter: 0.08, charge: 0.0, leak: 0.1, release: 3.0, spread: 0.0 }
     }
 }

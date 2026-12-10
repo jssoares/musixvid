@@ -739,7 +739,11 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
             ("faint", "How faint the shapes are", &mut f.faint, 0.0, 1.0),
             ("off_centre", "How far off-centre shapes leave", &mut f.off_centre, 0.0, 1.0),
             ("speed", "How fast shapes fly away", &mut f.speed, 0.0, 4.0),
-            ("scatter", "How hard shapes burst apart", &mut f.scatter, 0.0, 0.5),
+            ("scatter", "How fast shapes melt into dust", &mut f.scatter, 0.0, 0.5),
+            ("charge", "How much each synth hit builds up (0 = every hit makes a shape)", &mut f.charge, 0.0, 2.0),
+            ("release", "How much synth builds up before the drive releases a shape", &mut f.release, 0.1, 20.0),
+            ("leak", "How fast the build-up leaks away (per second)", &mut f.leak, 0.0, 2.0),
+            ("spread", "How widely shapes scatter in direction (degrees)", &mut f.spread, 0.0, 80.0),
         ] {
             if ui.add(egui::Slider::new(v, lo..=hi).text(label)).changed() {
                 ed.mark_field(format!("{p}.formation.{key}"));

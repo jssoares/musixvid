@@ -189,6 +189,8 @@ pub struct FormationBurst {
     pub hold_s: f32,
     pub speed: f32,
     pub scatter: f32,
+    /// Cone half-angle (degrees) of its flight direction around the view.
+    pub spread: f32,
     /// Linear rgb * intensity, already faint.
     pub color: [f32; 3],
     pub point_size: f32,
@@ -235,7 +237,15 @@ pub fn build(b: &FormationBurst, cam: &crate::scene_file::CameraState, aspect: f
     let centre = cam.pos + fwd * START + right * b.screen[0] * half_h * aspect + up * b.screen[1] * half_h;
     let scale = b.size * half_h;
     // Forward, and gently down towards the grid.
-    let vel = (fwd - world_up * 0.2).normalize_or(fwd) * b.speed;
+    let mut dir = fwd;
+    if b.spread > 0.0 {
+        // A seeded direction in a cone around the view: left, right, up,
+        // down, diagonals; never back towards the camera (spread <= 80).
+        let off = b.spread.min(80.0).to_radians() * rng.next().sqrt();
+        let az = rng.next() * std::f32::consts::TAU;
+        dir = fwd * off.cos() + (right * az.cos() + up * az.sin()) * off.sin();
+    }
+    let vel = (dir - world_up * 0.2).normalize_or(dir) * b.speed;
     // A slow tumble: a common spin, as velocities (small over one hold).
     let axis = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec3::Y);
     let spin = axis * rng.range(0.3, 0.7);
@@ -243,7 +253,9 @@ pub fn build(b: &FormationBurst, cam: &crate::scene_file::CameraState, aspect: f
     (0..b.count)
         .map(|_| {
             let local = tilt * point(&b.shape, &mut rng) * scale;
-            let off = right * local.x + up * local.y - fwd * local.z;
+            // A slight per-speck blur, so it is soft from the start.
+            let blur = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * (0.04 * scale);
+            let off = right * local.x + up * local.y - fwd * local.z + blur;
             let v = vel + spin.cross(off);
             let life = rng.range(b.life[0].max(0.05), b.life[1].max(0.05));
             let m = matter.round() as u32;

@@ -496,6 +496,18 @@ fn formation_saves_and_loads() {
     let (again, _) = parse_scene(&out, "scene.yaml").unwrap();
     let g = again.spawners[0].formation.as_ref().unwrap();
     assert_eq!((g.hold, g.faint, g.size), (1.5, 0.8, 0.5));
+    assert_eq!((g.charge, g.leak, g.release, g.spread), (0.0, 0.1, 3.0, 0.0));
+    // The build-up and direction keys: added on Save, read back.
+    let mut scene = again;
+    let f = scene.spawners[0].formation.as_mut().unwrap();
+    (f.charge, f.leak, f.release, f.spread) = (1.0, 0.5, 35.0, 40.0);
+    let keys = ["charge", "leak", "release", "spread"].map(|k| format!("spawners[0].formation.{k}"));
+    let dirty: Vec<EditOrigin> = keys.iter().map(|k| edit(k.as_str())).collect();
+    let (out2, skipped) = save_scene_text(&out, &scene, &dirty, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (again, _) = parse_scene(&out2, "scene.yaml").unwrap();
+    let g = again.spawners[0].formation.as_ref().unwrap();
+    assert_eq!((g.charge, g.leak, g.release, g.spread, g.hold), (1.0, 0.5, 35.0, 40.0, 1.5));
     let plain = "spawners:\n  - id: s\n    on: beat\n    life: 1bar\n    make: vortex\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n";
     let (scene, _) = parse_scene(plain, "scene.yaml").unwrap();
     assert!(scene.spawners[0].formation.is_none());

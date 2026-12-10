@@ -59,6 +59,17 @@ pub struct SpawnerRun {
 impl SpawnerRun {
     pub fn new(sp: &Spawner, mut triggers: Vec<(f64, f32)>) -> SpawnerRun {
         triggers.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some(f) = &sp.formation
+            && f.charge > 0.0
+        {
+            let hits = triggers.iter().filter(|t| t.1 >= sp.threshold).count();
+            triggers = build_up(&triggers, sp.threshold, f);
+            // MUSIXVID_RELEASES=1: print when the drive releases (for tuning).
+            if std::env::var_os("MUSIXVID_RELEASES").is_some() {
+                let at: Vec<String> = triggers.iter().map(|t| format!("{:.2}s@{:.2}", t.0, t.1)).collect();
+                eprintln!("formation {}: {hits} hits -> {} releases: {}", sp.id, triggers.len(), at.join(" "));
+            }
+        }
         // FNV-1a: a tiny stable string hash (std's hasher may change between versions).
         let id_hash = sp.id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
         SpawnerRun { triggers, next: 0, last_t: f64::NEG_INFINITY, last_spawn: None, id_hash, instances: Vec::new() }
@@ -155,6 +166,31 @@ impl SpawnerRun {
 
 /// Share of the spawner's `store` an instance born at `spawn_t` still holds
 /// at `t` (1 full .. 0 empty; always 1 without a store).
+/// `formation.charge`: hits (at or above `threshold`) fill a store by
+/// `charge * strength`; it leaks `leak` per second; when it reaches
+/// `release`, one release fires at that hit and the store empties. The
+/// release's strength grows with how far the store overshot. Pure over
+/// the trigger list, so live, `--snapshot` and `--video` agree.
+pub fn build_up(triggers: &[(f64, f32)], threshold: f32, f: &super::model::Formation) -> Vec<(f64, f32)> {
+    let (mut store, mut last, mut out) = (0.0f32, f64::NEG_INFINITY, Vec::new());
+    for &(t, s) in triggers {
+        if s < threshold {
+            continue;
+        }
+        if last.is_finite() {
+            store = (store - f.leak * (t - last) as f32).max(0.0);
+        }
+        last = t;
+        store += f.charge * s;
+        if store >= f.release {
+            let over = store / f.release - 1.0;
+            out.push((t, (0.4 + 0.3 * s + 1.5 * over).clamp(threshold.max(0.3), 1.0)));
+            store = 0.0;
+        }
+    }
+    out
+}
+
 pub fn store_left(sp: &Spawner, spawn_t: f64, t: f64) -> f32 {
     if sp.store <= 0.0 {
         return 1.0;
@@ -253,6 +289,20 @@ mod tests {
         plain.wander = 0.0;
         let inst = &run_one(&plain).instances[0];
         assert_eq!(SpawnerRun::new(&plain, vec![]).roam(&plain, inst, 30.0), glam::Vec3::ZERO);
+    }
+
+    #[test]
+    fn build_up_releases_only_past_the_threshold_and_leaks() {
+        let f = crate::scene_file::model::Formation { charge: 1.0, leak: 0.5, release: 3.0, ..Default::default() };
+        // Quick full hits: three minus the leak fall just short, the fourth
+        // releases; the store then starts again from empty.
+        let quick: Vec<(f64, f32)> = (0..6).map(|i| (i as f64 * 0.1, 1.0)).collect();
+        let out = build_up(&quick, 0.2, &f);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, quick[3].0);
+        // Sparse hits leak away before they add up; weak ones don't count.
+        let sparse: Vec<(f64, f32)> = (0..20).map(|i| (i as f64 * 3.0, if i % 2 == 0 { 1.0 } else { 0.1 })).collect();
+        assert!(build_up(&sparse, 0.2, &f).is_empty());
     }
 
     fn run_one(sp: &Spawner) -> SpawnerRun {

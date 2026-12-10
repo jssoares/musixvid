@@ -252,17 +252,23 @@ spawners:
     when_full: replace
     life: 2bars
     formation:
-      hold: 1          # beats it holds together
-      size: 0.8        # on screen, at full strength (1 = picture height)
-      count: 1200      # specks at full strength
-      faint: 0.7       # 0 = full template brightness, 1 = invisible
-      off_centre: 0.55 # how far from the middle figures start
-      speed: 1.2       # forward, scene units per second
-      scatter: 0.06    # the break-up kick
+      hold: 3          # beats it takes to melt into dust
+      size: 0.6        # on screen, at full strength (1 = picture height)
+      count: 500       # specks at full strength
+      faint: 0.8       # 0 = full template brightness, 1 = invisible
+      off_centre: 0.5  # how far from the middle figures start
+      speed: 0.8       # scene units per second, away from the lens
+      scatter: 0.12    # how fast the specks drift apart while it melts
+      spread: 35       # degrees off straight ahead it may leave in
+      charge: 1        # each synth hit adds this x its strength...
+      leak: 0.5        # ...the store leaks this much per second...
+      release: 35      # ...and at this much one shape leaves (store empties)
     make: emitter
     template:
       pos: [0, 0, 0]   # unused: figures start at the camera
       rate: 0          # the figure is the only matter it makes
+      color: "#fff0d8"  # warm white: blends into the blue dust through grey, never mauve
+      size: 0.6
       matter: dust
       life: [4, 6]
 

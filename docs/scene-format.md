@@ -560,9 +560,20 @@ with any `make`, though they are meant for emitters. "+ Add > White hole" makes 
 An emitter spawner with a `formation:` block throws out a faint figure of
 particles on each event: an improbable shape, picked at random per hit. The
 figure starts just in front of the camera lens (a little off the middle, big
-on screen), flies forward and gently down, holding its form (with a slow
-tumble) for `hold` beats, then each particle gets a small random kick and it
-falls apart into ordinary matter. Off when absent.
+on screen), flies away and gently down (straight ahead, or in a seeded
+direction within `spread` degrees of it), and over `hold` beats melts into
+ordinary matter: each speck drifts off along its own direction, ever faster,
+so the shape is soft from the start and diffuses with no moment of breaking.
+While held it has its own (template) colour, turning into its matter's look
+as it melts, and it gets no doppler shift (a blue grain half-turned amber
+reads mauve). Off when absent.
+
+With `charge` above 0 the drive builds up instead of firing on every hit:
+each hit at or above `threshold` adds `charge` x its strength to a store,
+the store leaks `leak` per second, and when it reaches `release` one shape
+leaves (sized and brightened by how far the store overshot) and the store
+empties. Worked out from the event list, so live, `--snapshot` and `--video`
+release at the same times. `MUSIXVID_RELEASES=1` prints the release times.
 
 ```yaml
 spawners:
@@ -579,7 +590,11 @@ spawners:
       faint: 0.6       # 0 = the template's full brightness .. 1 = invisible (default 0.6)
       off_centre: 0.5  # how far from the middle it starts, 0 centre .. 1 edge (default 0.5)
       speed: 1.0       # forward speed, scene units per second (default 1)
-      scatter: 0.08    # speed of the break-up kick (default 0.08)
+      scatter: 0.08    # how fast specks drift apart while it melts (default 0.08)
+      spread: 0        # cone half-angle (degrees, up to 80) of flight directions (default 0)
+      charge: 0        # build-up per hit x strength; 0 = every hit throws a shape (default 0)
+      leak: 0.1        # build-up lost per second (default 0.1)
+      release: 3       # build-up that releases one shape (default 3)
     make: emitter
     template:
       pos: [0, 0, 0]   # unused
@@ -590,14 +605,17 @@ spawners:
 - The hit's strength sets the size (60-100 %), the count (35-100 %) and the
   brightness (40-100 %). Everything is seeded by the hit, so `--snapshot` and
   `--video` renders show the same figures every time.
-- The CPU writes the figure straight into the particle buffer; a held particle
-  ignores every force (it flies in a straight line), so the shape stays crisp.
+- The CPU writes the figure straight into the particle buffer (with a slight
+  per-speck blur); a held particle ignores every force but its own drift.
 - Needs `make: emitter`. Only the template's colour, size, life, shape,
   weight, `grounded` and `matter` are used.
 - On the spawner card: "How long a shape holds together (beats)", "How big
   shapes are on screen", "How many specks make a shape", "How faint the shapes
-  are", "How far off-centre shapes leave", "How fast shapes fly away", "How
-  hard shapes burst apart". Saved on Save; Reset restores the spawner.
+  are", "How far off-centre shapes leave", "How fast shapes fly away", "How fast
+  shapes melt into dust", "How much each synth hit builds up (0 = every hit
+  makes a shape)", "How much synth builds up before the drive releases a
+  shape", "How fast the build-up leaks away (per second)", "How widely shapes
+  scatter in direction (degrees)". Saved on Save; Reset restores the spawner.
 
 ## Fields (global motion)
 

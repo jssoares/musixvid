@@ -983,6 +983,7 @@ fn formation_burst(f: &super::model::Formation, e: &EmitterState, iv: &super::ev
         hold_s: (grid.time_at_beat(b + f.hold as f64) - t).max(0.0) as f32,
         speed: f.speed,
         scatter: f.scatter,
+        spread: f.spread,
         color: rgb.map(|c| c * bright),
         point_size: e.size.max(0.0),
         life: e.life,

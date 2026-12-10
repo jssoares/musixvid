@@ -18,7 +18,8 @@ struct Particle {
     matter: u32,    // matter state + the one before (see matter_state in fluid.wgsl)
     age: f32,       // seconds in its current matter state
     hold: vec2f,    // `formation:` figures (src/formation.rs): x = seconds left holding
-                    // its form (0 = a normal particle), y = speed of the break-up kick
+                    // its form (0 = a normal particle), y = how fast it diffuses
+                    // (-1 after the hold: was a figure; age counts the hold)
 }
 
 // Slot counts. Must equal MAX_EMITTERS / MAX_SINKS / MAX_VORTICES in
@@ -314,8 +315,13 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
     }
 
     if (p.hold.x > 0.0) {
-        // A `formation:` figure holding its form: a straight line, no forces.
+        // A `formation:` figure: no forces, but each speck drifts off along
+        // its own fixed direction, ever faster, so the figure melts into
+        // dust smoothly over the hold (no moment of breaking).
         p.hold.x -= dt;
+        p.age += dt;
+        let away = random_dir(fract(p.seed * 91.7), fract(p.seed * 37.3)) * (0.3 + 0.7 * fract(p.seed * 13.7));
+        p.vel += away * p.hold.y * 4.0 * dt;
         if (p.hold.x > 0.0) {
             p.motion = p.vel;
             p.pos += p.vel * dt;
@@ -323,10 +329,9 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
             particles_rw[i] = p;
             return;
         }
-        // Time's up: keep a little of the flight, add a small random kick,
-        // and from here on it's ordinary matter.
-        p.hold.x = 0.0;
-        p.vel = p.vel * 0.3 + random_dir(rand(i, P.frame_seed + 11.0), rand(i, P.frame_seed + 12.0)) * p.hold.y;
+        // Time's up: it keeps its drift and from here on it's ordinary matter.
+        p.hold = vec2f(0.0, -1.0);
+        p.age = 0.0;
     }
 
     if (p.sink > 0u) {
@@ -555,9 +560,21 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
         // The state's `stretch`: how long its dots are drawn along the motion.
         stretch = state_slot(matter_state(p.matter)).more.y;
     }
+    if (p.hold.x > 0.0) {
+        // A `formation:` figure: its own faint colour, turning into its
+        // matter's look as it melts (age = seconds held so far).
+        let k = smoothstep(0.0, 1.0, p.age / (p.age + p.hold.x));
+        base_color = mix(vec3f(rg, b_size.x), base_color, k);
+    }
     var shade_gain = 1.0;
     if (matter_state(p.matter) > 0u && any(F.shade.xzw > vec3f(0.0))) {
-        let sh = shade_matter(p, base_color);
+        var q = p;
+        if (p.hold.x > 0.0 || p.hold.y < 0.0) {
+            // Figures fly away fast: no doppler for them (a blue speck half
+            // turned amber reads mauve), so they stay in the palette.
+            q.motion = F.axis_u.xyz * F.wind.x + F.axis_v.xyz * F.wind.y;
+        }
+        let sh = shade_matter(q, base_color);
         base_color = sh.rgb;
         shade_gain = sh.w;
     }
