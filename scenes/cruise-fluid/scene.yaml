@@ -128,10 +128,10 @@ fluid:
   # Galaxies: inside a strong black hole's disc the matter keeps most of
   # its sideways speed and circles instead of falling straight in, and a
   # slow two-armed spiral pattern (one turn in 40 s) herds it into arms.
-  keep_swirl: 0.7               # share of the inward fall it loses near the hole
-  swirl_size: 2.5               # disc radius: 2.5 x hole radius x sqrt(strength)
+  keep_swirl: 0.9               # share of the inward fall it loses near the hole
+  swirl_size: 4.0               # disc radius: 4 x hole radius x sqrt(strength)
   arms: 2
-  arm_strength: 0.2             # units per second: a gentle herding, never a fling
+  arm_strength: 1.5             # units per second x hole strength (0.2-0.7 here): herds the disc into arms
   arm_wind: 2.5                 # how tightly the arms wind
   arm_speed: 1.5                # turns per minute
 
@@ -154,10 +154,10 @@ matter:
       soft: 0.3             # soft grains that blur into a cloud, not hard dots
       size: 3.5             # big: a few grains already read as a mass
       stretch: 0            # round grains: no thin ribbons along the orbit
-      gather: 0.5           # only a gentle pull (more makes hot lumps that wander off the wells)
-      churn: 0.3            # its own slow eddies tear the orbit into a cloud...
+      gather: 0.1           # only a faint pull (more makes hot lumps that orbit as blobs instead of a disc)
+      churn: 0.2            # its own slow eddies tear the orbit into a cloud...
       churn_size: 0.2
-      wander: 0.12          # ...and spread it out into a thick, fuzzy band
+      wander: 0.06          # ...and spread it out into a thick, fuzzy band
       carry: 0.9
       drag: 3.0             # mostly rides the flow: it circles with the swirl
     - id: light             # right at the centre, or a drum flare: a flash, then gone
@@ -188,10 +188,40 @@ matter:
     # The drums: each hit lets a little of the disc flare up.
     - { from: disc, to: light, when: always, chance: { hits: drums, envelope: [0.0, 0.15], range: [0, 0.15] } }
 
-emitters: []
+emitters:
   # No ship trail: we ARE the ship (the camera).
-  # (No fixed dust sources: the dust comes from the white holes, see
-  # spawner `white-holes`.)
+  # Galaxy nurseries: three faint dust sources far ahead in the fog, one
+  # over each band of lanes the black holes are born in (x -1.6 .. 1.6).
+  # The dust drifts in with the grid, so every hole travels inside a cloud
+  # of matter from its birth and has something to swirl into a galaxy
+  # (the white holes below add bright sprays on top when the highs are up).
+  - id: nursery-left
+    pos: [-1.2, 4.4, 0]
+    rate: { from: level, range: [1500, 3000] }
+    spread: 360
+    speed: [0.1, 1.6]
+    life: [16, 22]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-mid
+    pos: [0, 4.4, 0]
+    rate: { from: level, range: [1500, 3000] }
+    spread: 360
+    speed: [0.1, 1.6]
+    life: [16, 22]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-right
+    pos: [1.2, 4.4, 0]
+    rate: { from: level, range: [1500, 3000] }
+    spread: 360
+    speed: [0.1, 1.6]
+    life: [16, 22]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
 
 # The finale: a supermassive black hole ahead of the ship. It does not
 # exist (no pull, no size) until `finale` starts, then grows over the last
