@@ -289,6 +289,8 @@ impl Particles {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        // `container:`: the background haze behind everything.
+        lattice.haze.draw(&mut pass);
         // `lattice.core`: black-hole cores first; the rest skips what they hide.
         bodies.draw_cores(&mut pass);
         lattice.draw(&mut pass);

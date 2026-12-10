@@ -12,6 +12,7 @@ use crate::camera::{Camera, DepthParams, Projection, ViewUniform};
 use crate::gpu::HDR_FORMAT;
 use crate::particles::uniform_entry;
 use crate::scene_file::{LatticeState, SinkState};
+use crate::haze::Haze;
 use crate::shaders::{self, Shaders};
 
 /// Straight pieces per line; enough for smooth bends around the wells.
@@ -87,6 +88,9 @@ pub struct LatticeParams {
     pub tint_well: [f32; 4],
     /// rgb = colour at a spike's tip (x intensity), w = how much.
     pub tint_spike: [f32; 4],
+    /// `container.grid_fade`: x = how much the far grid fades into the
+    /// haze (0 = off, the shader skips it); yzw unused.
+    pub haze: [f32; 4],
 }
 
 /// The shader has room for this many hills (`emitters[].bump`).
@@ -160,6 +164,7 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
         let [r, g, b] = l.spike_color;
         params.tint_spike = [r, g, b, l.hole_tint];
     }
+    params.haze[0] = l.haze_fade;
     // `lattice.thin` rides in the spare z (0 = off: the shader skips it).
     params.land_offset[2] = l.thin;
     for (slot, s) in params.sinks.iter_mut().zip(sinks) {
@@ -245,6 +250,8 @@ pub struct Lattice {
     pipeline: wgpu::RenderPipeline,
     /// 0 when the scene has no lattice (nothing is drawn).
     vertices: u32,
+    /// `container:`: the background haze (drawn first, see `particles`).
+    pub haze: Haze,
 }
 
 impl Lattice {
@@ -276,14 +283,14 @@ impl Lattice {
             ],
         });
         let pipeline = shaders::build_at_startup("lattice.wgsl", shaders, |s| build_pipeline(device, s, &layout));
-        Lattice { params, view, layout, group, pipeline, vertices: 0 }
+        Lattice { params, view, layout, group, pipeline, vertices: 0, haze: Haze::new(device, shaders) }
     }
 
     /// Rebuild the pipeline from the (edited) shader on disk. On any error
     /// the old pipeline stays in use and the error is returned for logging.
     pub fn reload(&mut self, device: &wgpu::Device, shaders: &Shaders) -> Result<(), String> {
         self.pipeline = build_pipeline(device, shaders, &self.layout)?;
-        Ok(())
+        self.haze.reload(device, shaders)
     }
 
     /// Upload this frame's lattice; `None` (no `lattice:` in the scene)
@@ -384,6 +391,7 @@ pub(crate) fn lattice_params_fields() -> Vec<(&'static str, usize)> {
         ("flow", offset_of!(LatticeParams, flow)),
         ("tint_well", offset_of!(LatticeParams, tint_well)),
         ("tint_spike", offset_of!(LatticeParams, tint_spike)),
+        ("haze", offset_of!(LatticeParams, haze)),
     ]
 }
 

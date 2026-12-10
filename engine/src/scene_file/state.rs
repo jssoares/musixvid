@@ -208,6 +208,8 @@ pub struct PostState {
 /// The background grid for this frame (see `model::Lattice`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LatticeState {
+    /// `container.grid_fade`: how much the far grid fades into the haze (0 = off).
+    pub haze_fade: f32,
     pub spacing: f32,
     /// Linear RGB already multiplied by the intensity.
     pub color: [f32; 3],
@@ -321,6 +323,8 @@ pub struct BodyState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneState {
+    /// `container:` this frame; None = off (nothing drawn).
+    pub container: Option<ContainerState>,
     pub emitters: Vec<EmitterState>,
     pub sinks: Vec<SinkState>,
     pub vortices: Vec<VortexState>,
@@ -354,3 +358,22 @@ pub struct SceneState {
     /// the particle buffer, see src/formation.rs).
     pub formations: Vec<crate::formation::FormationBurst>,
 }
+
+/// `container:` evaluated for one frame (see the model).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContainerState {
+    /// strength x presence: the haze's brightness now.
+    pub strength: f32,
+    /// Up to `MAX_TONES` linear RGB tones.
+    pub tones: Vec<[f32; 3]>,
+    pub rainbow: bool,
+    /// 0 horizon, 1 above_below, 2 sphere.
+    pub wrap: u32,
+    pub scale: f32,
+    /// The drift so far, in turns.
+    pub phase: f32,
+    pub softness: f32,
+}
+
+/// The haze shader has room for this many tones.
+pub const MAX_TONES: usize = 8;

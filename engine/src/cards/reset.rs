@@ -32,6 +32,7 @@ pub fn sections(open: Thing, scene: &Scene) -> Vec<String> {
         Thing::Camera => vec!["camera".into()],
         Thing::Grid => vec!["lattice".into()],
         Thing::Terrain => vec!["lattice.terrain".into()],
+        Thing::Haze => vec!["container".into()],
         Thing::Well(i) => item("sinks", scene.sinks.get(i).map(|t| &t.id)),
         Thing::Emitter(i) => item("emitters", scene.emitters.get(i).map(|t| &t.id)),
         Thing::Swirl(i) => item("vortices", scene.vortices.get(i).map(|t| &t.id)),

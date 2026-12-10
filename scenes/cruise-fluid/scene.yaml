@@ -76,6 +76,25 @@ world:
   bend_radius: 120      # scene units: the camera is ~4 from the ship
   bend_angle: 0         # bends up along the way we travel (+y)
 
+# The soft haze the world is held inside (engine `container:`, Background
+# haze card). Two tones from the scene's own colours (the grid's deep blue,
+# a dim hint of the wells' amber) chase each other round the horizon: a
+# faint yin-yang seen edge-on from inside. It builds with the song (almost
+# nothing at the start, readable by the finale), flashes a little on big
+# bass hits, and breathes and drifts with the overall loudness. Keep it
+# faint: the matter and the holes are the stars.
+container:
+  strength: { from: level, range: [0.04, 0.12] }
+  tones: 2
+  colors: ["#4a78d0", "#6a4a30"]
+  wrap: horizon
+  scale: 1.2
+  drift: { from: level, range: [0.15, 1.0] }
+  softness: 0.7
+  grid_fade: 0.9
+  presence: build
+  flash: { from: bass, curve: 3, range: [0, 0.5] }
+
 signals:
   level: { from: mix.rms, smooth: 0.25 }
   bass:  { from: bass.rms, envelope: [0.03, 0.4] }

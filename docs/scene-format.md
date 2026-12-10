@@ -812,6 +812,33 @@ Plain numbers or bindings; Scene card, saved on Save, reset with the Scene card.
 | `bend_radius` | 100 | radius of curvature in scene units: bigger is gentler | *How big the bend is (bigger is gentler)* |
 | `bend_angle` | 0 | the axis that bends up, in degrees from +y (ahead), turning towards +x. A fixed world direction, so the saddle does not swing round when the camera turns. | *Which way the world bends up (degrees from ahead)* |
 
+### Background haze (`container:`)
+
+A soft, dark haze behind everything, so the world feels held inside
+something instead of floating in a void. It is computed per pixel from the
+viewing direction (fbm noise, no sprites) and drawn first. Off unless
+`strength` > 0 (scenes without it render exactly as before). On the
+"Background haze" card (toolbar 🌫 Haze). Every number can follow the music.
+
+```yaml
+container:
+  strength: { from: level, range: [0.04, 0.12] }  # brightness at full presence (keep it small)
+  tones: 2               # how many tones (swirls) wrap round the camera (1-8)
+  colors: ["#4a78d0", "#6a4a30"]  # optional; default: the palette from mid to highlight
+  rainbow: false         # true: every hue wraps continuously round the camera
+  wrap: horizon          # horizon | above_below (light above, S-shaped border) | sphere (spirals to two poles)
+  scale: 1.0             # pattern size: bigger = more, smaller swirls
+  drift: 0.3             # turns per minute (integrated: a music-driven speed never jumps)
+  softness: 0.6          # how fuzzy the borders between tones are, 0..1
+  grid_fade: 0.0         # how much the far grid fades into the haze, 0..1
+  presence: always       # always | build (0.04 at the start -> 1 at the end of the song) | flash (only `flash`)
+  flash: 0               # presence added on top, e.g. { from: bass, curve: 3, range: [0, 0.5] }
+```
+
+With two tones and `horizon` it is a faint allusion to a yin-yang seen
+edge-on from inside (never a drawn symbol). Example: `scenes/haze-rainbow`
+(rainbow, `sphere`); `scenes/cruise-fluid` (two tones, builds up).
+
 ## Lattice (background grid)
 
 An optional faint grid of vertical and horizontal lines behind everything. No `lattice:`

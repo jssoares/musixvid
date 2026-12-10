@@ -460,6 +460,37 @@ fn world_bend_saves_and_loads() {
     assert_eq!(back.world, orig.world);
 }
 
+/// `container:` (Background haze card): turned on in a file without the
+/// block, it is added whole; a later choice edit lands in the block.
+#[test]
+fn container_saves_and_loads() {
+    let text = "depth:\n  size_attenuation: true\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    assert_eq!(scene.container, Container::default());
+    scene.container.strength.source = Source::Const(0.05);
+    scene.container.wrap = ContainerWrap::AboveBelow;
+    scene.container.colors = vec![[0.0, 0.0, 1.0]];
+    let (out, skipped) = save_edits(text, &scene, [edit("container")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.container.strength.source, Source::Const(0.05));
+    assert_eq!(back.container.wrap, ContainerWrap::AboveBelow);
+    assert_eq!(back.container.colors.len(), 1);
+    back.container.presence = ContainerPresence::Build;
+    back.container.rainbow = true;
+    let (out2, skipped) = save_edits(&out, &back, [edit("container.presence"), edit("container.rainbow")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (again, _) = parse_scene(&out2, "scene.yaml").unwrap();
+    assert_eq!(again.container.presence, ContainerPresence::Build);
+    assert!(again.container.rainbow);
+    // A plain value edit into a file with no block adds the block.
+    let (mut s2, _) = parse_scene(text, "scene.yaml").unwrap();
+    s2.container.drift.source = Source::Const(1.5);
+    let (out3, skipped) = save_edits(text, &s2, [edit("container.drift")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(parse_scene(&out3, "scene.yaml").unwrap().0.container.drift.source, Source::Const(1.5));
+}
+
 #[test]
 fn feed_give_back_saves_and_loads() {
     let text = "lattice:\n  spacing: 0.1\n  feed:\n    radiate: 0\n";

@@ -462,6 +462,26 @@ fn terrain_y(t: &Terrain, values: &HashMap<String, Y>, path: &str) -> Option<Y> 
     }
 }
 
+/// `container:` as a whole block: every bindable key, then the choices
+/// (colours only when set; empty = from the palette).
+fn container_y(c: &Container, values: &HashMap<String, Y>) -> Y {
+    let mut keys: Vec<(String, Y)> =
+        Container::VALUES.iter().filter_map(|k| Some((k.to_string(), values.get(&format!("container.{k}"))?.clone()))).collect();
+    keys.push(("wrap".into(), Y::Str(c.wrap.name().into())));
+    keys.push(("presence".into(), Y::Str(c.presence.name().into())));
+    keys.push(("rainbow".into(), Y::Bool(c.rainbow)));
+    if !c.colors.is_empty() {
+        keys.push(("colors".into(), Y::Seq(c.colors.iter().map(hex).collect())));
+    }
+    Y::Map(keys)
+}
+
+/// Top-level blocks that are added whole when a key of theirs is saved
+/// into a file that has none yet.
+fn top_block(path: &str) -> Option<&'static str> {
+    ["world", "container"].into_iter().find(|t| path.starts_with(&format!("{t}.")))
+}
+
 /// The new YAML for an edited field, looked up by its index path.
 fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y> {
     if let Some(y) = values.get(path) {
@@ -475,6 +495,13 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
         "depth.fog_color" => hex(&scene.depth.fog_color),
         // The whole `world:` block, written when the file has none yet.
         "world" => Y::Map(["bend", "bend_radius", "bend_angle"].iter().filter_map(|k| Some((k.to_string(), values.get(&format!("world.{k}"))?.clone()))).collect()),
+        // The whole `container:` block, written when the file has none yet
+        // (or the card has just turned the haze on).
+        "container" => container_y(&scene.container, values),
+        "container.wrap" => Y::Str(scene.container.wrap.name().into()),
+        "container.presence" => Y::Str(scene.container.presence.name().into()),
+        "container.rainbow" => Y::Bool(scene.container.rainbow),
+        "container.colors" => Y::Seq(scene.container.colors.iter().map(hex).collect()),
         "render.background" => hex(&scene.render.background),
         "lattice.color" => hex(&scene.lattice.as_ref()?.color),
         "lattice.core" => {
@@ -600,14 +627,16 @@ pub fn save_edits<'a>(text: &str, scene: &Scene, edits: impl Iterator<Item = &'a
                 }
                 None if in_new_block(&e.yaml_path) => {}
                 // A `world:` key in a file with no `world:` block: add the block.
-                None if e.yaml_path.starts_with("world.") && find(&root, "world").is_none() => {
+                // (Likewise a `container:` key with no `container:` block.)
+                None if top_block(&e.yaml_path).is_some_and(|t| find(&root, t).is_none()) => {
+                    let top = top_block(&e.yaml_path).unwrap_or("world");
                     // Still at the defaults: nothing to write.
                     let before = original.get_or_insert_with(|| super::parse::parse_scene(text, "scene.yaml").ok().map(|(s, _)| value_map(&s)));
                     let unchanged = before.as_ref().is_some_and(|m| m.get(&e.yaml_path) == values.get(&e.yaml_path));
                     if unchanged {
                         continue;
                     }
-                    if let Some((at, new_line, key)) = insert_missing(&root, &chars, &values, scene, "world")
+                    if let Some((at, new_line, key)) = insert_missing(&root, &chars, &values, scene, top)
                         && inserted.insert(key.clone())
                     {
                         patches.push((at, at, new_line, key));

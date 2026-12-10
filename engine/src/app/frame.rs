@@ -131,6 +131,7 @@ impl Engine {
         let time = self.last_ctx.t as f32;
         let lattice = state.lattice.as_ref().map(|l| lattice::pack(l, &state.sinks, &camera, aspect, time));
         self.lattice.write(queue, lattice.as_ref(), &view);
+        self.lattice.haze.write(queue, crate::haze::pack(state.container.as_ref(), &camera, aspect).as_ref());
         self.bodies.write(queue, &state.bodies, &view, aspect, time);
         self.bloom.set_threshold(queue, state.render.bloom_threshold);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });

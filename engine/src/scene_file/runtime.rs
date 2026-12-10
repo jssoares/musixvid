@@ -60,6 +60,8 @@ pub struct SceneRuntime {
     moves_state: MovesState,
     /// `lattice.feed`: the patches of finer grid around fed wells.
     feed_state: FeedState,
+    /// `container.drift`: (time of the last frame, turns drifted so far).
+    haze_phase: (f64, f32),
     /// Normalised mass (held particles / absorb_scale) per sink key (see
     /// `SinkState::key`), as last read back from the GPU.
     masses: HashMap<String, f32>,
@@ -110,6 +112,7 @@ impl SceneRuntime {
             follow_state: None,
             moves_state: MovesState::default(),
             feed_state: FeedState::default(),
+            haze_phase: (0.0, 0.0),
             masses: HashMap::new(),
             scroll: ([0.0; 2], None),
             travel: None,
@@ -286,7 +289,7 @@ impl SceneRuntime {
     /// Evaluate every binding for this frame. `aspect` is output width / height.
     pub fn evaluate(&mut self, frame: &FrameContext, aspect: f32) -> SceneState {
         let SceneRuntime {
-            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, feed_state, masses, scroll, travel, voice_events, well_drift, wells_t, ..
+            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, feed_state, haze_phase, masses, scroll, travel, voice_events, well_drift, wells_t, ..
         } = self;
         let masses = &*masses;
         // Authored wells start from their own place again after a backwards
@@ -678,7 +681,7 @@ impl SceneRuntime {
             Some(f) if eval(&mut f.spin.clone(), &cx) < 0.0 => -1.0,
             _ => 1.0,
         };
-        let lattice = scene.lattice.as_mut().map(|l| {
+        let mut lattice = scene.lattice.as_mut().map(|l| {
             let intensity = eval(&mut l.intensity, &cx).max(0.0);
             let terrain = match (&land, &mut l.terrain) {
                 (Some(land), Some(t)) => Some(TerrainState {
@@ -696,6 +699,7 @@ impl SceneRuntime {
                 None => Vec::new(),
             };
             LatticeState {
+                haze_fade: 0.0,
                 spacing,
                 color: l.color.map(|c| c * intensity),
                 pos: lattice_pos,
@@ -741,6 +745,13 @@ impl SceneRuntime {
             .or_else(|| find("default"))
             .unwrap_or([[0.002; 3], [0.13; 3], [1.0; 3]]);
 
+        // `container:` (the background haze). Evaluated every frame so its
+        // values stay live on the cards; drawn only when it shows.
+        let (container, grid_fade) = container_frame(&mut scene.container, &cx, palette, frame, haze_phase);
+        if let Some(l) = &mut lattice {
+            l.haze_fade = grid_fade;
+        }
+
         // Measured after everything else, so it is read next frame.
         focus.update(frame.dt, &emitters, &sinks, &vortices, &bodies, &bursts);
         // Radiation from fed wells. Added after `focus`, so the camera never
@@ -758,6 +769,7 @@ impl SceneRuntime {
         let fluid = scene.fluid.as_mut().map(|f| super::matter::eval_fluid(f, &cx));
         let matter = super::matter::eval_matter(&mut scene.matter, &cx);
         let state = SceneState {
+            container,
             formations,
             fluid,
             matter,
@@ -791,6 +803,59 @@ impl SceneRuntime {
         }
         state
     }
+}
+
+/// `container:` this frame, and its grid fade (0 when off). Presence:
+/// `always` 1, `build` rises with the song (0.04 at the start, 1 at the
+/// end), `flash` 0; `flash` is added on top. The drift is integrated so a
+/// music-driven speed never jumps the pattern (reset on a backwards seek).
+fn container_frame(c: &mut Container, cx: &Ctx, palette: [[f32; 3]; 3], frame: &FrameContext, phase: &mut (f64, f32)) -> (Option<ContainerState>, f32) {
+    let strength = eval(&mut c.strength, cx).max(0.0);
+    let tones = eval(&mut c.tones, cx).round().clamp(1.0, MAX_TONES as f32) as usize;
+    let scale = eval(&mut c.scale, cx).max(0.01);
+    let drift = eval(&mut c.drift, cx);
+    let softness = eval(&mut c.softness, cx).clamp(0.0, 1.0);
+    let grid_fade = eval(&mut c.grid_fade, cx).clamp(0.0, 1.0);
+    let flash = eval(&mut c.flash, cx).max(0.0);
+    if frame.t < phase.0 {
+        phase.1 = (drift / 60.0) * frame.t as f32;
+    } else {
+        phase.1 += (drift / 60.0) * (frame.t - phase.0) as f32;
+    }
+    phase.0 = frame.t;
+    if strength <= 0.0 {
+        return (None, 0.0);
+    }
+    let base = match c.presence {
+        ContainerPresence::Always => 1.0,
+        ContainerPresence::Build => 0.04 + 0.96 * cx.grid.song_progress(frame.t).powf(1.3),
+        ContainerPresence::Flash => 0.0,
+    };
+    let presence = (base + flash).min(2.0);
+    if presence <= 0.0 {
+        return (None, grid_fade);
+    }
+    // Default tones: the palette's ramp from mid to highlight.
+    let ramp = |x: f32| {
+        let (a, b, k) = if x < 0.5 { (palette[0], palette[1], x * 2.0) } else { (palette[1], palette[2], x * 2.0 - 1.0) };
+        [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k)
+    };
+    let colors = (0..tones)
+        .map(|k| match c.colors.len() {
+            0 => ramp(0.5 + 0.5 * k as f32 / (tones.max(2) - 1) as f32),
+            n => c.colors[k % n],
+        })
+        .collect();
+    let state = ContainerState {
+        strength: strength * presence,
+        tones: colors,
+        rainbow: c.rainbow,
+        wrap: c.wrap as u32,
+        scale,
+        phase: phase.1,
+        softness,
+    };
+    (Some(state), grid_fade)
 }
 
 /// `camera.follow`'s values for this frame.

@@ -39,7 +39,7 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
     p.check_keys(
         root,
         "",
-        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale", "fluid", "matter", "world"],
+        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale", "fluid", "matter", "world", "container"],
     );
     let signals = match get(root, "signals") {
         Some(n) => p.entries(n, "signals").iter().map(|(k, v)| (k.clone(), p.value(v, &join("signals", k)))).collect(),
@@ -50,6 +50,7 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
         camera: camera(p, get(root, "camera")),
         depth: depth(p, get(root, "depth")),
         world: world(p, get(root, "world")),
+        container: container(p, get(root, "container")),
         signals,
         emitters: list(p, root, "emitters", crate::scene::MAX_EMITTERS, emitter),
         sinks: list(p, root, "sinks", 8, sink),
@@ -730,6 +731,41 @@ fn follow(p: &mut Parser, node: &Node) -> Follow {
         }
     };
     Follow { amount: val(p, node, "amount", path, 0.7), zoom, smooth: val(p, node, "smooth", path, 1.5) }
+}
+
+/// `container:`; every key is optional (see `Container::default`).
+fn container(p: &mut Parser, node: Option<&Node>) -> Container {
+    let mut c = Container::default();
+    let Some(node) = node else { return c };
+    p.entries(node, "container");
+    p.check_keys(node, "container", &["strength", "tones", "colors", "rainbow", "wrap", "scale", "drift", "softness", "grid_fade", "presence", "flash"]);
+    for (key, dst) in c.values_mut() {
+        if let Some(n) = get(node, key) {
+            *dst = p.value(n, &join("container", key));
+        }
+    }
+    if let Some(n) = get(node, "colors") {
+        match &n.kind {
+            Kind::Seq(items) => c.colors = items.iter().map(|i| p.color(i, "container.colors")).collect(),
+            _ => p.error(n, "container.colors", "expected a list of colours like [\"#1a3a6a\", \"#593d27\"]"),
+        }
+    }
+    if let Some(n) = get(node, "rainbow") {
+        c.rainbow = p.boolean(n, "container.rainbow");
+    }
+    if let Some(n) = get(node, "wrap") {
+        match n.as_str().and_then(ContainerWrap::from_name) {
+            Some(w) => c.wrap = w,
+            None => p.error(n, "container.wrap", "expected horizon, above_below or sphere"),
+        }
+    }
+    if let Some(n) = get(node, "presence") {
+        match n.as_str().and_then(ContainerPresence::from_name) {
+            Some(w) => c.presence = w,
+            None => p.error(n, "container.presence", "expected always, build or flash"),
+        }
+    }
+    c
 }
 
 fn world(p: &mut Parser, node: Option<&Node>) -> World {

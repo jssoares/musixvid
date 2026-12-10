@@ -50,6 +50,9 @@ struct LatticeParams {
     // of a spike (x intensity), w = how much (0 = off).
     tint_well: vec4f,
     tint_spike: vec4f,
+    // `container.grid_fade`: x = how much the far grid fades into the
+    // background haze (0 = off).
+    haze: vec4f,
 }
 
 // White holes (`emitters[].spike` / `push`): how wide a spike's base is
@@ -488,6 +491,12 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
             * (1.0 + SPIKE_LIFT * L.tint_spike.w * up);
     }
     out.color = color * edge_fade * (1.0 + glow) * fog;
+    if (L.haze.x > 0.0) {
+        // Far lines dissolve into the haze: from a little before the focus
+        // out to the grid's far reach, so the grid never ends at an edge.
+        let reach = V.cam_forward.w + 0.5 * max(L.half.x, L.half.y);
+        out.color *= 1.0 - L.haze.x * smoothstep(V.cam_forward.w * 0.8, reach, depth);
+    }
     if (fine) {
         // Fade fine lines out where they would be closer than a few pixels
         // on screen (far away or seen at a grazing angle): no shimmer.

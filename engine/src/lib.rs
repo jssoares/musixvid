@@ -16,6 +16,7 @@ pub mod fly;
 pub mod formation;
 pub mod frame;
 pub mod gpu;
+pub mod haze;
 pub mod inspector;
 pub mod inspector_words;
 pub mod lattice;

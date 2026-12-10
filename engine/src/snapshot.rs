@@ -334,6 +334,7 @@ impl Renderer {
         self.particles.write_view(queue, &view);
         let packed = state.lattice.as_ref().map(|l| lattice::pack(l, &state.sinks, &camera, self.aspect, t));
         self.lattice.write(queue, packed.as_ref(), &view);
+        self.lattice.haze.write(queue, crate::haze::pack(state.container.as_ref(), &camera, self.aspect).as_ref());
         self.bloom.set_threshold(queue, state.render.bloom_threshold);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("offline frame") });
         self.particles.encode_draw(&mut encoder, &self.scene.view, state.render.background, &self.lattice, &self.bodies);

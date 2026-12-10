@@ -489,6 +489,109 @@ pub struct Follow {
     pub smooth: Value,
 }
 
+/// `container:`: a soft procedural haze behind everything, so the world
+/// feels held inside something instead of floating in a void. Computed per
+/// pixel from the viewing direction (no sprites). Off by default
+/// (`strength: 0`): no draw at all, scenes without it render as before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Container {
+    /// How bright the haze is at full presence (0 = off). Keep it small.
+    pub strength: Value,
+    /// How many tones (swirls) wrap round the camera (rounded, 1..8).
+    pub tones: Value,
+    /// The tones' colours (linear RGB); empty = taken from the palette.
+    pub colors: Vec<[f32; 3]>,
+    /// A continuous hue wrap instead of the tone colours.
+    pub rainbow: bool,
+    pub wrap: ContainerWrap,
+    /// Pattern size: bigger = more, smaller swirls.
+    pub scale: Value,
+    /// How fast the pattern drifts (turns per minute, integrated over time).
+    pub drift: Value,
+    /// How fuzzy the borders between tones are, 0..1.
+    pub softness: Value,
+    /// How much the far grid fades into the haze, 0..1.
+    pub grid_fade: Value,
+    pub presence: ContainerPresence,
+    /// Presence added on top (e.g. on big moments); the only presence in
+    /// `presence: flash`.
+    pub flash: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerWrap {
+    /// Tones chase each other round the horizon.
+    Horizon,
+    /// Light above, dark below, with an S-shaped border.
+    AboveBelow,
+    /// Spirals towards two poles.
+    Sphere,
+}
+
+impl ContainerWrap {
+    pub const NAMES: [&str; 3] = ["horizon", "above_below", "sphere"];
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+    pub fn from_name(s: &str) -> Option<ContainerWrap> {
+        [ContainerWrap::Horizon, ContainerWrap::AboveBelow, ContainerWrap::Sphere].into_iter().find(|w| w.name() == s)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerPresence {
+    Always,
+    /// Rises with the song's progress (faint at the start, full at the end).
+    Build,
+    /// Only `flash`.
+    Flash,
+}
+
+impl ContainerPresence {
+    pub const NAMES: [&str; 3] = ["always", "build", "flash"];
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+    pub fn from_name(s: &str) -> Option<ContainerPresence> {
+        [ContainerPresence::Always, ContainerPresence::Build, ContainerPresence::Flash].into_iter().find(|w| w.name() == s)
+    }
+}
+
+impl Container {
+    /// The bindable keys, in file order.
+    pub const VALUES: [&str; 7] = ["strength", "tones", "scale", "drift", "softness", "grid_fade", "flash"];
+    pub fn values_mut(&mut self) -> [(&'static str, &mut Value); 7] {
+        [
+            ("strength", &mut self.strength),
+            ("tones", &mut self.tones),
+            ("scale", &mut self.scale),
+            ("drift", &mut self.drift),
+            ("softness", &mut self.softness),
+            ("grid_fade", &mut self.grid_fade),
+            ("flash", &mut self.flash),
+        ]
+    }
+}
+
+impl Default for Container {
+    fn default() -> Container {
+        let v = |k: &str, x: f32| Value { path: format!("container.{k}"), ..Value::constant(x) };
+        Container {
+            strength: v("strength", 0.0),
+            tones: v("tones", 2.0),
+            colors: Vec::new(),
+            rainbow: false,
+            wrap: ContainerWrap::Horizon,
+            scale: v("scale", 1.0),
+            drift: v("drift", 0.3),
+            softness: v("softness", 0.6),
+            grid_fade: v("grid_fade", 0.0),
+            presence: ContainerPresence::Always,
+            flash: v("flash", 0.0),
+        }
+    }
+}
+
 /// `world:`: the whole world's shape. Only drawing changes (the final
 /// world -> clip step); the simulation and all motion stay flat.
 #[derive(Debug, Clone, PartialEq)]
@@ -880,6 +983,8 @@ pub struct Scene {
     pub depth: Depth,
     /// `world:` (the saddle bend); default flat.
     pub world: World,
+    /// `container:` (the background haze); default off.
+    pub container: Container,
     /// Scene signals in the order written (the runtime sorts them).
     pub signals: Vec<(String, Value)>,
     pub emitters: Vec<Emitter>,
