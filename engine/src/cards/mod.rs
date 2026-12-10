@@ -171,6 +171,13 @@ fn scene_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
         number(ui, ed, "How far away the fade starts", &mut f.horizon_start, 0.0..=20.0);
         number(ui, ed, "How far away the fade is complete", &mut f.horizon_end, 0.0..=30.0);
         number(ui, ed, "How much bright clumps of dust are held back", &mut f.glow_cap, 0.0..=1.0);
+        // Galaxies round strong black holes (all 0 = off).
+        number(ui, ed, "How much matter keeps swirling round a black hole", &mut f.keep_swirl, 0.0..=1.0);
+        number(ui, ed, "How wide a black hole's swirling disc is", &mut f.swirl_size, 0.0..=6.0);
+        number(ui, ed, "How many spiral arms", &mut f.arms, 0.0..=4.0);
+        number(ui, ed, "How strong the spiral arms are", &mut f.arm_strength, 0.0..=0.5);
+        number(ui, ed, "How tightly the arms wind", &mut f.arm_wind, 0.0..=6.0);
+        number(ui, ed, "How fast the arms turn (turns per minute)", &mut f.arm_speed, 0.0..=6.0);
     }
 }
 

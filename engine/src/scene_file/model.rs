@@ -983,6 +983,10 @@ pub struct Spawner {
     /// survivor while shrinking, and the survivor to grow. When on, a well
     /// without a body uses its visible dark core (`lattice.core`) as its rim.
     pub swallow: f32,
+    /// Room between holes (0 = off): a new instance is not made when it
+    /// would appear closer than this (scene units) to a live instance of
+    /// any spawner that also has a `min_gap`.
+    pub min_gap: f32,
     pub line: usize,
 }
 

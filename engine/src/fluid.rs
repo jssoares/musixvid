@@ -68,6 +68,11 @@ pub struct GpuFluid {
     /// [x, y, strength, reach]; strength 0 = unused. Used by the particles
     /// and the flow even without a `fluid:` block.
     pub deflects: [[f32; 4]; crate::lattice::MAX_BUMPS],
+    /// Galaxies round strong wells (all 0 = off): x = keep swirl, y = disc
+    /// size, z = arms, w = arm strength.
+    pub galaxy: [f32; 4],
+    /// x = how tightly the arms wind, y = the arm pattern's angle; zw unused.
+    pub arms: [f32; 4],
 }
 
 impl Default for GpuFluid {
@@ -141,6 +146,8 @@ pub fn pack(state: &SceneState, cells: u32, count: u32) -> GpuFluid {
     g.dents = [f.spin, dent, f.hover, 0.0];
     g.shade = [f.doppler, f.doppler_speed, f.glow_cap, f.horizon_fade];
     g.horizon = [f.horizon_start, f.horizon_end.max(f.horizon_start + 0.01), 0.0, 0.0];
+    g.galaxy = [f.keep_swirl, f.swirl_size, f.arms, f.arm_strength];
+    g.arms = [f.arm_wind, f.arm_angle, 0.0, 0.0];
     if dent != 0.0 {
         if let Some(l) = &state.lattice {
             for (slot, s) in g.spikes.iter_mut().zip(&l.spikes) {
@@ -292,7 +299,7 @@ mod tests {
         // 9 vec4 header + states + changes + spikes, all 16-byte rows.
         assert_eq!(std::mem::size_of::<GpuState>(), 64);
         assert_eq!(std::mem::size_of::<GpuChange>(), 32);
-        assert_eq!(std::mem::size_of::<GpuFluid>(), 9 * 16 + MAX_STATES * 64 + MAX_CHANGES * 32 + crate::lattice::MAX_BUMPS * 16 + 2 * 16 + crate::lattice::MAX_BUMPS * 16);
+        assert_eq!(std::mem::size_of::<GpuFluid>(), 9 * 16 + MAX_STATES * 64 + MAX_CHANGES * 32 + crate::lattice::MAX_BUMPS * 16 + 2 * 16 + crate::lattice::MAX_BUMPS * 16 + 2 * 16);
     }
 
     #[test]

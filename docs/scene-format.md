@@ -413,6 +413,42 @@ All three are opt-in per sink and also work in `spawners[].template`.
   `release` disc particles spiral outward with their orbital speed; on a merge they glide
   over to the survivor's disc. They still leave after `hold` seconds.
 
+### Galaxies round black holes (`fluid.keep_swirl`, `fluid.arms`)
+
+Stylised, no N-body physics; all keys sit in the `fluid:` block, default off (0), and act on
+the free particles round every well with a positive `strength` (an `absorb` disc is separate,
+see `disc` above):
+
+```yaml
+fluid:
+  keep_swirl: 0.7     # "How much matter keeps swirling round a black hole" (0..1)
+  swirl_size: 2.5     # "How wide a black hole's swirling disc is": radius = this x well radius x sqrt(strength)
+  arms: 2             # "How many spiral arms" (0 = off, rounded, up to 8)
+  arm_strength: 0.12  # "How strong the spiral arms are" (units per second of herding)
+  arm_wind: 2.5       # "How tightly the arms wind" (0 = straight spokes)
+  arm_speed: 1.5      # "How fast the arms turn (turns per minute)"
+```
+
+- **`keep_swirl`**: inside the disc (a soft circle of radius `swirl_size` x radius x
+  sqrt(strength), so strong wells get big discs and weak ones almost none) particles lose
+  this share of their inward motion, measured from the moving well, and keep their sideways
+  speed: matter circles in a flat disc and spirals in slowly instead of falling straight in.
+- **`arms`**: a log-spiral pattern, `cos(arms x (angle - pattern) + arm_wind x ln(r / disc))`,
+  turning at `arm_speed` (keep it a plain number: the pattern angle is speed x time, so
+  seeking stays exact). Matter in the disc is nudged towards the nearest crest at up to
+  `arm_strength` units per second (scaled by the well's strength, capped at 1.5, and faded
+  out at the very centre), so it bunches into trailing arms (for wells that spin
+  counter-clockwise, i.e. positive `fluid.spin`). Small values (0.05-0.2) keep it calm.
+
+### Room between holes (`spawners[].min_gap`)
+
+`min_gap` (scene units, default 0 = off) on a spawner: a new instance is not made when it
+would appear closer than this to a live instance of any spawner that also has a `min_gap`
+(e.g. black-hole wells and white holes keep apart; card: "How much room holes keep between
+them"). The distance is from where the new one appears (its template `pos` plus `wander`) to
+where the others are now (plus their drift). A skipped trigger does not start the
+`cooldown`. The timeline's birth marks ignore the gap.
+
 Emitter `direction` accepts `{ towards: <entity|point> }`, an angle (in the z = 0 plane), or a vector `[x, y, z]`.
 
 Emitter `shape` sets what every particle of that emitter looks like. All shapes glow and bloom like the default dot.

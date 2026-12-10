@@ -447,8 +447,37 @@ impl SceneRuntime {
         // Spawned instances go after the fixed entities, within the GPU caps.
         let mut dropped = 0;
         let mut formations = Vec::new();
+        // `min_gap`: where the live holes of every spawner with a gap are
+        // now; a new one must keep its room from them (and from each other).
+        let mut placed: Vec<Vec3> = Vec::new();
+        if scene.spawners.iter().any(|sp| sp.min_gap > 0.0) {
+            for (sp, run) in scene.spawners.iter().zip(spawn_runs.iter()) {
+                if sp.min_gap <= 0.0 {
+                    continue;
+                }
+                for inst in run.instances.iter().filter(|i| !i.merged) {
+                    let icx = Ctx { inst: Some(run.inst_values(sp, grid, inst, frame.t)), ..cx };
+                    if let Some(p) = probe_pos(&sp.template, &icx, positions) {
+                        placed.push(p + inst.drift + run.roam(sp, inst, frame.t));
+                    }
+                }
+            }
+        }
         for (spi, (sp, run)) in scene.spawners.iter().zip(spawn_runs.iter_mut()).enumerate() {
-            run.advance(sp, grid, frame.t);
+            if sp.min_gap > 0.0 {
+                let placed = &mut placed;
+                run.advance_gated(sp, grid, frame.t, &mut |iv, roam| {
+                    let icx = Ctx { inst: Some(*iv), ..cx };
+                    let Some(p) = probe_pos(&sp.template, &icx, positions).map(|p| p + roam) else { return true };
+                    if placed.iter().any(|q| q.distance(p) < sp.min_gap) {
+                        return false;
+                    }
+                    placed.push(p);
+                    true
+                });
+            } else {
+                run.advance(sp, grid, frame.t);
+            }
             for i in 0..run.instances.len() {
                 if run.instances[i].merged {
                     continue; // swallowed by another well: ended early
@@ -1302,6 +1331,16 @@ fn plant_variants(b: &mut Body, sides: f32, cx: &Ctx) -> (u32, u32) {
         None => raw,
     };
     (b.shape.variant_index(raw), b.shape.other_plant().variant_index(other_raw))
+}
+
+/// Where a spawner's new instance would be (`min_gap`): its template's
+/// position, evaluated on a copy so no smoothing state is touched.
+fn probe_pos(t: &Template, cx: &Ctx, positions: &HashMap<String, Vec3>) -> Option<Vec3> {
+    match t {
+        Template::Sink(s) => Some(position(&mut s.pos.clone(), cx, positions)),
+        Template::Emitter(e) => Some(position(&mut e.pos.clone(), cx, positions)),
+        _ => None,
+    }
 }
 
 fn vec3(xyz: &mut [Value; 3], cx: &Ctx) -> Vec3 {

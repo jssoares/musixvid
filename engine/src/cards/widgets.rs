@@ -737,6 +737,8 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
         ("ring_freq", "How fast it wobbles", &mut sp.ring_freq, 4.0),
         // Black holes swallowing smaller ones they touch (0 = off).
         ("swallow", "How long a black hole takes to swallow a smaller one it touches (0 = never)", &mut sp.swallow, 5.0),
+        // Room between holes, so matter has space to orbit (0 = off).
+        ("min_gap", "How much room holes keep between them (0 = none)", &mut sp.min_gap, 4.0),
     ] {
         if ui.add(egui::Slider::new(v, 0.0..=max).text(label)).changed() {
             ed.mark_field(format!("{p}.{key}"));

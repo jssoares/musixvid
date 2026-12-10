@@ -54,6 +54,10 @@ struct FluidParams {
     // White holes that steer passing matter round them: xy = centre,
     // z = strength (0 = unused), w = reach.
     deflects: array<vec4f, 4>,
+    // Galaxies round strong wells (all 0 = off): x = keep swirl, y = disc
+    // size, z = arms, w = arm strength. arms: x = winding, y = pattern angle.
+    galaxy: vec4f,
+    arms: vec4f,
 }
 
 // The spike shape in lattice.wgsl (spike_base, (1 - rho/base)^3).

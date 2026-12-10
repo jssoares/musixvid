@@ -126,6 +126,12 @@ impl SpawnerRun {
 
     /// Move the playhead to `t`: spawn from triggers passed, drop expired.
     pub fn advance(&mut self, sp: &Spawner, grid: &Grid, t: f64) {
+        self.advance_gated(sp, grid, t, &mut |_, _| true);
+    }
+
+    /// `advance`, but each new instance must also pass `gate` (given its
+    /// source values and `wander` offset at creation; `min_gap`).
+    pub fn advance_gated(&mut self, sp: &Spawner, grid: &Grid, t: f64, gate: &mut dyn FnMut(&Inst, glam::Vec3) -> bool) {
         if t < self.last_t {
             // Seek backwards (or restart): forget everything and replay.
             self.next = 0;
@@ -137,7 +143,7 @@ impl SpawnerRun {
         while let Some(&(te, strength)) = self.triggers.get(self.next)
             && created_at(sp, grid, te) <= t
         {
-            self.admit(sp, grid, te, strength, self.next);
+            self.admit(sp, grid, te, strength, self.next, gate);
             self.next += 1;
         }
         self.instances.retain(|i| alive(sp, grid, i, t));
@@ -152,7 +158,7 @@ impl SpawnerRun {
         let mut out = Vec::new();
         for (i, &(te, strength)) in self.triggers.iter().enumerate() {
             let before = dry.last_spawn;
-            dry.admit(sp, grid, te, strength, i);
+            dry.admit(sp, grid, te, strength, i, &mut |_, _| true);
             if dry.last_spawn != before {
                 out.push(te);
             }
@@ -163,7 +169,7 @@ impl SpawnerRun {
     /// Apply threshold, cooldown and max to one trigger (event at `te`).
     /// Cooldown is measured between event times; `max` counts instances
     /// alive when the new one would be created.
-    fn admit(&mut self, sp: &Spawner, grid: &Grid, te: f64, strength: f32, index: usize) {
+    fn admit(&mut self, sp: &Spawner, grid: &Grid, te: f64, strength: f32, index: usize, gate: &mut dyn FnMut(&Inst, glam::Vec3) -> bool) {
         let ts = created_at(sp, grid, te);
         if strength < sp.threshold {
             return;
@@ -180,8 +186,12 @@ impl SpawnerRun {
             }
             self.instances.remove(0);
         }
+        let inst = Instance { spawn_t: ts, event_t: te, index, strength, entity: None, key: None, drift: glam::Vec3::ZERO, merged: false, swallowed: None, grows: Vec::new() };
+        if sp.min_gap > 0.0 && !gate(&self.inst_values(sp, grid, &inst, ts), self.roam(sp, &inst, ts)) {
+            return;
+        }
         self.last_spawn = Some(te);
-        self.instances.push(Instance { spawn_t: ts, event_t: te, index, strength, entity: None, key: None, drift: glam::Vec3::ZERO, merged: false, swallowed: None, grows: Vec::new() });
+        self.instances.push(inst);
     }
 
     /// The per-instance source values for `inst` at time `t`.

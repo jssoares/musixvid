@@ -199,7 +199,7 @@ pub fn save_scene_text(text: &str, scene: &Scene, dirty: &[EditOrigin], lists: &
         want(&format!("vortices[{}].body.shape", v.id), None);
     }
     for sp in &scene.spawners {
-        for k in ["on", "threshold", "max", "cooldown", "life", "lead", "store", "wander", "reach", "fade_out", "ringdown", "ring_freq", "swallow"] {
+        for k in ["on", "threshold", "max", "cooldown", "life", "lead", "store", "wander", "reach", "fade_out", "ringdown", "ring_freq", "swallow", "min_gap"] {
             let path = format!("spawners[{}].{k}", sp.id);
             // WHY: a new spawner without a lead needn't get a `lead: 0` line
             // (nor `store`/`wander`/`reach: 0`: white-hole settings left off).
@@ -212,6 +212,7 @@ pub fn save_scene_text(text: &str, scene: &Scene, dirty: &[EditOrigin], lists: &
                 "ringdown" => sp.ringdown == 0.0,
                 "ring_freq" => sp.ring_freq == 0.0,
                 "swallow" => sp.swallow == 0.0,
+                "min_gap" => sp.min_gap == 0.0,
                 _ => false,
             };
             if off && is_new(&path) {

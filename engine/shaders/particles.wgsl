@@ -470,6 +470,41 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
     let half = p.pos + flow_at(p.pos) * carry * 0.5 * dt;
     let fluid = flow_at(half) * carry;
     p.motion = p.vel + flow + fluid;
+    // Galaxies (`fluid.keep_swirl`, `fluid.arms`; all 0 = off): inside a
+    // strong well's disc, matter loses most of its inward fall (seen from
+    // the well, which drifts too) and keeps circling; a slowly turning
+    // log-spiral pattern herds it onto `arms` arms.
+    if ((F.galaxy.x > 0.0 || F.galaxy.w > 0.0) && !calm) {
+        for (var k = 0u; k < P.sink_count; k++) {
+            let s = P.sinks[k];
+            if (s.pos.w <= 0.0) {
+                continue;
+            }
+            let disc_r = F.galaxy.y * s.params.x * sqrt(s.pos.w) + 1e-4;
+            let d = p.pos.xy - s.pos.xy;
+            let r = length(d) + 1e-4;
+            if (r > 2.5 * disc_r) {
+                continue;
+            }
+            let n = d / r;
+            let tng = vec2f(-n.y, n.x);
+            let fall = exp(-(r * r) / (disc_r * disc_r));
+            // Keep the swirl: drop that share of the inward motion.
+            let rel = p.motion.xy - s.vel.xy;
+            let inward = min(dot(rel, n), 0.0);
+            p.motion = vec3f(p.motion.xy - n * inward * F.galaxy.x * fall, p.motion.z);
+            let vin = min(dot(p.vel.xy, n), 0.0);
+            p.vel = vec3f(p.vel.xy - n * vin * (1.0 - exp(-6.0 * F.galaxy.x * fall * dt)), p.vel.z);
+            // Spiral arms: towards the nearest crest of
+            // cos(arms * (angle - pattern) + wind * ln(r / disc)), trailing.
+            if (F.galaxy.z > 0.0 && F.galaxy.w > 0.0) {
+                let phase = F.galaxy.z * (atan2(d.y, d.x) - F.arms.y) + F.arms.x * log(r / disc_r);
+                let grad = (F.arms.x * n + F.galaxy.z * tng) / length(vec2f(F.arms.x, F.galaxy.z));
+                let a = F.galaxy.w * fall * smoothstep(0.1 * disc_r, 0.35 * disc_r, r) * min(s.pos.w, 1.5);
+                p.motion = vec3f(p.motion.xy - grad * sin(phase) * a, p.motion.z);
+            }
+        }
+    }
     // White holes (`deflect`): passing matter curves round them instead of
     // crossing; the particle's own velocity turns too, so a well's pull
     // doesn't pile up against the hole. Grounded / held particles skip it.

@@ -125,6 +125,15 @@ fluid:
   horizon_start: 5
   horizon_end: 9.5
   glow_cap: 0.8                 # piled-up dust is held back, so clumps don't glow like orbs
+  # Galaxies: inside a strong black hole's disc the matter keeps most of
+  # its sideways speed and circles instead of falling straight in, and a
+  # slow two-armed spiral pattern (one turn in 40 s) herds it into arms.
+  keep_swirl: 0.7               # share of the inward fall it loses near the hole
+  swirl_size: 2.5               # disc radius: 2.5 x hole radius x sqrt(strength)
+  arms: 2
+  arm_strength: 0.2             # units per second: a gentle herding, never a fling
+  arm_wind: 2.5                 # how tightly the arms wind
+  arm_speed: 1.5                # turns per minute
 
 matter:
   states:
@@ -214,7 +223,8 @@ spawners:
     on: bass                      # bass events
     threshold: 0.3                # ignore soft ones
     cooldown: 1beat               # at most one new well per beat
-    max: 7                        # the engine's limit is 8 sinks; one is kept for `supermassive`
+    max: 4                        # few holes, so matter has room to orbit (engine limit: 8 sinks)
+    min_gap: 1.6                  # a new hole keeps this much room from other holes (black and white)
     lead: 7bars                   # appear 7 bars early...
     life: 9bars                   # long enough to glide off the bottom of the frame
     when_full: skip               # never cut short a well that's already on its way
@@ -233,7 +243,7 @@ spawners:
     template:
       # x: a random lane per well. Speed: 3.36 units per 7 bars, matching the grid.
       # ...and reach the ship (y = -0.35) exactly on the bass note (`arrival` = 1).
-      pos: [{ from: seed, range: [-1.0, 1.0] }, { from: arrival, scale: -3.36, offset: 3.01 }, 0]
+      pos: [{ from: seed, range: [-1.6, 1.6] }, { from: arrival, scale: -3.36, offset: 3.01 }, 0]
       # No body, no disc: the well is only a dent in the grid plus the
       # matter it drinks and swirls. Wells drift slowly towards each other
       # and merge; in the finale they fall into `supermassive`.
@@ -298,7 +308,8 @@ spawners:
     on: mix.band.high
     threshold: 0.15
     cooldown: 3bars               # a new one at most every 3 bars...
-    max: 3                        # ...and never more than 3 at once
+    max: 2                        # ...and never more than 2 at once
+    min_gap: 1.6                  # keeps its room from the black holes (and the other white hole)
     when_full: skip
     life: 64bars                  # a cap only: the store runs out first
     store: 20                     # seconds of emptying at drain 1

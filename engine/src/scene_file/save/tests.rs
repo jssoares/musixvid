@@ -636,3 +636,39 @@ fn spawner_on_signal_saves_and_loads() {
     crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[white-holes]").unwrap();
     assert_eq!(back.spawners, orig.spawners);
 }
+
+/// Galaxies: the spawner's `min_gap` and the fluid's swirl / spiral-arm
+/// keys are saved, load back as set (default off), and Reset restores them.
+#[test]
+fn galaxy_keys_save_and_load() {
+    let text = "fluid:\n  carry: 1\nspawners:\n  - id: wells\n    on: bass\n    life: 2bars\n    make: sink\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    assert_eq!(scene.spawners[0].min_gap, 0.0);
+    let f = scene.fluid.as_ref().unwrap();
+    assert_eq!((f.keep_swirl.source.clone(), f.arms.source.clone(), f.arm_strength.source.clone()), (Source::Const(0.0), Source::Const(0.0), Source::Const(0.0)));
+    let (same, _) = save_scene_text(text, &scene, &[], &[]).unwrap();
+    assert_eq!(same, text);
+    scene.spawners[0].min_gap = 1.6;
+    let mut edits = vec![edit("spawners[0].min_gap")];
+    let keys = [("keep_swirl", 0.7), ("swirl_size", 3.0), ("arms", 2.0), ("arm_strength", 0.12), ("arm_wind", 2.5), ("arm_speed", 1.5)];
+    for (key, x) in keys {
+        let path = format!("fluid.{key}");
+        crate::scene_file::with_value(&mut scene, &path, |v| v.source = Source::Const(x)).unwrap();
+        edits.push(edit(&path));
+    }
+    let (out, skipped) = save_scene_text(text, &scene, &edits, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.spawners[0].min_gap, 1.6, "{out}");
+    for (key, x) in keys {
+        let got = crate::scene_file::with_value(&mut back, &format!("fluid.{key}"), |v| v.source.clone()).unwrap();
+        assert_eq!(got, Source::Const(x), "{key}: {out}");
+    }
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[wells]").unwrap();
+    assert_eq!(back.spawners, orig.spawners);
+    for key in crate::scene_file::reset::SHADE_KEYS {
+        crate::scene_file::reset::restore_scene(&mut back, &orig, key).unwrap();
+    }
+    assert_eq!(back.fluid.unwrap().arms.source, Source::Const(0.0));
+}

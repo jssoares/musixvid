@@ -81,6 +81,20 @@ pub struct Fluid {
     /// How much piled-up matter's brightness is held back (0 = off): a soft
     /// knee on how crowded it is, so dense clumps stop glowing like orbs.
     pub glow_cap: Value,
+    /// Galaxies round strong black holes (all 0 = off). `keep_swirl`
+    /// (0..1): the share of its inward fall matter loses inside a hole's
+    /// disc, so it keeps circling; `swirl_size`: the disc's radius in
+    /// units of the hole's radius x sqrt(strength).
+    pub keep_swirl: Value,
+    pub swirl_size: Value,
+    /// Spiral arms in those discs: how many (0 = off), how strongly matter
+    /// is herded onto them (units per second), how tightly they wind (0 =
+    /// straight spokes), and how fast the pattern turns (turns per minute;
+    /// keep it a plain number so seeking stays exact).
+    pub arms: Value,
+    pub arm_strength: Value,
+    pub arm_wind: Value,
+    pub arm_speed: Value,
 }
 
 /// A number field with its YAML path set, so cards can save it even when
@@ -116,6 +130,12 @@ impl Default for Fluid {
             horizon_start: v("horizon_start", 5.0),
             horizon_end: v("horizon_end", 12.0),
             glow_cap: v("glow_cap", 0.0),
+            keep_swirl: v("keep_swirl", 0.0),
+            swirl_size: v("swirl_size", 2.5),
+            arms: v("arms", 0.0),
+            arm_strength: v("arm_strength", 0.0),
+            arm_wind: v("arm_wind", 2.0),
+            arm_speed: v("arm_speed", 1.0),
         }
     }
 }
@@ -152,6 +172,12 @@ impl Fluid {
             ("horizon_start", &mut self.horizon_start),
             ("horizon_end", &mut self.horizon_end),
             ("glow_cap", &mut self.glow_cap),
+            ("keep_swirl", &mut self.keep_swirl),
+            ("swirl_size", &mut self.swirl_size),
+            ("arms", &mut self.arms),
+            ("arm_strength", &mut self.arm_strength),
+            ("arm_wind", &mut self.arm_wind),
+            ("arm_speed", &mut self.arm_speed),
         ];
         if let Some(g) = &mut self.ground {
             out.push(("ground", g));
@@ -493,6 +519,13 @@ pub struct FluidFrame {
     pub horizon_start: f32,
     pub horizon_end: f32,
     pub glow_cap: f32,
+    pub keep_swirl: f32,
+    pub swirl_size: f32,
+    pub arms: f32,
+    pub arm_strength: f32,
+    pub arm_wind: f32,
+    /// The arm pattern's angle now (radians, from `arm_speed` x time).
+    pub arm_angle: f32,
 }
 
 /// One state evaluated for one frame.
@@ -559,6 +592,12 @@ pub(super) fn eval_fluid(f: &mut Fluid, cx: &Ctx) -> FluidFrame {
         horizon_start: e(&mut f.horizon_start).max(0.0),
         horizon_end: e(&mut f.horizon_end).max(0.0),
         glow_cap: e(&mut f.glow_cap).clamp(0.0, 1.0),
+        keep_swirl: e(&mut f.keep_swirl).clamp(0.0, 1.0),
+        swirl_size: e(&mut f.swirl_size).max(0.0),
+        arms: e(&mut f.arms).round().clamp(0.0, 8.0),
+        arm_strength: e(&mut f.arm_strength).max(0.0),
+        arm_wind: e(&mut f.arm_wind),
+        arm_angle: (e(&mut f.arm_speed) as f64 * cx.frame.t / 60.0).rem_euclid(1.0) as f32 * std::f32::consts::TAU,
     }
 }
 
