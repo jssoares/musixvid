@@ -306,6 +306,11 @@ spawners:
       # the tip). No orb: the spray itself is the glow at the tip.
       spike: { mul: [{ from: store, curve: 0.7, range: [0, 0.7] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }
       push: { mul: [{ from: store, curve: 0.7, range: [0, 0.9] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }
+      # Nothing gets in: passing dust from the black holes curves round the
+      # spike (its inward motion turns sideways, same speed), while the
+      # hole's own spray (outward) streams out untouched.
+      deflect: { mul: [{ from: store, curve: 0.7, range: [0, 1.2] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }
+      deflect_radius: 0.45
 
   # Vocals (rare): a slow swirl opens up, stirring the matter around it.
   - id: voice-swirls

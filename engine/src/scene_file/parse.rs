@@ -354,6 +354,8 @@ fn emitter(p: &mut Parser, node: &Node, path: &str) -> Emitter {
         bump: Value::constant(0.0),
         spike: Value::constant(0.0),
         push: Value::constant(0.0),
+        deflect: Value::constant(0.0),
+        deflect_radius: Value::constant(0.0),
         color,
         shape: particle_shape(p, node, path),
         body: body(p, node, path),

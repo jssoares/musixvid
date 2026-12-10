@@ -44,6 +44,10 @@ pub struct EmitterState {
     pub spike: f32,
     /// How hard it pushes the grid lines outward (0..1).
     pub push: f32,
+    /// How strongly it steers passing matter round itself (0 = none).
+    pub deflect: f32,
+    /// How far that reaches.
+    pub deflect_radius: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]

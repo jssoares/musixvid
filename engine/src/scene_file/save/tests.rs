@@ -555,3 +555,20 @@ fn core_saves_and_loads() {
     let (back2, _) = parse_scene(&out2, "scene.yaml").unwrap();
     assert_eq!(back2.lattice.unwrap().core_ring, 0.0, "{out2}");
 }
+
+/// A white hole's `deflect` and `deflect_radius` (emitter card) are added
+/// on save and load back as set; default off.
+#[test]
+fn deflect_saves_and_loads() {
+    let text = "emitters:\n  - id: hole\n    pos: [0, 0, 0]\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    assert_eq!(scene.emitters[0].deflect, Value::constant(0.0));
+    scene.emitters[0].deflect = Value::constant(0.8);
+    scene.emitters[0].deflect_radius = Value::constant(0.5);
+    let (out, skipped) = save_edits(text, &scene, [edit("emitters[0].deflect"), edit("emitters[0].deflect_radius")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out.contains("    deflect: 0.8\n") && out.contains("    deflect_radius: 0.5\n"), "{out}");
+    let (back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let src = |v: &Value| format!("{:?}", v.source);
+    assert_eq!((src(&back.emitters[0].deflect), src(&back.emitters[0].deflect_radius)), (src(&Value::constant(0.8)), src(&Value::constant(0.5))));
+}

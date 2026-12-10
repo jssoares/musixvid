@@ -51,6 +51,9 @@ struct FluidParams {
     // z = glow cap, w = horizon fade. horizon.xy = fade start, end distance.
     shade: vec4f,
     horizon: vec4f,
+    // White holes that steer passing matter round them: xy = centre,
+    // z = strength (0 = unused), w = reach.
+    deflects: array<vec4f, 4>,
 }
 
 // The spike shape in lattice.wgsl (spike_base, (1 - rho/base)^3).
@@ -58,6 +61,26 @@ fn spike_base(h: f32) -> f32 {
     return 0.35 + 0.6 * h;
 }
 // White holes: matter on a spike slides down it, this hard per unit of slope.
+// White holes (`emitters[].deflect`) steer passing matter round themselves,
+// like water round a post: the part of a motion that heads into the hole
+// turns sideways by the share `f` (0..1), at the same speed, so nothing is
+// flung away. Outward motion (the hole's own spray) is left alone.
+fn deflect_turn(m: vec2f, n: vec2f, f: f32) -> vec2f {
+    let vr = dot(m, n);
+    if (vr >= 0.0 || f <= 0.0) {
+        return m;
+    }
+    let t = vec2f(-n.y, n.x);
+    let side = select(-1.0, 1.0, dot(m, t) >= 0.0);
+    let radial = vr * (1.0 - f);
+    return n * radial + t * side * sqrt(max(dot(m, m) - radial * radial, 0.0));
+}
+// How hard deflect hole b acts at offset d from it (strongest at the
+// spike, gone by about twice its reach).
+fn deflect_fall(b: vec4f, d: vec2f) -> f32 {
+    let x = length(d) / max(b.w, 1e-3);
+    return b.z * exp(-x * x);
+}
 const SPIKE_SLIDE: f32 = 0.25;
 
 @group(0) @binding(5) var<uniform> F: FluidParams;
@@ -500,6 +523,15 @@ fn cs_advect(@builtin(global_invocation_id) gid: vec3u) {
         breeze += dir_on_plane(curl(world * P.flow.x, P.flow_time, 0.0)) * F.wind.z;
     }
     v = mix(breeze, v, exp(-F.forces.y * dt));
+    // White holes are posts in the stream: the flow turns round them
+    // (the pressure step then smooths it into a flow round a cylinder).
+    for (var k = 0u; k < 4u; k++) {
+        let b = F.deflects[k];
+        if (b.z > 0.0) {
+            let d = q - to_plane(vec3f(b.xy, F.centre.z));
+            v = deflect_turn(v, d / max(length(d), 1e-4), 1.0 - exp(-20.0 * deflect_fall(b, d) * dt));
+        }
+    }
     vel[total_cells() + cell_index(c)] = v;
 }
 

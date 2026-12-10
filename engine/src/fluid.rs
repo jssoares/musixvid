@@ -64,6 +64,10 @@ pub struct GpuFluid {
     pub shade: [f32; 4],
     /// x, y = horizon fade start, end distance; zw unused.
     pub horizon: [f32; 4],
+    /// White holes that steer passing matter round them (`emitters[].deflect`):
+    /// [x, y, strength, reach]; strength 0 = unused. Used by the particles
+    /// and the flow even without a `fluid:` block.
+    pub deflects: [[f32; 4]; crate::lattice::MAX_BUMPS],
 }
 
 impl Default for GpuFluid {
@@ -111,6 +115,9 @@ pub fn pack(state: &SceneState, cells: u32, count: u32) -> GpuFluid {
     }
     g.flags[0] = m.states.len().min(MAX_STATES) as f32;
     g.flags[1] = m.changes.len().min(MAX_CHANGES) as f32;
+    for (slot, e) in g.deflects.iter_mut().zip(state.emitters.iter().filter(|e| e.deflect > 0.0)) {
+        *slot = [e.pos.x, e.pos.y, e.deflect, e.deflect_radius];
+    }
     let Some(f) = &state.fluid else { return g };
     let (u, v) = match f.facing {
         Facing::Front => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
@@ -285,7 +292,7 @@ mod tests {
         // 9 vec4 header + states + changes + spikes, all 16-byte rows.
         assert_eq!(std::mem::size_of::<GpuState>(), 64);
         assert_eq!(std::mem::size_of::<GpuChange>(), 32);
-        assert_eq!(std::mem::size_of::<GpuFluid>(), 9 * 16 + MAX_STATES * 64 + MAX_CHANGES * 32 + crate::lattice::MAX_BUMPS * 16 + 2 * 16);
+        assert_eq!(std::mem::size_of::<GpuFluid>(), 9 * 16 + MAX_STATES * 64 + MAX_CHANGES * 32 + crate::lattice::MAX_BUMPS * 16 + 2 * 16 + crate::lattice::MAX_BUMPS * 16);
     }
 
     #[test]

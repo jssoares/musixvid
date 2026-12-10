@@ -861,6 +861,8 @@ fn emitter_state(
         bump: eval(&mut e.bump, cx).max(0.0),
         spike: eval(&mut e.spike, cx).max(0.0),
         push: eval(&mut e.push, cx).clamp(0.0, 1.0),
+        deflect: eval(&mut e.deflect, cx).max(0.0),
+        deflect_radius: eval(&mut e.deflect_radius, cx).max(0.01),
     }
 }
 
@@ -1269,6 +1271,8 @@ mod tests {
             bump: 0.0,
             spike: 0.0,
             push: 0.0,
+            deflect: 0.0,
+            deflect_radius: 0.3,
             grounded: false,
             matter: String::new(),
         }

@@ -313,6 +313,7 @@ impl FeedState {
                 bump: 0.0,
                 spike: 0.0,
                 push: 0.0,
+                deflect: 0.0,
                 matter: feed.matter.clone(),
                 ..like.clone()
             });
@@ -402,7 +403,7 @@ mod give_back_tests {
         let like = EmitterState {
             id: "dust".into(), pos: Vec3::ZERO, rate: 0.0, direction: Vec3::ZERO, spread: 0.0, speed: [0.0; 2], life: [1.0; 2], size: 1.0,
             weight: 1.0, pull: 0.0, pull_radius: 0.0, color: Default::default(), shape: Default::default(), grounded: false,
-            matter: String::new(), bump: 0.0, spike: 0.0, push: 0.0,
+            matter: String::new(), bump: 0.0, spike: 0.0, push: 0.0, deflect: 0.0, deflect_radius: 0.3,
         };
         let mut st = FeedState::default();
         let sinks = [SinkState::plain("w", "w", Vec3::ZERO, 1.0, 0.5)];

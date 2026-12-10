@@ -329,6 +329,12 @@ emitters:
     push: 0.0                             # white hole: how hard it pushes the grid lines outward, 0..1 (the reverse of `inflow`'s squeeze:
                                           # cells near the tip up to 2.3x wider, eased off to nothing at 1.3 x the spike's base; never folds).
                                           # Emitters with `bump`, `spike` or `push` are left out of `focus.*` (the camera follows the wells)
+    deflect: 0.0                          # white hole: steers passing matter round it like water round a post (default 0 = none; Emitter
+                                          # card "How strongly white holes deflect passing matter", 0..2). The part of a particle's motion
+                                          # heading into the hole turns sideways, same speed (share = deflect x exp(-(r/deflect_radius)^2),
+                                          # capped at 1), and the fluid's flow turns the same way; outward motion (its own spray) is untouched.
+                                          # Not a push: nothing is flung away. Only in x-y (the grid plane); the grid itself is not changed. At most 4.
+    deflect_radius: 0.3                   # how far the deflection reaches ("How far the deflection reaches"; gone by about 2x this)
     grounded: false                       # true: wells, swirls and the wind leave its particles alone, only
                                           # `fields` gravity + drag move them (things painted on the land:
                                           # rivers, moss). Card: "Stays on the land".

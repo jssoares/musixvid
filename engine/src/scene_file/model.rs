@@ -245,6 +245,12 @@ pub struct Emitter {
     pub spike: Value,
     /// White hole: how hard it pushes the grid lines outward (0 = none, 1 = most).
     pub push: Value,
+    /// White hole: steers passing matter round it (`deflect:`, 0 = none):
+    /// the inward part of a particle's motion turns sideways, so foreign
+    /// matter flows round the hole while its own spray (outward) is untouched.
+    pub deflect: Value,
+    /// How far the deflection reaches (`deflect_radius:`, default 0.3).
+    pub deflect_radius: Value,
 }
 
 /// The look of one particle. Fixed per scene (not bindable), because it is

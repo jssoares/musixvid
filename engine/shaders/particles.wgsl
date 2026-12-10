@@ -470,6 +470,21 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
     let half = p.pos + flow_at(p.pos) * carry * 0.5 * dt;
     let fluid = flow_at(half) * carry;
     p.motion = p.vel + flow + fluid;
+    // White holes (`deflect`): passing matter curves round them instead of
+    // crossing; the particle's own velocity turns too, so a well's pull
+    // doesn't pile up against the hole. Grounded / held particles skip it.
+    for (var k = 0u; k < select(4u, 0u, calm); k++) {
+        let b = F.deflects[k];
+        if (b.z > 0.0) {
+            let d = p.pos.xy - b.xy;
+            let n = d / max(length(d), 1e-4);
+            let fall = deflect_fall(b, d);
+            p.motion = vec3f(deflect_turn(p.motion.xy, n, min(fall, 1.0)), p.motion.z);
+            p.vel = vec3f(deflect_turn(p.vel.xy, n, 1.0 - exp(-8.0 * fall * dt)), p.vel.z);
+            // Nothing rests inside: a slow outward seep near the core.
+            p.motion += vec3f(n * 0.05 * fall * fall, 0.0);
+        }
+    }
     p.pos += p.motion * dt;
     if (p.sink == 0u) {
         step_matter(i, &p, dt);
