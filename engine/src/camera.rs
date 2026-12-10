@@ -213,13 +213,18 @@ pub struct ViewUniform {
     /// `lattice.core`: how many black-hole cores `cores` holds (0 = none).
     pub core_count: f32,
     /// `world.bend` (the saddle): x = bend / (2 radius) (0 = flat), yz = the
-    /// unit axis that bends up (world xy), w unused. Shaders add
+    /// unit axis that bends up (world xy), w = `lattice.core.fade_grid`
+    /// (grid lines fade out over this share of a core's radius outside it;
+    /// 0 = off). Shaders add
     /// x * (a^2 - b^2) to z, (a, b) = offset from the camera along / across yz.
     pub bend: [f32; 4],
-    /// `lattice.core`: two rows per black-hole core: [xyz = centre (already
+    /// `lattice.core`: three rows per black-hole core: [xyz = centre (already
     /// bent by `world.bend`), w = radius], [rgb = photon ring colour x
-    /// brightness, w unused]. Every pass tests what it draws against these.
-    pub cores: [[f32; 4]; 2 * MAX_CORES],
+    /// brightness, w = glow width (share of the radius)], [rgb = glow colour
+    /// x brightness x how fed (0 = no glow), w = spin sense (+ = counter-
+    /// clockwise round +z) x lopsidedness]. Every pass tests what it draws
+    /// against these.
+    pub cores: [[f32; 4]; 3 * MAX_CORES],
 }
 
 /// Most black-hole cores drawn (one per sink the grid sees).
@@ -246,7 +251,7 @@ impl ViewUniform {
             proj_scale: proj.y_axis.y,
             size_ref_w,
             core_count: 0.0,
-            cores: [[0.0; 4]; 2 * MAX_CORES],
+            cores: [[0.0; 4]; 3 * MAX_CORES],
             bend: {
                 let k = if depth.bend > 0.0 && depth.bend_radius > 1e-3 { depth.bend / (2.0 * depth.bend_radius) } else { 0.0 };
                 let (s, c) = depth.bend_angle.to_radians().sin_cos();
@@ -257,8 +262,9 @@ impl ViewUniform {
 
     /// Add one black-hole core (`lattice.core`): `centre` in world space
     /// (unbent), `radius` in scene units, `ring` = photon ring colour x
-    /// brightness. Ignored past `MAX_CORES`.
-    pub fn add_core(&mut self, centre: Vec3, radius: f32, ring: [f32; 3]) {
+    /// brightness, `glow` = [rgb glow colour x brightness x fed, spin x
+    /// lopsided, width] (all 0 = no glow). Ignored past `MAX_CORES`.
+    pub fn add_core(&mut self, centre: Vec3, radius: f32, ring: [f32; 3], glow: [f32; 5]) {
         let k = self.core_count as usize;
         if k >= MAX_CORES || radius <= 0.0 {
             return;
@@ -273,8 +279,9 @@ impl ViewUniform {
             let q = dx * ay - dy * ax;
             c.z += b * (a * a - q * q);
         }
-        self.cores[2 * k] = [c.x, c.y, c.z, radius];
-        self.cores[2 * k + 1] = [ring[0], ring[1], ring[2], 0.0];
+        self.cores[3 * k] = [c.x, c.y, c.z, radius];
+        self.cores[3 * k + 1] = [ring[0], ring[1], ring[2], glow[4]];
+        self.cores[3 * k + 2] = [glow[0], glow[1], glow[2], glow[3]];
         self.core_count = (k + 1) as f32;
     }
 }

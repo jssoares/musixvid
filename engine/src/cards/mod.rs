@@ -312,6 +312,17 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 {
                     ed.mark_field("lattice.core".into());
                 }
+                let glow_sliders = [
+                    (&mut l.core_glow, 0.0..=3.0, "How brightly a feeding black hole's edge glows", "a soft amber-gold halo round the dark core (the disc colour, warm white at the very edge), as bright as the hole is swallowing matter right now; a starving hole stays pure black; 0 = off"),
+                    (&mut l.core_lopsided, 0.0..=1.0, "How lopsided the glow is (brighter where matter comes towards us)", "the swirling matter is brighter on the side where it comes towards the camera and dimmer where it goes away (a crescent); seen from straight above it is even; 0 = even all round"),
+                    (&mut l.core_width, 0.01..=0.3, "How wide the glow is", "how far the glow reaches out from the core's edge, as a share of its radius"),
+                    (&mut l.core_fade_grid, 0.0..=1.0, "Fade the grid lines into the dark core", "grid lines fade out as they near a core, over this share of its radius, so the funnel ends in the dark instead of a bright squeezed circle; 0 = off"),
+                ];
+                for (v, range, text, hover) in glow_sliders {
+                    if ui.add(egui::Slider::new(v, range).text(text)).on_hover_text(hover).changed() {
+                        ed.mark_field("lattice.core".into());
+                    }
+                }
                 ui.horizontal(|ui| {
                     if ui.color_edit_button_rgb(&mut l.well_color).changed() {
                         ed.mark_field("lattice.well_color".into());

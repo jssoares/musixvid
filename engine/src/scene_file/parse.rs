@@ -868,7 +868,7 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     }
     let core = get(node, "core");
     if let Some(c) = core {
-        p.check_keys(c, "lattice.core", &["size", "ring"]);
+        p.check_keys(c, "lattice.core", &["size", "ring", "glow", "lopsided", "width", "fade_grid"]);
     }
     let core_num = |p: &mut Parser, key: &str, default: f32| match core.and_then(|c| get(c, key)) {
         Some(n) => p.number(n, &join("lattice.core", key)).max(0.0),
@@ -876,9 +876,17 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     };
     let core_size = core_num(p, "size", 0.0);
     let core_ring = core_num(p, "ring", 0.5);
+    let core_glow = core_num(p, "glow", 0.0);
+    let core_lopsided = core_num(p, "lopsided", 0.6);
+    let core_width = core_num(p, "width", 0.08);
+    let core_fade_grid = core_num(p, "fade_grid", 0.0);
     Lattice {
         core_size,
         core_ring,
+        core_glow,
+        core_lopsided,
+        core_width,
+        core_fade_grid,
         spacing,
         // A cool, dim blue: faint by default, it is a background.
         color: get(node, "color").map(|n| p.color(n, "lattice.color")).unwrap_or([0.25, 0.4, 0.8]),

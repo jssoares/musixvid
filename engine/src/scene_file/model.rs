@@ -612,8 +612,20 @@ pub struct Lattice {
     /// inside and behind it. `size` = its radius as a share of the funnel's
     /// depth (0 = off, the default); `ring` = brightness of the thin photon
     /// ring at its edge (0 = none).
+    /// `glow` (0 = off, the default): instead of (or with) the ring, the
+    /// edge of a FEEDING hole glows: a soft amber-gold halo (`well_color`),
+    /// warm white at the very edge, brighter on the side where the swirling
+    /// matter comes towards the camera, as bright as the hole is currently
+    /// swallowing (a starving hole is pure black). `lopsided` = how much
+    /// brighter that side is (0 = even), `width` = how far the halo reaches
+    /// (share of the radius), `fade_grid` = grid lines fade out over that
+    /// share of the radius as they near the core (0 = off).
     pub core_size: f32,
     pub core_ring: f32,
+    pub core_glow: f32,
+    pub core_lopsided: f32,
+    pub core_width: f32,
+    pub core_fade_grid: f32,
     /// Colour shift near holes (`hole_tint:`, 0..1, 0 = off): down a well's
     /// dent the lines turn towards `well_color` (redshift), up a white
     /// hole's spike towards `spike_color` (blueshift). Colour only.

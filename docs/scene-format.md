@@ -865,6 +865,20 @@ lattice:
   over it. `ring` (default 0.5, 0 = none) is a thin warm-white photon ring just outside its
   edge. At most 8 cores. E.g. `core: { size: 0.4, ring: 0.35 }`. Bodies (`body:`) are not
   hidden by a core.
+  - **Glow of a feeding hole** (`core: { glow, lopsided, width, fade_grid }`, plain numbers;
+    Grid card *How brightly a feeding black hole's edge glows*, *How lopsided the glow is
+    (brighter where matter comes towards us)*, *How wide the glow is*, *Fade the grid lines into
+    the dark core*). `glow` (default 0 = off): a soft halo just outside the core in the disc
+    matter's colour (`well_color`), warm white at the very edge, fading outwards over `width`
+    (default 0.08) of the radius. It is as bright as the hole is swallowing right now: its
+    smoothed eaten rate from the GPU (needs `feed.radiate` and `feed.give_back` > 0, which give
+    the holes an eating core); without those counts (`--deterministic`, or no eating core) its
+    `feed` level (0..1, grows while it feeds) x its pull. A starving hole stays black.
+    `lopsided` (default 0.6, 0 = even): Doppler beaming - brighter on the side where the matter
+    swirling round the hole (the sense `fluid.spin` turns it) comes towards the camera, dimmer
+    where it goes away; seen from straight above it is even. `fade_grid` (default 0 = off): grid
+    lines fade out over that share of the radius as they near a core. E.g.
+    `core: { size: 0.4, ring: 0, glow: 0.6, lopsided: 0.5, width: 0.08, fade_grid: 0.3 }`.
 - **Colour near holes** (`hole_tint: 0..1`, default 0 = off; plain number): down a well's
   dent the lines warm towards `well_color` (default `"#ffb070"`, the warm dust: a redshift),
   up a white hole's spike (`emitters[].spike`) they cool towards `spike_color` (default

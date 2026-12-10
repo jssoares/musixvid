@@ -380,7 +380,10 @@ lattice:
   # the finale's supermassive one included): grid, funnel lines, dust and
   # white-hole spikes inside or behind it are hidden from every angle;
   # a thin warm photon ring marks its edge.
-  core: { size: 0.4, ring: 0 }      # ring off: at 0.35 it read as a flat grey circle, not a photon ring
+  # ring off (at 0.35 it read as a flat grey circle); instead a feeding hole's
+  # edge glows amber-gold, brighter where its swirl comes towards us, as bright
+  # as it is swallowing (a starving hole stays black); funnel lines fade into it.
+  core: { size: 0.4, ring: 0, glow: 0.8, lopsided: 0.5, width: 0.15, fade_grid: 0.3 }
   # Colour near the holes, from the particles' own palette: down a black
   # hole's funnel the lines warm towards the disc dust's amber (redshift),
   # up a white hole's spike they cool to the flash's icy white (blueshift).

@@ -479,7 +479,17 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
         "lattice.color" => hex(&scene.lattice.as_ref()?.color),
         "lattice.core" => {
             let l = scene.lattice.as_ref()?;
-            Y::Map(vec![("size".to_string(), Y::Num(l.core_size)), ("ring".to_string(), Y::Num(l.core_ring))])
+            let mut m = vec![("size".to_string(), Y::Num(l.core_size)), ("ring".to_string(), Y::Num(l.core_ring))];
+            // The glow keys only once used (older scenes save as before).
+            if l.core_glow > 0.0 {
+                m.push(("glow".to_string(), Y::Num(l.core_glow)));
+                m.push(("lopsided".to_string(), Y::Num(l.core_lopsided)));
+                m.push(("width".to_string(), Y::Num(l.core_width)));
+            }
+            if l.core_fade_grid > 0.0 {
+                m.push(("fade_grid".to_string(), Y::Num(l.core_fade_grid)));
+            }
+            Y::Map(m)
         }
         "lattice.thin_even" => Y::Bool(scene.lattice.as_ref()?.thin_even),
         "lattice.hole_tint" => Y::Num(scene.lattice.as_ref()?.hole_tint),

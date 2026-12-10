@@ -554,6 +554,25 @@ fn core_saves_and_loads() {
     let (out2, _) = save_edits(&out, &scene2, edits.iter()).unwrap();
     let (back2, _) = parse_scene(&out2, "scene.yaml").unwrap();
     assert_eq!(back2.lattice.unwrap().core_ring, 0.0, "{out2}");
+    assert!(!out2.contains("glow") && !out2.contains("fade_grid"), "{out2}");
+}
+
+/// `lattice.core.glow` and friends save into the same map and load back.
+#[test]
+fn core_glow_saves_and_loads() {
+    let text = "lattice:\n  spacing: 0.2\n  core: { size: 0.4, ring: 0 }\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let l = scene.lattice.as_mut().unwrap();
+    assert_eq!((l.core_glow, l.core_lopsided, l.core_width, l.core_fade_grid), (0.0, 0.6, 0.08, 0.0));
+    l.core_glow = 0.8;
+    l.core_lopsided = 0.5;
+    l.core_width = 0.1;
+    l.core_fade_grid = 0.3;
+    let edits = [edit("lattice.core")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let b = parse_scene(&out, "scene.yaml").unwrap().0.lattice.unwrap();
+    assert_eq!((b.core_size, b.core_ring, b.core_glow, b.core_lopsided, b.core_width, b.core_fade_grid), (0.4, 0.0, 0.8, 0.5, 0.1, 0.3), "{out}");
 }
 
 /// A white hole's `deflect` and `deflect_radius` (emitter card) are added

@@ -401,6 +401,7 @@ pub fn add_cores(view: &mut ViewUniform, l: Option<&LatticeState>, sinks: &[Sink
     let pull = |s: &SinkState| (l.wells * s.strength).clamp(-0.9, 0.9);
     // Photon ring: a warm white, towards amber.
     let ring = [1.0, 0.78, 0.5].map(|c| c * l.core_ring);
+    view.bend[3] = l.core_fade_grid;
     for s in sinks.iter().filter(|s| pull(s) > 0.0) {
         let (p, r) = (pull(s), s.radius.max(1e-3));
         let radius = l.core_size * p * r;
@@ -426,7 +427,16 @@ pub fn add_cores(view: &mut ViewUniform, l: Option<&LatticeState>, sinks: &[Sink
             let d = o.pos.truncate() - s.pos.truncate();
             z -= pull(o) * (-d.length_squared() / (rr * rr)).exp() * rr;
         }
-        view.add_core(glam::Vec3::new(s.pos.x, s.pos.y, z), radius, ring);
+        // `core.glow`: the disc matter's colour, as bright as the hole is
+        // fed now (a starving hole: no glow at all).
+        let glow = if l.core_glow > 0.0 {
+            let fed = l.core_fed.iter().find(|(k, _)| *k == s.key).map_or(0.0, |(_, f)| *f);
+            let [r, g, b] = l.core_glow_color.map(|c| c * l.core_glow * fed);
+            [r, g, b, l.core_spin * l.core_lopsided, l.core_width.max(1e-3)]
+        } else {
+            [0.0; 5]
+        };
+        view.add_core(glam::Vec3::new(s.pos.x, s.pos.y, z), radius, ring, glow);
     }
 }
 

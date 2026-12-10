@@ -241,6 +241,17 @@ pub struct LatticeState {
     /// (0 = off) and its photon ring's brightness.
     pub core_size: f32,
     pub core_ring: f32,
+    /// `lattice.core.glow` / `lopsided` / `width` / `fade_grid` (see the
+    /// model), the glow's colour (`well_color`, unscaled), the swirl sense
+    /// round +z (+1 = counter-clockwise seen from above, as `fluid.spin`
+    /// turns the flow) and per sink (by key) how fed it is now, 0..1.
+    pub core_glow: f32,
+    pub core_lopsided: f32,
+    pub core_width: f32,
+    pub core_fade_grid: f32,
+    pub core_glow_color: [f32; 3],
+    pub core_spin: f32,
+    pub core_fed: Vec<(String, f32)>,
     /// Hills in the grid under emitters with `bump` (white holes):
     /// [x, y, height, unused]; empty = none.
     pub bumps: Vec<[f32; 4]>,

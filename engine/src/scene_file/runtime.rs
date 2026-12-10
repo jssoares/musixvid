@@ -672,6 +672,12 @@ impl SceneRuntime {
             None => Vec::new(),
         };
         let feed_plane = scene.lattice.as_ref().and_then(|l| l.feed.as_ref()).filter(|f| f.wide > 0.0).map(|_| feed_state.plane_level());
+        // `lattice.core.glow`: which way the matter swirls round the wells
+        // (`fluid.spin` turns the flow counter-clockwise round +z).
+        let core_spin = match scene.fluid.as_ref() {
+            Some(f) if eval(&mut f.spin.clone(), &cx) < 0.0 => -1.0,
+            _ => 1.0,
+        };
         let lattice = scene.lattice.as_mut().map(|l| {
             let intensity = eval(&mut l.intensity, &cx).max(0.0);
             let terrain = match (&land, &mut l.terrain) {
@@ -707,6 +713,18 @@ impl SceneRuntime {
                 thin_even: l.thin_even,
                 core_size: l.core_size,
                 core_ring: l.core_ring,
+                core_glow: l.core_glow,
+                core_lopsided: l.core_lopsided,
+                core_width: l.core_width,
+                core_fade_grid: l.core_fade_grid,
+                core_glow_color: l.well_color,
+                core_spin,
+                core_fed: if l.core_glow > 0.0 {
+                    let eats = l.feed.as_ref().is_some_and(|f| f.radiate > 0.0 && f.give_back > 0.0);
+                    sinks.iter().map(|s| (s.key.clone(), feed_state.core_fed(&s.key, (wells * s.strength).clamp(0.0, 0.9) / 0.9, eats))).collect()
+                } else {
+                    Vec::new()
+                },
                 // White holes: a gentle hill under each emitter with a `bump`.
                 bumps: emitters.iter().filter(|e| e.bump > 0.0).take(crate::lattice::MAX_BUMPS).map(|e| [e.pos.x, e.pos.y, e.bump, 0.0]).collect(),
                 // ...and a spike (and an outward push) under each with `spike` / `push`.

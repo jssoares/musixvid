@@ -81,7 +81,16 @@ struct Spot {
     store: f32,
     /// `fade_out`: how much of its dying well was left last frame (1 = whole).
     fade: f32,
+    /// `core.glow`: weight swallowed per second, smoothed (EAT_SMOOTH).
+    rate: f32,
 }
+
+/// `core.glow`: seconds over which the swallow rate is smoothed (the GPU
+/// counter arrives in uneven lumps, a frame or two late).
+const EAT_SMOOTH: f32 = 0.8;
+/// `core.glow`: swallow rate (weight / s) at which a hole glows ~63 %
+/// (KO2REC04 cruise-fluid holes eat at most ~50/s, mostly far less).
+const EAT_GLOW: f32 = 20.0;
 
 /// All spots, kept between frames.
 #[derive(Debug, Default, Clone)]
@@ -98,14 +107,34 @@ pub struct FeedState {
     /// Weight each well (by key) swallowed since the last step, read back
     /// from the GPU.
     eaten: HashMap<String, f32>,
+    /// Some swallow counts have ever arrived (not in --deterministic).
+    measured: bool,
 }
 
 impl FeedState {
     /// Matter the wells swallowed (weight by `SinkState::key`), read back
     /// from the GPU; stored on the next `step`.
     pub fn eat(&mut self, eaten: &HashMap<String, f32>) {
+        self.measured |= !eaten.is_empty();
         for (k, &w) in eaten {
             *self.eaten.entry(k.clone()).or_insert(0.0) += w;
+        }
+    }
+
+    /// `core.glow`: how fed the well `key` is right now, 0..1. Measured:
+    /// from its smoothed swallow rate (GPU counter). Unmeasured (no counts
+    /// ever arrived (--deterministic), or no eating core): its feed level
+    /// (grows while it feeds, 0..1) x `pull` (how hard it drinks now, 0..1).
+    /// `eats`: the holes have eating cores (`radiate` and `give_back` > 0),
+    /// so the counts mean something.
+    pub fn core_fed(&self, key: &str, pull: f32, eats: bool) -> f32 {
+        let measured = self.measured && eats;
+        let spot = self.spots.iter().find(|s| s.key == key && s.feeding);
+        match spot {
+            Some(s) if measured => 1.0 - (-s.rate / EAT_GLOW).exp(),
+            Some(s) => s.fed.min(1.0) * pull,
+            None if measured => 0.0,
+            None => pull,
         }
     }
 
@@ -193,6 +222,7 @@ impl FeedState {
                         feeding: false,
                         store: 0.0,
                         fade: 1.0,
+                        rate: 0.0,
                     });
                     self.spots.len() - 1
                 }
@@ -223,6 +253,9 @@ impl FeedState {
         // well that is gone (died or swallowed) takes its store with it.
         for s in &mut self.spots {
             let ate = self.eaten.remove(&s.key).unwrap_or(0.0);
+            if dt > 0.0 {
+                s.rate += (ate / dt - s.rate) * (1.0 - (-dt / EAT_SMOOTH).exp());
+            }
             s.store = if s.feeding { s.store + feed.give_back * ate } else { 0.0 };
         }
         self.eaten.clear();

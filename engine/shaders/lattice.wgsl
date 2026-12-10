@@ -199,8 +199,8 @@ struct View {
     proj_scale: f32,
     size_ref_w: f32,
     core_count: f32,  // `lattice.core`: cores in `cores`
-    bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up
-    cores: array<vec4f, 16>,  // `lattice.core`: per core [xyz centre (bent), w radius], [rgb ring, w unused]
+    bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up, w = lattice.core.fade_grid
+    cores: array<vec4f, 24>,  // `lattice.core`: per core [xyz centre (bent), w radius], [rgb ring, w glow width], [rgb glow, w spin x lopsided]
 }
 
 @group(0) @binding(0) var<uniform> L: LatticeParams;
@@ -221,7 +221,7 @@ fn core_hides(p: vec3f) -> bool {
     let d = p - c;
     let a = dot(d, d);
     for (var k = 0u; k < min(n, 8u); k++) {
-        let s = V.cores[2u * k];
+        let s = V.cores[3u * k];
         let f = c - s.xyz;
         let cc = dot(f, f) - s.w * s.w;
         if (cc <= 0.0) {
@@ -736,6 +736,17 @@ fn fs_lattice(in: VOut) -> @location(0) vec4f {
     // `lattice.core`: lines inside or behind a black hole's core are hidden.
     if (core_hides(in.wpos)) {
         discard;
+    }
+    // `core.fade_grid`: lines fade out as they near a core, over that
+    // share of its radius, so the funnel ends in the dark rather than in a
+    // bright squeezed circle in front of the sphere.
+    if (V.bend.w > 0.0) {
+        var f = 1.0;
+        for (var k = 0u; k < min(u32(V.core_count), 8u); k++) {
+            let s = V.cores[3u * k];
+            f = min(f, smoothstep(s.w, s.w * (1.0 + V.bend.w), length(in.wpos - s.xyz)));
+        }
+        return vec4f(in.color * f, 0.0);
     }
     return vec4f(in.color, 0.0);
 }

@@ -108,8 +108,8 @@ struct View {
     proj_scale: f32,     // clip y units per scene unit at clip w = 1
     size_ref_w: f32,     // 0: size by each particle's own w; else this w
     core_count: f32,  // `lattice.core`: cores in `cores`
-    bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up
-    cores: array<vec4f, 16>,  // `lattice.core`: per core [xyz centre (bent), w radius], [rgb ring, w unused]
+    bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up, w = lattice.core.fade_grid
+    cores: array<vec4f, 24>,  // `lattice.core`: per core [xyz centre (bent), w radius], [rgb ring, w glow width], [rgb glow, w spin x lopsided]
 }
 
 @group(0) @binding(0) var<uniform> P: Params;
@@ -134,7 +134,7 @@ fn core_hides(p: vec3f) -> bool {
     let d = p - c;
     let a = dot(d, d);
     for (var k = 0u; k < min(n, 8u); k++) {
-        let s = V.cores[2u * k];
+        let s = V.cores[3u * k];
         let f = c - s.xyz;
         let cc = dot(f, f) - s.w * s.w;
         if (cc <= 0.0) {
