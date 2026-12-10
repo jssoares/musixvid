@@ -730,6 +730,22 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
             ed.mark_field(format!("{p}.{key}"));
         }
     }
+    // `formation:` figures the improbability drive throws out on each hit.
+    if let Some(f) = &mut sp.formation {
+        for (key, label, v, lo, hi) in [
+            ("hold", "How long a shape holds together (beats)", &mut f.hold, 0.0, 4.0),
+            ("size", "How big shapes are on screen", &mut f.size, 0.05, 1.5),
+            ("count", "How many specks make a shape", &mut f.count, 50.0, 3000.0),
+            ("faint", "How faint the shapes are", &mut f.faint, 0.0, 1.0),
+            ("off_centre", "How far off-centre shapes leave", &mut f.off_centre, 0.0, 1.0),
+            ("speed", "How fast shapes fly away", &mut f.speed, 0.0, 4.0),
+            ("scatter", "How hard shapes burst apart", &mut f.scatter, 0.0, 0.5),
+        ] {
+            if ui.add(egui::Slider::new(v, lo..=hi).text(label)).changed() {
+                ed.mark_field(format!("{p}.formation.{key}"));
+            }
+        }
+    }
     ui.separator();
     match &mut sp.template {
         Template::Sink(s) => {

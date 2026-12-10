@@ -413,6 +413,7 @@ impl SceneRuntime {
 
         // Spawned instances go after the fixed entities, within the GPU caps.
         let mut dropped = 0;
+        let mut formations = Vec::new();
         for (spi, (sp, run)) in scene.spawners.iter().zip(spawn_runs.iter_mut()).enumerate() {
             run.advance(sp, grid, frame.t);
             for i in 0..run.instances.len() {
@@ -432,6 +433,9 @@ impl SceneRuntime {
                 let inst = &mut run.instances[i];
                 let inst_key = &inst.key;
                 let drift = inst.drift + roam;
+                // `formation:` figures are thrown once, on the first frame (a
+                // replay that lands mid-life doesn't throw a late one).
+                let first = inst.entity.is_none() && frame.t - inst.spawn_t < 0.25;
                 let entity = inst.entity.get_or_insert_with(|| sp.template.clone());
                 let mut well = None;
                 // Each arm: skip (and count) if that list is full, else evaluate.
@@ -448,6 +452,9 @@ impl SceneRuntime {
                         let pos = position(&mut e.pos, &icx, positions) + roam;
                         let index = emitters.len();
                         emitters.push(emitter_state(e, pos, index, &icx, positions, &mut bursts));
+                        if first && let (Some(f), Some(es), Some(iv)) = (&sp.formation, emitters.last(), icx.inst) {
+                            formations.push(formation_burst(f, es, &iv, grid, frame.t));
+                        }
                         (pos, &mut e.body)
                     }
                     Template::Vortex(v) if vortices.len() < MAX_VORTICES => {
@@ -634,6 +641,7 @@ impl SceneRuntime {
         let fluid = scene.fluid.as_mut().map(|f| super::matter::eval_fluid(f, &cx));
         let matter = super::matter::eval_matter(&mut scene.matter, &cx);
         let state = SceneState {
+            formations,
             fluid,
             matter,
             emitters,
@@ -952,6 +960,39 @@ fn step_wells(
 /// is simply "one more sink" at its position.
 /// The GPU holds `MAX_SINKS`: real sinks keep their slots, then the
 /// strongest pulls win. Returns how many pulls did not fit.
+/// One `formation:` figure for a newly spawned instance: shape, size,
+/// count and brightness from the hit; seeded by the instance, so repeatable.
+fn formation_burst(f: &super::model::Formation, e: &EmitterState, iv: &super::eval::Inst, grid: &Grid, t: f64) -> crate::formation::FormationBurst {
+    use crate::formation::{Rng, SHAPES};
+    let mut rng = Rng::new(((iv.seed.to_bits() as u64) << 32) | iv.seed2.to_bits() as u64);
+    let shapes: Vec<&str> = if f.shapes.is_empty() { SHAPES.to_vec() } else { f.shapes.iter().map(|s| s.as_str()).collect() };
+    let shape = shapes[((rng.next() * shapes.len() as f32) as usize).min(shapes.len() - 1)].to_string();
+    let v = iv.strength.clamp(0.0, 1.0);
+    // Somewhere off the middle, never on it: between half and all of `off_centre`.
+    let a = rng.next() * std::f32::consts::TAU;
+    let r = f.off_centre * rng.range(0.5, 1.0);
+    let rgb = crate::scene::hsv_to_rgb(e.color.hue, e.color.sat, e.color.value);
+    let bright = e.color.intensity.max(0.0) * (1.0 - f.faint) * (0.4 + 0.6 * v);
+    let b = grid.beat_pos(t);
+    crate::formation::FormationBurst {
+        shape,
+        seed: rng.next().to_bits() as u64 ^ ((iv.seed.to_bits() as u64) << 20),
+        count: (f.count * (0.35 + 0.65 * v)).round().max(1.0) as u32,
+        size: f.size * (0.6 + 0.4 * v),
+        screen: [r * a.cos(), r * a.sin()],
+        hold_s: (grid.time_at_beat(b + f.hold as f64) - t).max(0.0) as f32,
+        speed: f.speed,
+        scatter: f.scatter,
+        color: rgb.map(|c| c * bright),
+        point_size: e.size.max(0.0),
+        life: e.life,
+        look: e.shape.gpu_id(),
+        weight: e.weight,
+        grounded: e.grounded,
+        matter: e.matter.clone(),
+    }
+}
+
 /// Advance a scroll phase (in lines) by `lines_per_beat` over `beats`,
 /// wrapped into 0..1. WHY wrap at one line: shifting the grid by a whole
 /// spacing looks exactly the same, so the drift looks endless while the

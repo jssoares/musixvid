@@ -325,4 +325,7 @@ pub struct SceneState {
     pub fluid: Option<super::matter::FluidFrame>,
     /// `matter:` states and changes this frame.
     pub matter: super::matter::MatterFrame,
+    /// `formation:` figures thrown out this frame (written straight into
+    /// the particle buffer, see src/formation.rs).
+    pub formations: Vec<crate::formation::FormationBurst>,
 }

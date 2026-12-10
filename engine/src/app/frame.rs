@@ -99,6 +99,7 @@ impl Engine {
             params.gravity[3] = 0.05 * REFERENCE_PARTICLES / self.particles.count as f32;
             params.resolution = [self.scene.width as f32, self.scene.height as f32];
             self.particles.write_params(queue, &params);
+            self.particles.write_formations(queue, &self.packer.formations);
             let fluid = crate::fluid::pack(&state, self.particles.fluid_cells(), self.particles.count);
             self.particles.write_fluid(queue, fluid);
             self.particles.reset_counters(queue);

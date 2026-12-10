@@ -206,6 +206,20 @@ impl Particles {
         mass.copy(encoder, &self.budget, (MAX_EMITTERS * 4) as u64, keys);
     }
 
+    /// Copy `formation:` figures (ScenePacker::formations) into their ring
+    /// slots, splitting where the ring wraps.
+    pub fn write_formations(&self, queue: &wgpu::Queue, figures: &[(u32, Vec<crate::formation::GpuParticle>)]) {
+        let size = std::mem::size_of::<crate::formation::GpuParticle>() as u64;
+        for (first, parts) in figures {
+            let head = (self.count - first.min(&self.count)) as usize;
+            let (a, b) = parts.split_at(head.min(parts.len()));
+            queue.write_buffer(&self.buffer, *first as u64 * size, bytemuck::cast_slice(a));
+            if !b.is_empty() {
+                queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(b));
+            }
+        }
+    }
+
     pub fn write_view(&self, queue: &wgpu::Queue, view: &ViewUniform) {
         queue.write_buffer(&self.view, 0, bytemuck::bytes_of(view));
         self.bent.set(view.bend[0] != 0.0);
@@ -537,7 +551,7 @@ pub(crate) const WEIGHT_STEPS: f32 = 256.0;
 // shape_look / shape_weight_steps in particles.wgsl; keep them in step.
 
 /// Look + weight -> the packed `shape` value (same maths as the shader).
-#[allow(dead_code)] // the GPU does the packing; this copy is for tests
+/// Also used for `formation:` figures, which the CPU writes directly.
 pub(crate) fn pack_shape(look: u32, weight: f32, grounded: bool) -> u32 {
     let steps = (weight.clamp(0.0, 255.99) * WEIGHT_STEPS + 0.5) as u32;
     (look & 0x7fff) | if grounded { 0x8000 } else { 0 } | (steps.min(65535) << 16)

@@ -938,5 +938,39 @@ pub struct Spawner {
     pub wander: f32,
     /// ...and how far it strays from its `pos` (scene units).
     pub reach: f32,
+    /// `formation:` (emitter spawners only): each hit throws out a faint
+    /// rigid figure of particles from in front of the camera (None = off).
+    pub formation: Option<Formation>,
     pub line: usize,
+}
+
+/// A spawner's `formation:` block. Each instance, on its first frame,
+/// throws one figure of particles (shape picked at random per hit) out of
+/// the camera lens. It flies forward holding its form for `hold` beats,
+/// then breaks up into ordinary particles of the emitter template (its
+/// colour, size, life, matter and weight; its `pos` and `rate` are unused).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Formation {
+    /// Shape names to pick from (see `crate::formation::SHAPES`); empty = all.
+    pub shapes: Vec<String>,
+    /// Beats it holds together before falling apart.
+    pub hold: f32,
+    /// Size on screen (1 = as tall as the picture) at full hit strength.
+    pub size: f32,
+    /// Particles in a figure at full hit strength.
+    pub count: f32,
+    /// 0 = full template brightness .. 1 = invisible.
+    pub faint: f32,
+    /// How far from the middle of the picture figures start (0 = centre, 1 = edge).
+    pub off_centre: f32,
+    /// Forward speed (scene units per second).
+    pub speed: f32,
+    /// Speed of the pieces when it breaks up.
+    pub scatter: f32,
+}
+
+impl Default for Formation {
+    fn default() -> Self {
+        Formation { shapes: Vec::new(), hold: 1.0, size: 0.5, count: 800.0, faint: 0.6, off_centre: 0.5, speed: 1.0, scatter: 0.08 }
+    }
 }

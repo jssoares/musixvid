@@ -478,3 +478,27 @@ fn feed_give_back_saves_and_loads() {
     crate::scene_file::reset::restore_scene(&mut back, &orig, "lattice").unwrap();
     assert_eq!(back.lattice, orig.lattice);
 }
+
+/// `formation:` settings edited on a spawner's card are saved; a scene
+/// without one gets no `formation` lines.
+#[test]
+fn formation_saves_and_loads() {
+    let text = "spawners:\n  - id: drive\n    on: other\n    life: 2bars\n    formation:\n      shapes: [trefoil, key]\n      hold: 1   # beats\n      faint: 0.6\n    make: emitter\n    template:\n      pos: [0, 0, 0]\n      rate: 0\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let f = scene.spawners[0].formation.as_mut().unwrap();
+    assert_eq!(f.shapes, ["trefoil", "key"]);
+    f.hold = 1.5;
+    f.faint = 0.8;
+    let dirty: Vec<EditOrigin> = ["spawners[0].formation.hold", "spawners[0].formation.faint"].map(edit).to_vec();
+    let (out, skipped) = save_scene_text(text, &scene, &dirty, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out.contains("hold: 1.5   # beats") && out.contains("shapes: [trefoil, key]"), "{out}");
+    let (again, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let g = again.spawners[0].formation.as_ref().unwrap();
+    assert_eq!((g.hold, g.faint, g.size), (1.5, 0.8, 0.5));
+    let plain = "spawners:\n  - id: s\n    on: beat\n    life: 1bar\n    make: vortex\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n";
+    let (scene, _) = parse_scene(plain, "scene.yaml").unwrap();
+    assert!(scene.spawners[0].formation.is_none());
+    let (out, _) = save_scene_text(plain, &scene, &[], &[]).unwrap();
+    assert_eq!(out, plain);
+}

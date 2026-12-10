@@ -13,6 +13,7 @@ pub mod cards;
 pub mod fixture;
 pub mod fluid;
 pub mod fly;
+pub mod formation;
 pub mod frame;
 pub mod gpu;
 pub mod inspector;

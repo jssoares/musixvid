@@ -9,7 +9,7 @@
 #             drinks the matter and how fast it swirls it round
 #   drums  -> the trail kicks out a burst, the grid flashes and part of the
 #             hot matter flares into light on every hit
-#   other  -> each synth hit breathes a warm cloud of embers ahead
+#   other  -> each synth hit: the improbability drive throws out a faint figure
 #   vocals -> a swirl opens up and stirs the matter around it
 #   mix    -> how much dust drifts in, grid sway and brightness
 #
@@ -237,22 +237,34 @@ spawners:
       # Reach (and the grid dent's width and depth) also grows with the hit.
       radius: { from: strength, curve: 3, range: [0.3, 0.7] }
 
-  # Synths / everything else: each hit breathes a warm cloud of embers
-  # ahead, at its own random spot, which then drifts down towards the ship.
-  - id: sparks
+  # Synths / everything else: the improbability drive. The camera is the
+  # ship; each synth hit throws a faint figure of an improbable shape (a
+  # Moebius strip, a trefoil knot, an impossible triangle or cube, a Klein
+  # bottle, or a key, a chair, a teacup) out of the lens, a little off the
+  # middle. It flies ahead and down towards the grid holding its form for
+  # a beat, then falls apart into ordinary dust that drifts to the wells.
+  # The shape is picked at random per hit; a strong hit makes it bigger,
+  # brighter and denser.
+  - id: drive
     on: other
     threshold: 0.2
     max: 8
     when_full: replace
     life: 2bars
+    formation:
+      hold: 1          # beats it holds together
+      size: 0.8        # on screen, at full strength (1 = picture height)
+      count: 1200      # specks at full strength
+      faint: 0.7       # 0 = full template brightness, 1 = invisible
+      off_centre: 0.55 # how far from the middle figures start
+      speed: 1.2       # forward, scene units per second
+      scatter: 0.06    # the break-up kick
     make: emitter
     template:
-      pos: [{ from: seed, range: [-1.0, 1.0] }, { sum: [{ from: seed2, range: [0.8, 2.4] }, { from: age, range: [0, -1.0] }] }, 0.02]
-      rate: { from: age, invert: true, curve: 4, range: [0, 1000] }   # a puff that fades
-      matter: ember
-      spread: 360
-      speed: [0.02, 0.12]
-      life: [3, 5]
+      pos: [0, 0, 0]   # unused: figures start at the camera
+      rate: 0          # the figure is the only matter it makes
+      matter: dust
+      life: [4, 6]
 
   # White holes: the time-reverse of the wells. Nothing goes in; each one
   # opens on a bar line somewhere on the plane (near or far; bars, not a

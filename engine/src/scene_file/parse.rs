@@ -92,7 +92,7 @@ fn check_emitter_matter(p: &mut Parser, root: &Node, scene: &Scene) {
 /// without an `id` (instances are named after the spawner).
 fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
     p.entries(node, path);
-    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "lead", "make", "template", "store", "drain", "wander", "reach"]);
+    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "lead", "make", "template", "store", "drain", "wander", "reach", "formation"]);
     let id = id(p, node, path);
     let on = match get(node, "on").map(|n| p.text(n, &join(path, "on"))) {
         Some(s) if s == "beat" => SpawnOn::Beat,
@@ -170,7 +170,35 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
             ..Value::constant(0.0)
         }
     });
-    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, store, drain, wander, reach, line: node.line }
+    let formation = get(node, "formation").map(|n| {
+        let fp = join(path, "formation");
+        p.check_keys(n, &fp, &["shapes", "hold", "size", "count", "faint", "off_centre", "speed", "scatter"]);
+        if !matches!(template, Template::Emitter(_)) {
+            p.error(n, &fp, "`formation` needs `make: emitter`");
+        }
+        let d = crate::scene_file::model::Formation::default();
+        let mut num = |k: &str, def: f32, lo: f32, hi: f32| get(n, k).map_or(def, |v| p.number(v, &join(&fp, k)).clamp(lo, hi));
+        let (hold, size, count) = (num("hold", d.hold, 0.0, 16.0), num("size", d.size, 0.01, 4.0), num("count", d.count, 1.0, 5000.0));
+        let (faint, off_centre) = (num("faint", d.faint, 0.0, 1.0), num("off_centre", d.off_centre, 0.0, 1.0));
+        let (speed, scatter) = (num("speed", d.speed, 0.0, 10.0), num("scatter", d.scatter, 0.0, 2.0));
+        let mut shapes = Vec::new();
+        if let Some(sn) = get(n, "shapes") {
+            if let Kind::Seq(items) = &sn.kind {
+                for it in items {
+                    let name = p.text(it, &join(&fp, "shapes"));
+                    if crate::formation::SHAPES.contains(&name.as_str()) {
+                        shapes.push(name);
+                    } else {
+                        p.error(it, &join(&fp, "shapes"), format!("unknown shape `{name}`; expected one of {}", crate::formation::SHAPES.join(", ")));
+                    }
+                }
+            } else {
+                p.error(sn, &join(&fp, "shapes"), "expected a list of shape names");
+            }
+        }
+        crate::scene_file::model::Formation { shapes, hold, size, count, faint, off_centre, speed, scatter }
+    });
+    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, store, drain, wander, reach, formation, line: node.line }
 }
 
 /// Parse a list of entities (`emitters:` etc.) with a size limit.

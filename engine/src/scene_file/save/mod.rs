@@ -517,6 +517,13 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
                 ("spawners", "store") => Y::Num(scene.spawners.get(i)?.store),
                 ("spawners", "wander") => Y::Num(scene.spawners.get(i)?.wander),
                 ("spawners", "reach") => Y::Num(scene.spawners.get(i)?.reach),
+                ("spawners", "formation.hold") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.hold),
+                ("spawners", "formation.size") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.size),
+                ("spawners", "formation.count") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.count),
+                ("spawners", "formation.faint") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.faint),
+                ("spawners", "formation.off_centre") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.off_centre),
+                ("spawners", "formation.speed") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.speed),
+                ("spawners", "formation.scatter") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.scatter),
                 _ => return None,
             }
         }

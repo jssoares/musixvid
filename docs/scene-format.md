@@ -555,6 +555,50 @@ with any `make`, though they are meant for emitters. "+ Add > White hole" makes 
 - On the spawner card: "How much matter it holds", "How fast it wanders",
   "How far it wanders"; the emitter's hill is "Hill in the grid under it".
 
+### Formations (`formation:`)
+
+An emitter spawner with a `formation:` block throws out a faint figure of
+particles on each event: an improbable shape, picked at random per hit. The
+figure starts just in front of the camera lens (a little off the middle, big
+on screen), flies forward and gently down, holding its form (with a slow
+tumble) for `hold` beats, then each particle gets a small random kick and it
+falls apart into ordinary matter. Off when absent.
+
+```yaml
+spawners:
+  - id: drive
+    on: other
+    threshold: 0.2
+    max: 8
+    life: 2bars
+    formation:
+      shapes: [mobius, trefoil, penrose, klein, impossible_cube, key, chair, teacup]   # default: all
+      hold: 1          # beats it holds together (default 1)
+      size: 0.5        # on screen at full strength, 1 = picture height (default 0.5)
+      count: 800       # particles at full strength (default 800)
+      faint: 0.6       # 0 = the template's full brightness .. 1 = invisible (default 0.6)
+      off_centre: 0.5  # how far from the middle it starts, 0 centre .. 1 edge (default 0.5)
+      speed: 1.0       # forward speed, scene units per second (default 1)
+      scatter: 0.08    # speed of the break-up kick (default 0.08)
+    make: emitter
+    template:
+      pos: [0, 0, 0]   # unused
+      rate: 0          # the figure is all the matter it makes
+      matter: dust     # its particles' look, colour, size, life, weight come from here
+```
+
+- The hit's strength sets the size (60-100 %), the count (35-100 %) and the
+  brightness (40-100 %). Everything is seeded by the hit, so `--snapshot` and
+  `--video` renders show the same figures every time.
+- The CPU writes the figure straight into the particle buffer; a held particle
+  ignores every force (it flies in a straight line), so the shape stays crisp.
+- Needs `make: emitter`. Only the template's colour, size, life, shape,
+  weight, `grounded` and `matter` are used.
+- On the spawner card: "How long a shape holds together (beats)", "How big
+  shapes are on screen", "How many specks make a shape", "How faint the shapes
+  are", "How far off-centre shapes leave", "How fast shapes fly away", "How
+  hard shapes burst apart". Saved on Save; Reset restores the spawner.
+
 ## Fields (global motion)
 
 ```yaml

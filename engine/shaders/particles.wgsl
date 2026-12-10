@@ -17,7 +17,8 @@ struct Particle {
                     // never read this directly (see pack_shape below)
     matter: u32,    // matter state + the one before (see matter_state in fluid.wgsl)
     age: f32,       // seconds in its current matter state
-    _spare: vec2f,
+    hold: vec2f,    // `formation:` figures (src/formation.rs): x = seconds left holding
+                    // its form (0 = a normal particle), y = speed of the break-up kick
 }
 
 // Slot counts. Must equal MAX_EMITTERS / MAX_SINKS / MAX_VORTICES in
@@ -288,6 +289,7 @@ fn try_spawn(i: u32, p: ptr<function, Particle>) -> bool {
         let m = u32(e.extra.w + 0.5);
         (*p).matter = m | (m << 8u);
         (*p).age = 0.0;
+        (*p).hold = vec2f(0.0);
         return true;
     }
     return false;
@@ -309,6 +311,22 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
             particles_rw[i] = p;
             return;
         }
+    }
+
+    if (p.hold.x > 0.0) {
+        // A `formation:` figure holding its form: a straight line, no forces.
+        p.hold.x -= dt;
+        if (p.hold.x > 0.0) {
+            p.motion = p.vel;
+            p.pos += p.vel * dt;
+            p.life -= dt * p.decay;
+            particles_rw[i] = p;
+            return;
+        }
+        // Time's up: keep a little of the flight, add a small random kick,
+        // and from here on it's ordinary matter.
+        p.hold.x = 0.0;
+        p.vel = p.vel * 0.3 + random_dir(rand(i, P.frame_seed + 11.0), rand(i, P.frame_seed + 12.0)) * p.hold.y;
     }
 
     if (p.sink > 0u) {

@@ -215,6 +215,12 @@ pub fn save_scene_text(text: &str, scene: &Scene, dirty: &[EditOrigin], lists: &
             }
             want(&path, None);
         }
+        // `formation:` (only when the spawner has one).
+        if sp.formation.is_some() {
+            for k in ["hold", "size", "count", "faint", "off_centre", "speed", "scatter"] {
+                want(&format!("spawners[{}].formation.{k}", sp.id), None);
+            }
+        }
     }
     let is_list = |p: &str| ["emitters[", "sinks[", "vortices[", "spawners["].iter().any(|l| p.starts_with(l));
     paths.extend(dirty.iter().filter(|d| !is_list(&d.yaml_path)).cloned());

@@ -135,6 +135,9 @@ pub struct ScenePacker {
     slot_keys: std::sync::Arc<[String]>,
     /// Where the sink in each GPU slot was last frame (for `GpuSink::vel`).
     slot_pos: [Vec3; MAX_SINKS],
+    /// `formation:` figures packed this step: (first ring slot, particles),
+    /// for `Particles::write_formations` to copy into the buffer.
+    pub formations: Vec<(u32, Vec<crate::formation::GpuParticle>)>,
 }
 
 impl ScenePacker {
@@ -184,6 +187,15 @@ impl ScenePacker {
                 burst_velocity[b.emitter] = b.velocity;
                 burst_pitch[b.emitter] = b.pitch.unwrap_or(-1.0);
             }
+        }
+
+        // `formation:` figures take the next ring slots, written by the CPU.
+        self.formations.clear();
+        for b in &state.formations {
+            let parts = crate::formation::build(b, &state.camera, aspect, matter_slot(&state.matter.ids, &b.matter));
+            let n = (parts.len() as u32).min(count);
+            let first = take_slots(&mut self.ring, n, count);
+            self.formations.push((first, parts.into_iter().take(n as usize).collect()));
         }
 
         let mut budget = [0i32; MAX_EMITTERS];
