@@ -227,6 +227,8 @@ pub struct LatticeState {
     /// `lattice.thin`: dim lines closer than this on screen (fraction of
     /// the screen height); 0 = off.
     pub thin: f32,
+    /// `lattice.thin_even`: fade by the cell's smaller side, both directions.
+    pub thin_even: bool,
     /// Hills in the grid under emitters with `bump` (white holes):
     /// [x, y, height, unused]; empty = none.
     pub bumps: Vec<[f32; 4]>,

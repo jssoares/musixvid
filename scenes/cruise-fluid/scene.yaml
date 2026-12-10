@@ -339,7 +339,10 @@ lattice:
   # Far away the lines crowd together on screen and add up to a bright
   # band; fade each line as its gap to the next shrinks below this
   # (a fraction of the screen height), so the grid dissolves into the dark.
-  thin: 0.012
+  thin: 0.009
+  # Judge the fade by the cell, not the line: the lines towards the
+  # horizon fade where the lines across do, so far squares fade as one.
+  thin_even: true
   # Colour near the holes, from the particles' own palette: down a black
   # hole's funnel the lines warm towards the disc dust's amber (redshift),
   # up a white hole's spike they cool to the flash's icy white (blueshift).

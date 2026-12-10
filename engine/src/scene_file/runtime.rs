@@ -622,6 +622,7 @@ impl SceneRuntime {
                 feed_plane,
                 inflow,
                 thin: l.thin,
+                thin_even: l.thin_even,
                 // White holes: a gentle hill under each emitter with a `bump`.
                 bumps: emitters.iter().filter(|e| e.bump > 0.0).take(crate::lattice::MAX_BUMPS).map(|e| [e.pos.x, e.pos.y, e.bump, 0.0]).collect(),
                 // ...and a spike (and an outward push) under each with `spike` / `push`.

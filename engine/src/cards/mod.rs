@@ -274,6 +274,14 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                     ui.label("colour");
                 });
                 number(ui, &mut ed, "sag into wells", &mut l.wells, 0.0..=1.0);
+                // `lattice.thin_even`: far cells fade as squares.
+                if ui
+                    .checkbox(&mut l.thin_even, "Fade far lines evenly in both directions")
+                    .on_hover_text("far away, the lines across the view and the lines towards the horizon fade out together, so the far grid fades as whole squares; off = each line fades by its own gap (needs a crowd fade, `thin`)")
+                    .changed()
+                {
+                    ed.mark_field("lattice.thin_even".into());
+                }
                 // `lattice.hole_tint`: colour shift down wells and up spikes.
                 if ui
                     .add(egui::Slider::new(&mut l.hole_tint, 0.0..=1.0).text("How much the lines change colour near holes"))

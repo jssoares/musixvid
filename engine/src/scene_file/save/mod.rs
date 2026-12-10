@@ -477,6 +477,7 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
         "world" => Y::Map(["bend", "bend_radius", "bend_angle"].iter().filter_map(|k| Some((k.to_string(), values.get(&format!("world.{k}"))?.clone()))).collect()),
         "render.background" => hex(&scene.render.background),
         "lattice.color" => hex(&scene.lattice.as_ref()?.color),
+        "lattice.thin_even" => Y::Bool(scene.lattice.as_ref()?.thin_even),
         "lattice.hole_tint" => Y::Num(scene.lattice.as_ref()?.hole_tint),
         "lattice.well_color" => hex(&scene.lattice.as_ref()?.well_color),
         "lattice.spike_color" => hex(&scene.lattice.as_ref()?.spike_color),

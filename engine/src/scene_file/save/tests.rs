@@ -514,3 +514,20 @@ fn formation_saves_and_loads() {
     let (out, _) = save_scene_text(plain, &scene, &[], &[]).unwrap();
     assert_eq!(out, plain);
 }
+
+/// `lattice.thin_even` (Grid card) is off by default, is added on save and
+/// loads back as set.
+#[test]
+fn thin_even_saves_and_loads() {
+    let text = "lattice:\n  spacing: 0.2\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let l = scene.lattice.as_mut().unwrap();
+    assert!(!l.thin_even);
+    l.thin_even = true;
+    let edits = [edit("lattice.thin_even")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(out, "lattice:\n  spacing: 0.2\n  thin_even: true\n");
+    let (back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert!(back.lattice.unwrap().thin_even);
+}

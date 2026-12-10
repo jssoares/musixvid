@@ -596,6 +596,11 @@ pub struct Lattice {
     /// dim, gone at 40 % of it). 0 = off. Hides the bright band the far
     /// grid makes at a grazing angle.
     pub thin: f32,
+    /// `thin_even: true`: fade both line directions by the cell's smaller
+    /// on-screen side, so the far grid fades out as whole squares (the
+    /// lines towards the horizon fade where the lines across do). Off by
+    /// default: each line fades by its own gap to the next parallel line.
+    pub thin_even: bool,
     /// Colour shift near holes (`hole_tint:`, 0..1, 0 = off): down a well's
     /// dent the lines turn towards `well_color` (redshift), up a white
     /// hole's spike towards `spike_color` (blueshift). Colour only.

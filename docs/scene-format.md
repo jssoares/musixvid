@@ -732,6 +732,11 @@ lattice:
   way), following the beat grid. It wraps after one line spacing, so it looks endless (no need
   for an `lfo: saw` on `pos`). Bindable, e.g. `scroll: [{ from: mix.rms, range: [0, 1] }, 0]`
   scrolls faster when it's loud. Pauses with playback.
+- **Fade far lines evenly** (`thin_even: true`, default false; Grid card *Fade far lines evenly
+  in both directions*): with `thin`, each line normally fades by its own on-screen gap to the
+  next parallel line, so the lines across the view fade long before the lines towards the
+  horizon. `thin_even` fades both by the cell's smaller on-screen side, so the far grid fades
+  out as whole squares.
 - **Colour near holes** (`hole_tint: 0..1`, default 0 = off; plain number): down a well's
   dent the lines warm towards `well_color` (default `"#ffb070"`, the warm dust: a redshift),
   up a white hole's spike (`emitters[].spike`) they cool towards `spike_color` (default

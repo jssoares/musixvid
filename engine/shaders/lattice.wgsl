@@ -38,7 +38,8 @@ struct LatticeParams {
     // z = front width (`feed.wide` only), w unused].
     spots: array<vec4f, 16>,
     // `lattice.feed.inflow`: x = wells that squeeze the grid (0 = off),
-    // y, z, w unused. Per well, sinks[i].radius = [radius, squeeze, 0, reach].
+    // y = 1 for `lattice.thin_even` (fade by the cell's smaller side), z, w unused.
+    // Per well, sinks[i].radius = [radius, squeeze, 0, reach].
     flow: vec4u,
     // White holes: hills in the grid, xy = centre, z = height (0 = unused).
     bumps: array<vec4f, 4>,
@@ -485,6 +486,19 @@ fn vs_lattice(@builtin(vertex_index) vi: u32) -> VOut {
         var footprint = 0.0;
         if (out.clip.w > 1e-4 && other.w > 1e-4) {
             footprint = length(out.clip.xy / out.clip.w - other.xy / other.w) * 0.5;
+        }
+        if (L.flow.y > 0u) {
+            // `lattice.thin_even`: judge by the cell, not the line. Also
+            // measure one step ALONG the line (to the next crossing) and
+            // keep the smaller gap, so lines towards the horizon fade where
+            // the lines across the view do: far cells fade out as squares.
+            let along_step = vec3f(spacing, spacing, 0.0) - main_step;
+            let next = V.view_proj * vec4f(bend(neighbour(world, pre, h, along_step)), 1.0);
+            var gap = 0.0;
+            if (out.clip.w > 1e-4 && next.w > 1e-4) {
+                gap = length(out.clip.xy / out.clip.w - next.xy / next.w) * 0.5;
+            }
+            footprint = min(footprint, gap);
         }
         let thin = select(SQUEEZE_THIN, L.land_offset.z, L.land_offset.z > 0.0);
         out.color *= smoothstep(0.4 * thin, thin, footprint);

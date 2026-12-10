@@ -75,7 +75,7 @@ pub struct LatticeParams {
     /// Two per spot: [xyz = centre, w = fed], [x = reach, y = glow, 0, 0].
     pub spots: [[f32; 4]; 2 * MAX_SPOTS],
     /// `lattice.feed.inflow`: x = wells that squeeze the grid (0 = off),
-    /// y, z, w unused. Per well, `sinks[i].radius` carries
+    /// y = 1 for `lattice.thin_even`, z, w unused. Per well, `sinks[i].radius` carries
     /// [radius, squeeze (halvings at the core), 0, reach].
     pub flow: [u32; 4],
     /// White holes: hills in the grid, [x, y, height, 0] (height 0 = unused).
@@ -175,6 +175,8 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
             slot.radius = [s.radius, u, 0.0, s.radius * FLOW_REACH];
         }
     }
+    // `lattice.thin_even`: fade by the cell's smaller on-screen side.
+    params.flow[1] = l.thin_even as u32;
     // Fine lines round fed wells: every patch is as big as the widest
     // reach, in quarter spacings (at least one line, at most FINE_LINES).
     let spots = &l.feed[..l.feed.len().min(MAX_SPOTS)];
