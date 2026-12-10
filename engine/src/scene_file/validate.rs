@@ -114,6 +114,7 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
                 Source::Hits(s) | Source::Pitch(s) | Source::Note(s) if !names.voices.contains(s) => Some(format!("unknown voice \"{s}\"")),
                 Source::Steps(st) => match &st.on {
                     SpawnOn::Voice(s) if !names.voices.contains(s) => Some(format!("steps: unknown voice \"{s}\" in `on`")),
+                    SpawnOn::Signal(s) => Some(format!("steps: `on: {s}` (a signal) only works on spawners")),
                     _ if st.values.is_empty() => Some("steps: needs at least one value".into()),
                     _ => None,
                 },
@@ -153,6 +154,11 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
             && !names.voices.contains(voice)
         {
             err(&mut errs, sp.line, &format!("{path}.on"), format!("unknown voice \"{voice}\""));
+        }
+        if let SpawnOn::Signal(s) = &sp.on
+            && !names.signals.contains(s)
+        {
+            err(&mut errs, sp.line, &format!("{path}.on"), format!("unknown signal \"{s}\""));
         }
         if let Template::Emitter(e) = &sp.template
             && let Some(b) = &e.bursts

@@ -360,6 +360,8 @@ pub fn on_from_word(s: &str) -> SpawnOn {
         "beat" => SpawnOn::Beat,
         "bar" => SpawnOn::Bar,
         "section" => SpawnOn::Section,
+        // Voices have no dots; analysis signals do (`mix.band.high`).
+        v if v.contains('.') => SpawnOn::Signal(v.to_string()),
         v => SpawnOn::Voice(v.to_string()),
     }
 }
@@ -367,7 +369,7 @@ pub fn on_from_word(s: &str) -> SpawnOn {
 /// The word `on_from_word` reads back.
 pub fn on_to_word(on: &SpawnOn) -> &str {
     match on {
-        SpawnOn::Voice(v) => v,
+        SpawnOn::Voice(v) | SpawnOn::Signal(v) => v,
         SpawnOn::Beat => "beat",
         SpawnOn::Bar => "bar",
         SpawnOn::Section => "section",

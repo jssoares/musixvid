@@ -95,10 +95,7 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
     p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "lead", "make", "template", "store", "drain", "wander", "reach", "formation", "fade_out", "ringdown", "ring_freq", "swallow"]);
     let id = id(p, node, path);
     let on = match get(node, "on").map(|n| p.text(n, &join(path, "on"))) {
-        Some(s) if s == "beat" => SpawnOn::Beat,
-        Some(s) if s == "bar" => SpawnOn::Bar,
-        Some(s) if s == "section" => SpawnOn::Section,
-        Some(s) => SpawnOn::Voice(s),
+        Some(s) => crate::scene_file::parse_value::on_from_word(&s),
         None => {
             p.error(node, path, "missing `on` (a voice, beat, bar or section)");
             SpawnOn::Beat

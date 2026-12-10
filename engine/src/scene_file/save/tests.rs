@@ -616,3 +616,23 @@ fn swallow_saves_and_loads() {
     crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[wells]").unwrap();
     assert_eq!(back.spawners, orig.spawners);
 }
+
+/// White holes opened by a signal: `on: mix.band.high` (a dotted name is a
+/// signal) saves, loads back as a signal, and Reset brings back the timer.
+#[test]
+fn spawner_on_signal_saves_and_loads() {
+    let text = "spawners:\n  - id: white-holes\n    on: bar   # timer\n    cooldown: 3bars\n    max: 3\n    life: 64bars\n    store: 20\n    make: emitter\n    template:\n      pos: [0, 0, 0]\n      rate: 100\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    assert_eq!(scene.spawners[0].on, SpawnOn::Bar);
+    scene.spawners[0].on = crate::scene_file::on_from_word("mix.band.high");
+    scene.spawners[0].threshold = 0.12;
+    let (out, skipped) = save_scene_text(text, &scene, &[edit("spawners[0].on"), edit("spawners[0].threshold")], &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out.contains("on: mix.band.high   # timer"), "{out}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!((back.spawners[0].on.clone(), back.spawners[0].threshold), (SpawnOn::Signal("mix.band.high".into()), 0.12));
+    assert_eq!(crate::scene_file::on_from_word("vocals"), SpawnOn::Voice("vocals".into()));
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[white-holes]").unwrap();
+    assert_eq!(back.spawners, orig.spawners);
+}

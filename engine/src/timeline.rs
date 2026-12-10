@@ -21,7 +21,7 @@ pub struct Timeline {
     /// Peak mix loudness per bucket, 0..1.
     pub loud: Vec<f32>,
     /// (time, true = drive release / false = well, spawner id).
-    pub marks: Vec<(f64, bool, String)>,
+    pub marks: Vec<(f64, u8, String)>,
     /// Runtime generation the marks were made for.
     pub marks_gen: Option<u64>,
     pub show_marks: bool,
@@ -71,12 +71,17 @@ impl Timeline {
     }
 
     /// Replace the event markers with `marks` from the scene's spawners.
-    pub fn set_marks(&mut self, gen_: u64, marks: Vec<(String, bool, Vec<f64>)>) {
-        self.marks = marks.into_iter().flat_map(|(id, drive, ts)| ts.into_iter().map(move |t| (t, drive, id.clone()))).collect();
+    pub fn set_marks(&mut self, gen_: u64, marks: Vec<(String, u8, Vec<f64>)>) {
+        self.marks = marks.into_iter().flat_map(|(id, kind, ts)| ts.into_iter().map(move |t| (t, kind, id.clone()))).collect();
         self.marks.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.marks_gen = Some(gen_);
     }
 }
+
+/// Timeline mark kinds (see `SceneRuntime::spawn_marks`).
+pub const MARK_WELL: u8 = 0;
+pub const MARK_DRIVE: u8 = 1;
+pub const MARK_WHITE: u8 = 2;
 
 /// Muted section tints (repeated labels share one).
 const TINTS: [Color32; 6] = [
@@ -112,7 +117,7 @@ pub fn draw(ctx: &egui::Context, tl: &mut Timeline, time_s: f64, playing: bool) 
                 let track_w = (ui.available_width() - toggle_w - 8.0).max(50.0);
                 let (track, resp) = ui.allocate_exact_size(Vec2::new(track_w, HEIGHT - 10.0), Sense::click_and_drag());
                 track_ui(ui, tl, track, &resp, time_s, dur, &mut act);
-                let marks = ui.selectable_label(tl.show_marks, egui::RichText::new("Marks").small()).on_hover_text("show or hide the faint event marks (drive releases and wells)");
+                let marks = ui.selectable_label(tl.show_marks, egui::RichText::new("Marks").small()).on_hover_text("show or hide the faint event marks (drive releases, wells and white holes)");
                 if marks.clicked() {
                     tl.show_marks = !tl.show_marks;
                 }
@@ -157,12 +162,16 @@ fn track_ui(ui: &egui::Ui, tl: &Timeline, r: Rect, resp: &egui::Response, time_s
         let pts: Vec<Pos2> = tl.loud.iter().enumerate().map(|(i, v)| Pos2::new(r.left() + r.width() * i as f32 / (tl.loud.len() - 1) as f32, base - v * 8.0)).collect();
         p.add(egui::Shape::line(pts, Stroke::new(1.0, Color32::from_white_alpha(90))));
     }
-    // Event markers, faint: drive releases amber, wells blue.
+    // Event markers, faint: drive releases amber, wells blue, white holes ice.
     if tl.show_marks {
-        for (t, drive, _) in &tl.marks {
+        for (t, kind, _) in &tl.marks {
             let x = x_of(*t);
             // Wells are frequent: short and fainter; drive releases are rare.
-            let (c, h) = if *drive { (crate::overlay::ACCENT.gamma_multiply(0.6), blocks.height()) } else { (Color32::from_rgba_unmultiplied(120, 170, 255, 40), blocks.height() * 0.4) };
+            let (c, h) = match *kind {
+                MARK_DRIVE => (crate::overlay::ACCENT.gamma_multiply(0.6), blocks.height()),
+                MARK_WHITE => (Color32::from_rgba_unmultiplied(225, 240, 255, 150), blocks.height() * 0.7),
+                _ => (Color32::from_rgba_unmultiplied(120, 170, 255, 40), blocks.height() * 0.4),
+            };
             p.line_segment([Pos2::new(x, blocks.top()), Pos2::new(x, blocks.top() + h)], Stroke::new(1.0, c));
             p.circle_filled(Pos2::new(x, blocks.top() + 2.0), 2.0, c);
         }
@@ -187,9 +196,13 @@ fn track_ui(ui: &egui::Ui, tl: &Timeline, r: Rect, resp: &egui::Response, time_s
         }
         let near = 4.0 * dur / r.width() as f64;
         if tl.show_marks
-            && let Some((mt, drive, id)) = tl.marks.iter().find(|m| (m.0 - t).abs() < near)
+            && let Some((mt, kind, id)) = tl.marks.iter().find(|m| (m.0 - t).abs() < near)
         {
-            let what = if *drive { "the drive releases a shape" } else { "a well appears" };
+            let what = match *kind {
+                MARK_DRIVE => "the drive releases a shape",
+                MARK_WHITE => "a white hole opens",
+                _ => "a well appears",
+            };
             tip.push_str(&format!("\n{}: {what} ({id})", mmss(*mt)));
         }
         tip.push_str("\nblocks = song sections, ticks = bars, line = loudness");

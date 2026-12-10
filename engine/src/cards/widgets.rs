@@ -524,6 +524,7 @@ pub fn steps_summary(st: &StepsCard) -> String {
         SpawnOn::Beat => "on beats".into(),
         SpawnOn::Bar => "on bars".into(),
         SpawnOn::Section => "on section changes".into(),
+        SpawnOn::Signal(s) => format!("while {s} is high"),
     };
     if st.every > 1 {
         on += &format!(" (every {})", st.every);
@@ -641,7 +642,7 @@ pub(super) fn hue(ui: &mut Ui, ed: &mut Ed, c: &mut Color) {
 
 pub(super) fn on_word(on: &SpawnOn) -> &str {
     match on {
-        SpawnOn::Voice(v) => v,
+        SpawnOn::Voice(v) | SpawnOn::Signal(v) => v,
         SpawnOn::Beat => "beat",
         SpawnOn::Bar => "bar",
         SpawnOn::Section => "section",
@@ -685,9 +686,18 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
     ui.small("Edits apply to the next ones that appear.");
     let current = on_word(&sp.on).to_string();
     let mut choice = current.clone();
+    // White holes (a store that empties) say what opens them, and can also
+    // follow a signal: the bright high end of the mix.
+    let white = sp.store > 0.0;
     ui.horizontal(|ui| {
-        ui.label("Appears on");
-        let choices = appears_choices(sounds);
+        ui.label(if white { "What music opens a white hole" } else { "Appears on" });
+        let mut choices = appears_choices(sounds);
+        if white || matches!(sp.on, SpawnOn::Signal(_)) {
+            choices.insert(0, ("The high end of the mix (bright)".into(), "mix.band.high".into()));
+        }
+        if let Some(c) = choices.iter_mut().find(|c| c.1 == "bar") {
+            c.0 = "Bar (a timer)".into();
+        }
         let text = choices.iter().find(|(_, w)| *w == current).map_or(current.as_str(), |(l, _)| l.as_str());
         egui::ComboBox::from_id_salt("appears").selected_text(text).show_ui(ui, |ui| {
             for (label, word) in &choices {
@@ -696,15 +706,11 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
         });
     });
     if choice != current {
-        sp.on = match choice.as_str() {
-            "beat" => SpawnOn::Beat,
-            "bar" => SpawnOn::Bar,
-            "section" => SpawnOn::Section,
-            v => SpawnOn::Voice(v.to_string()),
-        };
+        sp.on = crate::scene_file::on_from_word(&choice);
         ed.mark_field(format!("{p}.on"));
     }
-    if ui.add(egui::Slider::new(&mut sp.threshold, 0.0..=1.0).text("only hits stronger than")).changed() {
+    let gate = if matches!(sp.on, SpawnOn::Signal(_)) { "only while (2 s average) above" } else { "only hits stronger than" };
+    if ui.add(egui::Slider::new(&mut sp.threshold, 0.0..=1.0).text(gate)).changed() {
         ed.mark_field(format!("{p}.threshold"));
     }
     let mut cd = sp.cooldown.unwrap_or(Period::Beats(1.0));

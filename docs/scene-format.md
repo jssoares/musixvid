@@ -441,7 +441,7 @@ appear with the music rather than on a loop.
 ```yaml
 spawners:
   - id: bass-wells
-    on: bass            # a voice's events (like `hits:`), or `beat`, `bar`, `section`
+    on: bass            # a voice's events (like `hits:`), or `beat`, `bar`, `section`, or a signal (below)
     threshold: 0.3      # ignore events weaker than this (strength 0..1; default 0)
     cooldown: 1beat     # min time between spawns (period syntax; default none)
     max: 4              # most alive at once (1..32, default 4)
@@ -562,6 +562,27 @@ with any `make`, though they are meant for emitters. "+ Add > White hole" makes 
   spawned wells and swirls.
 - On the spawner card: "How much matter it holds", "How fast it wanders",
   "How far it wanders"; the emitter's hill is "Hill in the grid under it".
+
+### Spawning from a signal (`on: mix.band.high`)
+
+`on:` may also name an analysis signal (any dotted name, e.g. `mix.band.high`,
+`vocals.rms`). The signal is averaged over the last 2 s and checked every 0.1 s;
+while that average is at or above `threshold`, the spawner may fire (strength 1),
+paced by `cooldown` and `max` as usual. So it follows passages, not single hits:
+nothing opens while the signal stays low. Computed from the analysis up front, so
+seeks, `--snapshot` and `--video` agree. Spawners only (not `steps`).
+
+```yaml
+  - id: white-holes
+    on: mix.band.high   # the bright high end of the mix
+    threshold: 0.12     # signals are normalised per track: most music sits low
+    cooldown: 3bars
+    max: 3
+```
+
+On a white-hole spawner (one with a `store`) the card's picker reads "What music
+opens a white hole": the high end of the mix, a voice (vocals, drums, other...),
+or "Bar (a timer)". `MUSIXVID_LOG_BIRTHS=1` prints every spawner's spawn times at load.
 
 ### Black holes swallowing smaller ones (`swallow`)
 

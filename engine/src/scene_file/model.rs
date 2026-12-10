@@ -912,7 +912,17 @@ pub enum SpawnOn {
     Beat,
     Bar,
     Section,
+    /// An analysis signal (a dotted name, e.g. `mix.band.high`), spawners
+    /// only: it can fire while the signal, averaged over the last
+    /// `SIGNAL_WINDOW` seconds, is at or above the spawner's `threshold`
+    /// (checked every `SIGNAL_STEP` s; `cooldown` and `max` pace it).
+    Signal(String),
 }
+
+/// `SpawnOn::Signal`: how often the signal is checked, and how long it is
+/// averaged over (so one bright flicker does not open anything).
+pub const SIGNAL_STEP: f64 = 0.1;
+pub const SIGNAL_WINDOW: f64 = 2.0;
 
 /// The entity a spawner makes copies of.
 #[allow(clippy::large_enum_variant)]

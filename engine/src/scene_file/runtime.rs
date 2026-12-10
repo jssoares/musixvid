@@ -119,6 +119,14 @@ impl SceneRuntime {
         rt.spawn_runs = rt.build_spawn_runs();
         rt.fill_step_times();
         rt.fill_accumulators();
+        // MUSIXVID_LOG_BIRTHS=1: print when each spawner will spawn (for tuning;
+        // after the accumulators, which white holes' `drain` needs).
+        if std::env::var_os("MUSIXVID_LOG_BIRTHS").is_some() {
+            for (sp, run) in rt.scene.spawners.iter().zip(&rt.spawn_runs) {
+                let at: Vec<String> = run.spawn_times(sp, &rt.grid).iter().map(|t| format!("{t:.1}")).collect();
+                eprintln!("births {}: {}", sp.id, at.join(" "));
+            }
+        }
         Ok(rt)
     }
 
@@ -136,6 +144,7 @@ impl SceneRuntime {
                     SpawnOn::Beat => ones(g.beat_times(false, self.duration)),
                     SpawnOn::Bar => ones(g.beat_times(true, self.duration)),
                     SpawnOn::Section => ones(g.section_starts()),
+                    SpawnOn::Signal(name) => signal_triggers(&self.analysis, name, sp.threshold, self.duration),
                 };
                 SpawnerRun::new(sp, triggers)
             })
@@ -188,16 +197,26 @@ impl SceneRuntime {
         self.last_dropped
     }
 
-    /// For the timeline: (spawner id, true = formation drive / false = well,
-    /// event times) of the spawners that make drive releases or wells.
-    pub fn spawn_marks(&self) -> Vec<(String, bool, Vec<f64>)> {
+    /// For the timeline: (spawner id, kind, event times) of the spawners that
+    /// make drive releases (kind `MARK_DRIVE`), wells (`MARK_WELL`) or white
+    /// holes (`MARK_WHITE`: spawners with a `store`).
+    pub fn spawn_marks(&self) -> Vec<(String, u8, Vec<f64>)> {
         self.scene
             .spawners
             .iter()
             .zip(&self.spawn_runs)
             .filter_map(|(sp, run)| {
-                let drive = sp.formation.is_some();
-                (drive || matches!(sp.template, super::model::Template::Sink(_))).then(|| (sp.id.clone(), drive, run.spawn_times(sp, &self.grid)))
+                use crate::timeline::{MARK_DRIVE, MARK_WELL, MARK_WHITE};
+                let kind = if sp.formation.is_some() {
+                    MARK_DRIVE
+                } else if matches!(sp.template, super::model::Template::Sink(_)) {
+                    MARK_WELL
+                } else if sp.store > 0.0 {
+                    MARK_WHITE
+                } else {
+                    return None;
+                };
+                Some((sp.id.clone(), kind, run.spawn_times(sp, &self.grid)))
             })
             .collect()
     }
@@ -797,6 +816,30 @@ pub(crate) fn accumulate_table(input: &Value, decay: f32, analysis: &Analysis, g
     table
 }
 
+/// `on: <signal>` (spawners): a possible trigger every `SIGNAL_STEP` s while
+/// the signal's average over the last `SIGNAL_WINDOW` s is at or above
+/// `threshold` (strength 1). Pure over the analysis, so seeks, `--snapshot`
+/// and `--video` agree.
+pub(crate) fn signal_triggers(analysis: &Analysis, name: &str, threshold: f32, duration: f64) -> Vec<(f64, f32)> {
+    use crate::scene_file::model::{SIGNAL_STEP, SIGNAL_WINDOW};
+    let Some(sig) = analysis.signals.get(name) else { return Vec::new() };
+    let n = (duration / SIGNAL_STEP).floor() as usize;
+    let w = (SIGNAL_WINDOW / SIGNAL_STEP).round() as usize;
+    let vals: Vec<f32> = (0..=n).map(|i| sig.sample(i as f64 * SIGNAL_STEP, 0)).collect();
+    let (mut sum, mut out) = (0.0f64, Vec::new());
+    for i in 0..vals.len() {
+        sum += vals[i] as f64;
+        if i >= w {
+            sum -= vals[i - w] as f64;
+        }
+        // A full window first: the opening samples alone are no passage.
+        if i + 1 >= w && sum / w as f64 >= threshold as f64 {
+            out.push((i as f64 * SIGNAL_STEP, 1.0));
+        }
+    }
+    out
+}
+
 pub(crate) fn step_times(g: &Grid, duration: f64, events: &HashMap<String, Vec<(f64, f32)>>, on: &SpawnOn, threshold: f32) -> Vec<f64> {
     let mut times: Vec<f64> = match on {
         SpawnOn::Voice(v) => events.get(v).map_or_else(Vec::new, |evs| evs.iter().filter(|e| e.1 >= threshold).map(|e| e.0).collect()),
@@ -804,6 +847,8 @@ pub(crate) fn step_times(g: &Grid, duration: f64, events: &HashMap<String, Vec<(
         SpawnOn::Bar => g.beat_times(true, duration),
         // A section *change*: the first section's start is not one.
         SpawnOn::Section => g.section_starts().into_iter().filter(|&t| t > 0.0).collect(),
+        // Rejected by validation for `steps` (spawners only).
+        SpawnOn::Signal(_) => Vec::new(),
     };
     times.sort_by(f64::total_cmp);
     times

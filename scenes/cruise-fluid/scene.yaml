@@ -291,7 +291,12 @@ spawners:
   # dimming with its store, then closes. The wells drink what they spray:
   # white holes give, black holes take.
   - id: white-holes
-    on: bar
+    # Black holes answer to the bass (taking); white holes to the bright
+    # high end of the mix (giving): one opens only while the hats, air and
+    # shimmer are up (2 s average of mix.band.high over `threshold`; the
+    # signal is normalised per track, so most music sits near 0.05).
+    on: mix.band.high
+    threshold: 0.15
     cooldown: 3bars               # a new one at most every 3 bars...
     max: 3                        # ...and never more than 3 at once
     when_full: skip

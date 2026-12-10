@@ -509,7 +509,7 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
                 ("sinks", "body.shape") => body(&scene.sinks.get(i)?.body)?,
                 ("vortices", "body.shape") => body(&scene.vortices.get(i)?.body)?,
                 ("spawners", "on") => Y::Str(match &scene.spawners.get(i)?.on {
-                    SpawnOn::Voice(v) => v.clone(),
+                    SpawnOn::Voice(v) | SpawnOn::Signal(v) => v.clone(),
                     SpawnOn::Beat => "beat".into(),
                     SpawnOn::Bar => "bar".into(),
                     SpawnOn::Section => "section".into(),
