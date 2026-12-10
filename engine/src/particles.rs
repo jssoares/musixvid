@@ -184,9 +184,20 @@ impl Particles {
 
     /// Zero the counters before each simulation step. The spawn part is kept
     /// for the buffer layout but unused; the sink mass counters start afresh.
+    /// (The eaten counters at the start are only cleared after a readback
+    /// copy, see `copy_eaten`, so they sum over all the steps between.)
     pub fn reset_counters(&self, queue: &wgpu::Queue) {
-        let all = [0i32; MAX_EMITTERS + MAX_SINKS];
-        queue.write_buffer(&self.budget, 0, bytemuck::cast_slice(&all));
+        let mass = [0i32; MAX_SINKS];
+        queue.write_buffer(&self.budget, (MAX_EMITTERS * 4) as u64, bytemuck::cast_slice(&mass));
+    }
+
+    /// Record a copy of what each sink ate (swallowed, `feed.give_back`)
+    /// since the last copy, then clear those counters. If no staging buffer
+    /// is free they keep counting until the next try.
+    pub fn copy_eaten(&self, encoder: &mut wgpu::CommandEncoder, eaten: &mut MassReadback, keys: std::sync::Arc<[String]>) {
+        if eaten.copy(encoder, &self.budget, 0, keys) {
+            encoder.clear_buffer(&self.budget, 0, Some((MAX_SINKS * 4) as u64));
+        }
     }
 
     /// Record a copy of this frame's sink mass counters for the readback.

@@ -485,6 +485,8 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
         "lattice.feed.relax" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.relax),
         "lattice.feed.inflow" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.inflow),
         "lattice.feed.letgo" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.letgo),
+        "lattice.feed.radiate" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.radiate),
+        "lattice.feed.give_back" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.give_back),
         _ if path.starts_with("lattice.terrain") => terrain_y(scene.lattice.as_ref()?.terrain.as_ref()?, values, path)?,
         _ if path.starts_with("palette.") => {
             let (name, i, _) = split_entity(path.strip_prefix("palette.")?)?;

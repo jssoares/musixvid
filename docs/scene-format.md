@@ -697,7 +697,8 @@ lattice:
     spread: 0.3    # how fast it spreads outward, units per second (default 0.3)
     fade: 6        # seconds to fade back once feeding stops (default 6)
     bright: 1.0    # extra brightness of fresh lines (default 1.0)
-    radiate: 0     # grains per second sent back out by a fully fed well (default 0 = none)
+    radiate: 0     # most grains per second a well sends back out (default 0 = none)
+    give_back: 0.1 # share (0..1) of the matter a well swallowed that it may send back (default 0.1)
     matter: dust   # matter state of those grains; looks like the first emitter of that matter
     wide: 0        # units/s a front of finer grid spreads over the WHOLE grid (default 0 = patches only)
     relax: 30      # with `wide`: seconds the whole grid takes to relax back to normal
@@ -705,9 +706,17 @@ lattice:
     letgo: 8       # with `inflow`: seconds a hole takes to let the grid go once it stops feeding (default 8)
 ```
 
-`radiate` (Hawking-like): each fed well becomes a slow, faint emitter circling just outside it,
-sending tiny grains outward, so matter circulates. It needs an emitter with the same `matter`
-to copy its look from.
+`radiate` (Hawking-like): a black hole never starts matter, it only gives back part of what it
+has swallowed. With `radiate` > 0, each pulling well swallows the free particles that reach its
+core (the inner 15 % of its radius): they vanish, and the GPU counts their weight per well
+(read back a frame late). `give_back` of that goes into the well's store, which starts at
+zero. While the store holds something, the well is a slow, faint emitter circling just outside
+it, sending tiny grains outward (at most `radiate` a second, emptying the store over about a
+second); each grain sent is taken from the store, so a well never sends back more than
+`give_back` of what it ate. When a well dies or is swallowed (finale), its store goes with it.
+It needs an emitter with the same `matter` to copy its look from. Scene card (grid):
+"How much dust black holes send back out" (`radiate`) and "How much a black hole gives back
+of what it swallowed" (`give_back`).
 
 `wide` (> 0) makes the finer grid spread over the whole of spacetime instead of a patch: from
 each feeding well a front moves outward at `wide` units per second (and keeps moving, like a

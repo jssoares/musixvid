@@ -76,6 +76,11 @@ impl Engine {
         {
             self.runtime.set_sink_weights(&weights);
         }
+        if let Some(eaten) = self.eaten.poll(&self.gpu.device)
+            && !self.deterministic
+        {
+            self.runtime.add_sink_eaten(&eaten);
+        }
 
         // The inspector's copy of the scene (taken here, before the GPU
         // borrows below; its live numbers are at most one frame old).
@@ -102,10 +107,12 @@ impl Engine {
             let last = i + 1 == steps.len();
             if last {
                 self.particles.copy_mass(&mut encoder, &mut self.mass, self.packer.slot_keys());
+                self.particles.copy_eaten(&mut encoder, &mut self.eaten, self.packer.slot_keys());
             }
             queue.submit([encoder.finish()]);
             if last {
                 self.mass.after_submit();
+                self.eaten.after_submit();
             }
             self.last_ctx = ctx;
             self.last_state = state;

@@ -318,6 +318,9 @@ pub struct SceneState {
     pub signals: Vec<(String, f32)>,
     /// Spawned things dropped this frame because a GPU list was full.
     pub dropped: usize,
+    /// `lattice.feed.give_back`: radius of each pulling sink's eating core,
+    /// as a share of its radius (0 = sinks swallow nothing).
+    pub eat_core: f32,
     /// `fluid:` this frame (None = the scene has no fluid).
     pub fluid: Option<super::matter::FluidFrame>,
     /// `matter:` states and changes this frame.

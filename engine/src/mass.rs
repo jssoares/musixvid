@@ -48,6 +48,9 @@ pub struct MassReadback {
     staging: [Staging; 2],
     /// Number handed to the next copy.
     next_seq: u64,
+    /// Counts since the last copy (what sinks ate), not a level: every ready
+    /// copy is added up instead of keeping only the newest.
+    sum: bool,
 }
 
 impl MassReadback {
@@ -62,18 +65,25 @@ impl MassReadback {
             stage: Stage::Idle,
             seq: 0,
         };
-        MassReadback { staging: [make(), make()], next_seq: 0 }
+        MassReadback { staging: [make(), make()], next_seq: 0, sum: false }
+    }
+
+    /// For counters cleared after each copy (what each sink ate): `poll`
+    /// adds up every copy that arrived instead of keeping the newest.
+    pub fn summing(device: &wgpu::Device) -> MassReadback {
+        MassReadback { sum: true, ..MassReadback::new(device) }
     }
 
     /// Record a copy of the counters (at `offset` in `src`) into a free
     /// staging buffer. `keys` are this frame's sinks, slot by slot.
-    pub fn copy(&mut self, encoder: &mut wgpu::CommandEncoder, src: &wgpu::Buffer, offset: u64, keys: Arc<[String]>) {
-        if let Some(s) = self.staging.iter_mut().find(|s| matches!(s.stage, Stage::Idle)) {
-            encoder.copy_buffer_to_buffer(src, offset, &s.buffer, 0, SIZE);
-            s.stage = Stage::Copied(keys);
-            s.seq = self.next_seq;
-            self.next_seq += 1;
-        }
+    /// Returns whether a copy was recorded.
+    pub fn copy(&mut self, encoder: &mut wgpu::CommandEncoder, src: &wgpu::Buffer, offset: u64, keys: Arc<[String]>) -> bool {
+        let Some(s) = self.staging.iter_mut().find(|s| matches!(s.stage, Stage::Idle)) else { return false };
+        encoder.copy_buffer_to_buffer(src, offset, &s.buffer, 0, SIZE);
+        s.stage = Stage::Copied(keys);
+        s.seq = self.next_seq;
+        self.next_seq += 1;
+        true
     }
 
     /// Call right after `queue.submit`: start mapping what was just copied.
@@ -112,17 +122,26 @@ impl MassReadback {
             })
             .collect();
         let newest = newest_ready(&states);
-        let mut out = None;
+        let mut out: Option<HashMap<String, f32>> = None;
         for (i, s) in self.staging.iter_mut().enumerate() {
             let Stage::Mapping(keys, _) = &s.stage else { continue };
             match states[i].1 {
                 MAP_OK => {
-                    if Some(i) == newest {
+                    if Some(i) == newest || self.sum {
                         let counts: Vec<u32> = match s.buffer.get_mapped_range(..) {
                             Ok(view) => bytemuck::cast_slice(&view).to_vec(),
                             Err(_) => Vec::new(),
                         };
-                        out = Some(attribute_mass(keys, &counts));
+                        let got = attribute_mass(keys, &counts);
+                        out = Some(match out.take() {
+                            Some(mut all) if self.sum => {
+                                for (k, w) in got {
+                                    *all.entry(k).or_insert(0.0) += w;
+                                }
+                                all
+                            }
+                            _ => got,
+                        });
                     }
                     // An older ready copy is just stale: free it too.
                     s.buffer.unmap();

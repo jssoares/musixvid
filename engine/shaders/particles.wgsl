@@ -130,7 +130,8 @@ fn bend(p: vec3f) -> vec3f {
     let b = dot(d, vec2f(V.bend.z, -V.bend.y));
     return vec3f(p.xy, p.z + V.bend.x * (a * a - b * b));
 }
-// Entries 0..MAX_EMITTERS are unused (spawning uses ring slots, see try_spawn).
+// Entries 0..MAX_SINKS sum what each sink slot ate (swallowed, `feed.give_back`),
+// cleared by the CPU after each readback; the rest up to MAX_EMITTERS are unused.
 // Entries MAX_EMITTERS.. count the particles each sink slot holds this frame (zeroed
 // by the CPU, read back as the sinks' `mass`, see src/mass.rs).
 @group(0) @binding(4) var<storage, read_write> budget: array<atomic<i32>, MAX_EMITTERS + MAX_SINKS>;
@@ -430,6 +431,19 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
     // Mass: sum the weights (in 1/256 steps, see pack_shape) of what each sink holds.
     if (p.sink > 0u && p.life > 0.0) {
         atomicAdd(&budget[MAX_EMITTERS + min(p.sink - 1u, MAX_SINKS - 1u)], i32(shape_weight_steps(p.shape)));
+    }
+    // `lattice.feed.give_back`: a sink with an eating core (vel.w = its
+    // radius, 0 = none) swallows the free matter that reaches it. budget[k]
+    // sums the weight it ate since the last readback (src/mass.rs).
+    if (p.sink == 0u && p.life > 0.0) {
+        for (var k = 0u; k < P.sink_count; k++) {
+            let s = P.sinks[k];
+            if (s.vel.w > 0.0 && s.pos.w > 0.0 && length(s.pos.xy - p.pos.xy) < s.vel.w) {
+                p.life = 0.0;
+                atomicAdd(&budget[k], i32(shape_weight_steps(p.shape)));
+                break;
+            }
+        }
     }
     add_matter(p);
     particles_rw[i] = p;

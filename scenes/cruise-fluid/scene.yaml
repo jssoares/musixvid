@@ -346,7 +346,8 @@ lattice:
     spread: 0.25        # units per second it spreads outward
     fade: 6             # seconds to fade back once feeding stops
     bright: 0.8         # fresh lines glow this much extra (with wide: the travelling front's edge)
-    radiate: 0          # black holes only swallow: nothing comes back out (was 400)
+    radiate: 400        # most grains per second a hole sends back out...
+    give_back: 0.1      # ...but only this share of the matter it has actually swallowed (none before)
     matter: dust
     wide: 0             # 0.6 = the division travels out from feeding wells over the whole grid in waves (off: inflow instead)
     inflow: 0.6         # how hard holes squeeze the grid: 4 x 0.6 = 2.4 halvings at a hungry hole's core (cells ~1/5 as wide)

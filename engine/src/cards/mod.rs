@@ -315,6 +315,8 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                     plain(ui, "How slowly it relaxes (s)", "relax", &mut f.relax, 1.0..=120.0, "seconds the whole grid takes to go back to normal once a wave has crossed it; new waves start once it has");
                     plain(ui, "How hard holes squeeze the grid", "inflow", &mut f.inflow, 0.0..=1.0, "the grid lines round each pulling well are pulled in towards it, bunched up so the grid looks finer there; the more a hole feeds, the tighter it squeezes (0.5 = cells a quarter as wide at the core); 0 = off");
                     plain(ui, "How slowly it lets go", "letgo", &mut f.letgo, 0.5..=60.0, "seconds a hole takes to let the grid go back to normal once it stops feeding");
+                    plain(ui, "How much dust black holes send back out", "radiate", &mut f.radiate, 0.0..=1000.0, "most faint grains a second a black hole sends back out (Hawking-like); it only gives back matter it has swallowed; 0 = none");
+                    plain(ui, "How much a black hole gives back of what it swallowed", "give_back", &mut f.give_back, 0.0..=1.0, "share of the matter a black hole has actually swallowed that it sends back out as faint grains; a hole that has eaten nothing sends nothing");
                 }
                 let label = if l.terrain.is_some() { "⛰ Mountains and valley…" } else { "⛰ Add mountains…" };
                 if ui.button(label).clicked() {

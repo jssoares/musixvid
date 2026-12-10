@@ -54,6 +54,7 @@ impl Engine {
         let bloom = Bloom::new(&gpu.device, &shaders, &scene, quality.bloom_levels);
         let particles = Particles::new(&gpu.device, &shaders, quality.particle_count, quality.fluid_cells);
         let mass = MassReadback::new(&gpu.device);
+        let eaten = MassReadback::summing(&gpu.device);
         let lattice = Lattice::new(&gpu.device, &shaders);
         let bodies = Bodies::new(&gpu.device, &shaders);
 
@@ -100,6 +101,7 @@ impl Engine {
             deterministic: options.deterministic,
             last_state,
             mass,
+            eaten,
             last_ctx: FrameContext::default(),
             preset: options.preset,
             output_size: options.output_size,

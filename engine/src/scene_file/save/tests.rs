@@ -459,3 +459,22 @@ fn world_bend_saves_and_loads() {
     crate::scene_file::reset::restore_scene(&mut back, &orig, "").unwrap();
     assert_eq!(back.world, orig.world);
 }
+
+#[test]
+fn feed_give_back_saves_and_loads() {
+    let text = "lattice:\n  spacing: 0.1\n  feed:\n    radiate: 0\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    assert_eq!(scene.lattice.as_ref().unwrap().feed.as_ref().unwrap().give_back, 0.1);
+    let f = scene.lattice.as_mut().unwrap().feed.as_mut().unwrap();
+    f.give_back = 0.25;
+    f.radiate = 400.0;
+    let edits = [edit("lattice.feed.give_back"), edit("lattice.feed.radiate")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let f = back.lattice.as_ref().unwrap().feed.as_ref().unwrap();
+    assert_eq!((f.give_back, f.radiate), (0.25, 400.0), "{out}");
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "lattice").unwrap();
+    assert_eq!(back.lattice, orig.lattice);
+}

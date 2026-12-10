@@ -52,7 +52,7 @@ pub struct GpuSink {
     /// ball (body `sphere: true`) that hides particles behind it, 0 = none.
     pub disc: [f32; 4],
     /// xyz = how fast the sink moves (scene units per second), so its disc
-    /// can travel with it; w spare.
+    /// can travel with it; w = radius of its eating core (0 = eats nothing).
     pub vel: [f32; 4],
 }
 
@@ -271,7 +271,8 @@ impl ScenePacker {
                 // w: the solid ball's radius, so the particle shader can hide
                 // what is behind it.
                 disc: [disc_r, spin, anti, s.ball],
-                vel: [vel.x, vel.y, vel.z, 0.0],
+                // w: the eating core's radius (`lattice.feed.give_back`), 0 = none.
+                vel: [vel.x, vel.y, vel.z, if s.strength > 0.0 { state.eat_core * s.radius } else { 0.0 }],
             };
         }
 

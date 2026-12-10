@@ -645,6 +645,10 @@ pub struct Feed {
     /// With `inflow`: seconds a well takes to let go of the grid once it
     /// stops feeding.
     pub letgo: f32,
+    /// `give_back`: share (0..1) of the matter a well has actually
+    /// swallowed that it may send back out as `radiate` grains. A well
+    /// that has eaten nothing sends nothing (default 0.1).
+    pub give_back: f32,
 }
 
 /// `lattice.terrain`: lifts the grid into mountains around a winding valley

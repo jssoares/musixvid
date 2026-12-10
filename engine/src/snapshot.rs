@@ -204,6 +204,8 @@ struct Renderer {
     packer: ScenePacker,
     particles: Particles,
     mass: MassReadback,
+    /// What each sink ate since the last copy (`lattice.feed.give_back`).
+    eaten: MassReadback,
     lattice: Lattice,
     bodies: Bodies,
     scene: SceneTarget,
@@ -258,6 +260,7 @@ impl Renderer {
             frames: FrameBuilder::default(),
             packer: ScenePacker::default(),
             mass: MassReadback::new(device),
+            eaten: MassReadback::summing(device),
             lattice: Lattice::new(device, &shaders),
             bodies: Bodies::new(device, &shaders),
             target: Target::new(device, w, h),
@@ -297,13 +300,18 @@ impl Renderer {
             let frame_end = self.step.is_multiple_of(per_frame) || self.step == to;
             if frame_end {
                 self.particles.copy_mass(&mut encoder, &mut self.mass, self.packer.slot_keys());
+                self.particles.copy_eaten(&mut encoder, &mut self.eaten, self.packer.slot_keys());
             }
             queue.submit([encoder.finish()]);
             if frame_end {
                 self.mass.after_submit();
+                self.eaten.after_submit();
                 let _ = device.poll(wgpu::PollType::wait_indefinitely());
                 if let Some(weights) = self.mass.poll(device) {
                     self.runtime.set_sink_weights(&weights);
+                }
+                if let Some(eaten) = self.eaten.poll(device) {
+                    self.runtime.add_sink_eaten(&eaten);
                 }
                 let view = ViewUniform::new(&camera_from_state(&state), &depth_from_state(&state), self.aspect);
                 self.bodies.write(queue, &state.bodies, &view, self.aspect, t as f32);

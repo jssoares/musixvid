@@ -7,7 +7,7 @@ use glam::{Quat, Vec3};
 
 use super::error::SceneErrors;
 use super::eval::{Ctx, Inst, eval};
-use super::feed::{FeedState, radiation_emitters};
+use super::feed::FeedState;
 use super::focus::{Focus, follow_zoom, smooth_k};
 use super::grid::Grid;
 use super::edit::fit_state;
@@ -171,6 +171,12 @@ impl SceneRuntime {
 
     /// How many spawned things were dropped last frame because the GPU
     /// lists (8 sinks, 32 emitters, 8 vortices, 48 bodies) were full.
+    /// Hand over the weight each sink swallowed (by `SinkState::key`)
+    /// since the last readback (`lattice.feed.give_back`).
+    pub fn add_sink_eaten(&mut self, eaten: &HashMap<String, f32>) {
+        self.feed_state.eat(eaten);
+    }
+
     /// Hand over the total particle weight each sink holds (by
     /// `SinkState::key`), read back from the GPU a frame or two late.
     pub fn set_sink_weights(&mut self, weights: &HashMap<String, f32>) {
@@ -617,7 +623,7 @@ impl SceneRuntime {
         // drifts towards these faint grains.
         if let Some(feed) = scene.lattice.as_ref().and_then(|l| l.feed.as_ref()) {
             let like = emitters.iter().find(|e| e.matter == feed.matter).cloned();
-            for e in radiation_emitters(feed, &feed_spots, like.as_ref(), frame.t) {
+            for e in feed_state.radiation(feed, like.as_ref(), frame.t, frame.dt) {
                 if emitters.len() < MAX_EMITTERS {
                     emitters.push(e);
                 }
@@ -646,6 +652,10 @@ impl SceneRuntime {
             bodies,
             signals,
             dropped,
+            eat_core: match scene.lattice.as_ref().and_then(|l| l.feed.as_ref()) {
+                Some(f) if f.radiate > 0.0 && f.give_back > 0.0 => super::feed::EAT_CORE,
+                _ => 0.0,
+            },
         };
         // A merged well's mass now belongs to the one that swallowed it (the
         // GPU readback confirms this a frame or two later).

@@ -862,7 +862,7 @@ fn hex_default(hex: &str) -> [f32; 3] {
 fn feed(p: &mut Parser, node: &Node) -> Feed {
     let path = "lattice.feed";
     p.entries(node, path);
-    p.check_keys(node, path, &["rate", "radius", "spread", "fade", "bright", "radiate", "matter", "wide", "relax", "inflow", "letgo", "finer"]);
+    p.check_keys(node, path, &["rate", "radius", "spread", "fade", "bright", "radiate", "matter", "wide", "relax", "inflow", "letgo", "finer", "give_back"]);
     // A number if the key is there, else the default.
     let mut num = |key: &str, default: f32| match get(node, key) {
         Some(n) => p.number(n, &join(path, key)),
@@ -881,8 +881,9 @@ fn feed(p: &mut Parser, node: &Node) -> Feed {
     // old endless-zoom inflow, is still accepted and ignored.)
     let letgo = num("letgo", 8.0).max(0.0);
     let _ = num("finer", 0.0);
+    let give_back = num("give_back", 0.1).clamp(0.0, 1.0);
     let matter = get(node, "matter").map(|n| p.text(n, &join(path, "matter"))).unwrap_or_default();
-    Feed { rate, radius, spread, fade, bright, radiate, matter, wide, relax, inflow, letgo }
+    Feed { rate, radius, spread, fade, bright, radiate, matter, wide, relax, inflow, letgo, give_back }
 }
 
 fn terrain(p: &mut Parser, node: &Node) -> Terrain {

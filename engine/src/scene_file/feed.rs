@@ -29,6 +29,8 @@
 //! extra lines. They also re-emit faint grains (`radiate`), see
 //! `radiation_emitters`.
 
+use std::collections::HashMap;
+
 use glam::Vec3;
 
 use super::model::Feed;
@@ -47,6 +49,12 @@ pub const FRONT: f32 = 1.0;
 const COVER: f32 = 12.0;
 /// `wide`: wells start a new wave once the plane-wide level is down to this.
 const WAIT: f32 = 0.25;
+/// `give_back`: radius of a pulling well's eating core, as a share of the
+/// well's radius. Free matter that reaches it is swallowed (killed on the
+/// GPU and counted, see particles.wgsl).
+pub const EAT_CORE: f32 = 0.15;
+/// `give_back`: seconds over which a well sends back what it has stored.
+const GIVE_SECONDS: f32 = 1.0;
 /// `inflow`: halvings of the grid at a hungry well's core per unit of
 /// `inflow` (0.5 -> 2 halvings: cells a quarter as wide).
 const SQUEEZE_HALVINGS: f32 = 4.0;
@@ -68,6 +76,9 @@ struct Spot {
     radius: f32,
     /// Still being fed this frame.
     feeding: bool,
+    /// `give_back`: weight of swallowed matter the well may still send back
+    /// out (`give_back` x what it ate, less what it already sent).
+    store: f32,
 }
 
 /// All spots, kept between frames.
@@ -82,9 +93,20 @@ pub struct FeedState {
     /// (halvings at its core) and whether it was seen this frame.
     flows: Vec<(String, f32, bool)>,
     flow_t: f64,
+    /// Weight each well (by key) swallowed since the last step, read back
+    /// from the GPU.
+    eaten: HashMap<String, f32>,
 }
 
 impl FeedState {
+    /// Matter the wells swallowed (weight by `SinkState::key`), read back
+    /// from the GPU; stored on the next `step`.
+    pub fn eat(&mut self, eaten: &HashMap<String, f32>) {
+        for (k, &w) in eaten {
+            *self.eaten.entry(k.clone()).or_insert(0.0) += w;
+        }
+    }
+
     /// `wide`: how fed the whole grid plane is, 0..2.
     pub fn plane_level(&self) -> f32 {
         self.plane
@@ -140,6 +162,7 @@ impl FeedState {
         if t < self.last_t {
             self.spots.clear();
             self.plane = 0.0;
+            self.eaten.clear();
         }
         let wide = feed.wide > 0.0;
         self.last_t = t;
@@ -161,6 +184,7 @@ impl FeedState {
                         settled: 0.0,
                         radius: 0.0,
                         feeding: false,
+                        store: 0.0,
                     });
                     self.spots.len() - 1
                 }
@@ -180,6 +204,14 @@ impl FeedState {
                 s.fed = (s.fed + feed.rate * sink.strength * dt).min(2.0);
             }
         }
+
+        // What each well swallowed goes into its store (a share of it); a
+        // well that is gone (died or swallowed) takes its store with it.
+        for s in &mut self.spots {
+            let ate = self.eaten.remove(&s.key).unwrap_or(0.0);
+            s.store = if s.feeding { s.store + feed.give_back * ate } else { 0.0 };
+        }
+        self.eaten.clear();
 
         // Spread while feeding, glide and fade once it stops.
         let fade_rate = if feed.fade > 0.0 { 2.0 / feed.fade } else { f32::INFINITY };
@@ -239,31 +271,39 @@ impl FeedState {
     }
 }
 
-/// Grains sent back out by the fed spots (Hawking-like): each spot becomes a
-/// slow, sparse emitter that circles just outside its well and sends faint
-/// grains outward. `like` is copied for the look (colour, size, shape...).
-/// Returns nothing when `radiate` is 0.
-pub fn radiation_emitters(feed: &Feed, spots: &[FeedSpot], like: Option<&EmitterState>, t: f64) -> Vec<EmitterState> {
-    let Some(like) = like else { return Vec::new() };
-    if feed.radiate <= 0.0 {
-        return Vec::new();
-    }
-    spots
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
+/// Grains sent back out by the wells (Hawking-like), only from matter they
+/// have actually swallowed: each well with a store becomes a slow, sparse
+/// emitter that circles just outside it and sends faint grains outward, at
+/// up to `radiate` a second, so that its store lasts about GIVE_SECONDS.
+/// What it sends is taken from its store, so a well never gives back more
+/// than `give_back` of what it ate. `like` is copied for the look (colour,
+/// size, shape...). Nothing when `radiate` is 0. Call after `step`.
+impl FeedState {
+    pub fn radiation(&mut self, feed: &Feed, like: Option<&EmitterState>, t: f64, dt: f32) -> Vec<EmitterState> {
+        let Some(like) = like else { return Vec::new() };
+        if feed.radiate <= 0.0 {
+            return Vec::new();
+        }
+        let grain = like.weight.max(1e-3);
+        let mut out = Vec::new();
+        for (i, s) in self.spots.iter_mut().enumerate() {
+            let rate = feed.radiate.min(s.store / (grain * GIVE_SECONDS));
+            if rate <= 0.0 {
+                continue;
+            }
+            s.store = (s.store - rate * grain * dt.max(0.0)).max(0.0);
             // Circle round the well (once every ~6 s, each spot at its own
             // angle), so grains leave on every side over time.
             let a = (t as f32) * 1.05 + i as f32 * 2.4;
-            let out = Vec3::new(a.cos(), a.sin(), 0.0);
+            let dir = Vec3::new(a.cos(), a.sin(), 0.0);
             // Just outside the finer patch's centre: far enough that the
             // grains start as ordinary dust, not as the well's hot disc.
             let reach = 0.35 + 0.3 * s.radius.min(feed.radius); // `wide` fronts run far out
-            EmitterState {
+            out.push(EmitterState {
                 id: format!("radiate{i}"),
-                pos: s.pos + out * reach,
-                rate: feed.radiate * (s.fed * 0.5).min(1.0),
-                direction: out,
+                pos: s.pos + dir * reach,
+                rate,
+                direction: dir,
                 spread: 120.0,
                 speed: [0.05, 0.15],
                 life: [6.0, 10.0],
@@ -275,9 +315,10 @@ pub fn radiation_emitters(feed: &Feed, spots: &[FeedSpot], like: Option<&Emitter
                 push: 0.0,
                 matter: feed.matter.clone(),
                 ..like.clone()
-            }
-        })
-        .collect()
+            });
+        }
+        out
+    }
 }
 
 #[cfg(test)]
@@ -285,7 +326,7 @@ mod tests {
     use super::*;
 
     fn wide() -> Feed {
-        Feed { rate: 0.5, radius: 1.0, spread: 0.3, fade: 6.0, bright: 0.0, radiate: 0.0, matter: String::new(), wide: 0.5, relax: 20.0, inflow: 0.0, letgo: 8.0 }
+        Feed { rate: 0.5, radius: 1.0, spread: 0.3, fade: 6.0, bright: 0.0, radiate: 0.0, matter: String::new(), wide: 0.5, relax: 20.0, inflow: 0.0, letgo: 8.0, give_back: 0.1 }
     }
 
     #[test]
@@ -347,5 +388,44 @@ mod tests {
             st.step(&feed, &[], t, 0.05);
         }
         assert_eq!(st.plane_level(), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod give_back_tests {
+    use super::*;
+
+
+    #[test]
+    fn a_well_only_gives_back_what_it_ate() {
+        let feed = Feed { rate: 0.5, radius: 1.0, spread: 0.3, fade: 6.0, bright: 0.0, radiate: 400.0, matter: String::new(), wide: 0.0, relax: 20.0, inflow: 0.0, letgo: 8.0, give_back: 0.5 };
+        let like = EmitterState {
+            id: "dust".into(), pos: Vec3::ZERO, rate: 0.0, direction: Vec3::ZERO, spread: 0.0, speed: [0.0; 2], life: [1.0; 2], size: 1.0,
+            weight: 1.0, pull: 0.0, pull_radius: 0.0, color: Default::default(), shape: Default::default(), grounded: false,
+            matter: String::new(), bump: 0.0, spike: 0.0, push: 0.0,
+        };
+        let mut st = FeedState::default();
+        let sinks = [SinkState::plain("w", "w", Vec3::ZERO, 1.0, 0.5)];
+        let dt = 1.0 / 30.0;
+        // A fresh well, fed for 5 s, but nothing has reached it: no grains.
+        for f in 0..150 {
+            let t = f as f64 * dt as f64;
+            st.step(&feed, &sinks, t, dt);
+            assert!(st.radiation(&feed, Some(&like), t, dt).is_empty());
+        }
+        // It swallows 100: it sends back 50 in all, and no more.
+        st.eat(&HashMap::from([("w".to_string(), 100.0)]));
+        let mut sent = 0.0;
+        for f in 150..600 {
+            let t = f as f64 * dt as f64;
+            st.step(&feed, &sinks, t, dt);
+            sent += st.radiation(&feed, Some(&like), t, dt).iter().map(|e| e.rate * dt).sum::<f32>();
+        }
+        assert!((sent - 50.0).abs() < 1.0, "{sent}");
+        // A gone well takes its store with it.
+        st.eat(&HashMap::from([("w".to_string(), 100.0)]));
+        st.step(&feed, &sinks, 20.0, dt);
+        st.step(&feed, &[], 20.0 + dt as f64, dt);
+        assert!(st.radiation(&feed, Some(&like), 20.1, dt).is_empty());
     }
 }
