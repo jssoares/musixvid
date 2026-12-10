@@ -131,6 +131,7 @@ The scene's camera is only the starting point: you can fly it yourself, like a V
 | right-drag, arrow keys | pan |
 | middle-drag, Shift + right-drag | orbit around the current target |
 | `Home`, double-click on empty space | give the camera back to the scene (eases back over ~1 s) |
+| timeline strip (bottom of the window) | click or drag to jump in the track; Play/Pause plays/pauses; shows song sections (repeated labels share a tint), faint bar ticks, a loudness line and faint event marks (amber = drive releases, blue = wells; the Marks button hides them). Hidden with the rest of the UI by TAB; never in --snapshot/--video |
 
 While you steer, your camera wins and `camera.follow` has no effect; a small "manual camera"
 hint shows in the bottom-right corner (hidden with the rest of the UI by TAB). Left click stays

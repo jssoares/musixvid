@@ -141,6 +141,11 @@ impl Engine {
         let mut frames = Vec::new();
         let mut extra_buffers = Vec::new();
         let mut overlay_data = self.overlay_data();
+        // Timeline event marks follow the scene's spawners (rebuilt on edits).
+        if self.overlay.visible && self.overlay.timeline.marks_gen != Some(self.runtime.generation()) {
+            let marks = self.runtime.spawn_marks();
+            self.overlay.timeline.set_marks(self.runtime.generation(), marks);
+        }
         overlay_data.inspector = inspector;
         overlay_data.markers = self.markers(&state, &camera, aspect);
         overlay_data.manual_camera = self.fly.is_manual();
@@ -188,6 +193,15 @@ impl Engine {
         }
 
         // 5. apply anything changed in the overlay.
+        if let Some(t) = overlay_data.seek_to {
+            self.seek(t);
+        }
+        if overlay_data.toggle_play {
+            if self.playback.finished() {
+                self.seek(0.0);
+            }
+            self.playback.toggle();
+        }
         if (overlay_data.reload_scene || overlay_data.inspector.revert) && self.watcher.reload().is_some() {
             self.rebuild_runtime();
         } else if !overlay_data.inspector.changed
@@ -267,6 +281,8 @@ impl Engine {
             markers: Vec::new(),
             centre: [0.0; 3],
             manual_camera: false,
+            seek_to: None,
+            toggle_play: false,
         }
     }
 

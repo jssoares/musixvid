@@ -95,6 +95,22 @@ impl SpawnerRun {
         self.last_t = t;
     }
 
+    /// Event times of every instance this spawner makes over the whole
+    /// track (threshold, cooldown and max applied, as `advance` would).
+    /// For the timeline's markers; leaves `self` untouched.
+    pub fn spawn_times(&self, sp: &Spawner, grid: &Grid) -> Vec<f64> {
+        let mut dry = SpawnerRun { triggers: Vec::new(), next: 0, last_t: f64::NEG_INFINITY, last_spawn: None, id_hash: self.id_hash, instances: Vec::new() };
+        let mut out = Vec::new();
+        for (i, &(te, strength)) in self.triggers.iter().enumerate() {
+            let before = dry.last_spawn;
+            dry.admit(sp, grid, te, strength, i);
+            if dry.last_spawn != before {
+                out.push(te);
+            }
+        }
+        out
+    }
+
     /// Apply threshold, cooldown and max to one trigger (event at `te`).
     /// Cooldown is measured between event times; `max` counts instances
     /// alive when the new one would be created.

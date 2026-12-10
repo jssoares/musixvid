@@ -188,6 +188,20 @@ impl SceneRuntime {
         self.last_dropped
     }
 
+    /// For the timeline: (spawner id, true = formation drive / false = well,
+    /// event times) of the spawners that make drive releases or wells.
+    pub fn spawn_marks(&self) -> Vec<(String, bool, Vec<f64>)> {
+        self.scene
+            .spawners
+            .iter()
+            .zip(&self.spawn_runs)
+            .filter_map(|(sp, run)| {
+                let drive = sp.formation.is_some();
+                (drive || matches!(sp.template, super::model::Template::Sink(_))).then(|| (sp.id.clone(), drive, run.spawn_times(sp, &self.grid)))
+            })
+            .collect()
+    }
+
     pub fn scene(&self) -> &Scene {
         &self.scene
     }

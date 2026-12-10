@@ -59,7 +59,8 @@ impl Engine {
         let bodies = Bodies::new(&gpu.device, &shaders);
 
         let output = OutputWindow::new(&gpu, &shaders, window, surface, &scene.view, bloom.output());
-        let overlay = Overlay::new(&gpu.device, &output.window, output.format());
+        let mut overlay = Overlay::new(&gpu.device, &output.window, output.format());
+        overlay.timeline = crate::timeline::Timeline::new(&analysis);
 
         // Play straight away (benchmarks always play) unless asked to start paused.
         if options.bench_secs.is_some() || !options.paused {

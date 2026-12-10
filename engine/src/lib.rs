@@ -32,3 +32,4 @@ pub mod shaders;
 pub mod sim_clock;
 pub mod snapshot;
 pub mod terrain;
+pub mod timeline;
