@@ -79,6 +79,8 @@ struct Spot {
     /// `give_back`: weight of swallowed matter the well may still send back
     /// out (`give_back` x what it ate, less what it already sent).
     store: f32,
+    /// `fade_out`: how much of its dying well was left last frame (1 = whole).
+    fade: f32,
 }
 
 /// All spots, kept between frames.
@@ -149,6 +151,11 @@ impl FeedState {
                 // Half the dent already squeezes all the way.
                 let want = full * (2.0 * hunger).min(1.0);
                 f.1 = if want > f.1 { (f.1 + tighten * dt).min(want) } else { (f.1 - letgo * dt).max(want) };
+                // A dying hole (`fade_out`) lets the grid go as it shrinks,
+                // so nothing springs back when it is gone.
+                if sink.fade < 1.0 {
+                    f.1 = f.1.min(full * sink.fade);
+                }
                 f.1
             })
             .collect();
@@ -185,6 +192,7 @@ impl FeedState {
                         radius: 0.0,
                         feeding: false,
                         store: 0.0,
+                        fade: 1.0,
                     });
                     self.spots.len() - 1
                 }
@@ -196,6 +204,12 @@ impl FeedState {
             }
             s.pos = sink.pos;
             s.feeding = true;
+            // A dying hole (`fade_out`) gives back less and less as it
+            // shrinks, so its radiation dies away with it.
+            if sink.fade < s.fade {
+                s.store *= sink.fade / s.fade.max(1e-6);
+            }
+            s.fade = sink.fade;
             // `wide`: a new wave only starts once the whole plane has
             // relaxed back (nearly) to the normal grid, so each wave is seen
             // dividing the grid afresh rather than adding to a grid that

@@ -725,6 +725,10 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
         ("store", "How much matter it holds (0 = off)", &mut sp.store, 60.0),
         ("wander", "How fast it wanders", &mut sp.wander, 0.5),
         ("reach", "How far it wanders", &mut sp.reach, 4.0),
+        // Black holes dying away (sink spawners).
+        ("fade_out", "How long a black hole takes to die away", &mut sp.fade_out, 10.0),
+        ("ringdown", "How much it wobbles as it dies", &mut sp.ringdown, 1.0),
+        ("ring_freq", "How fast it wobbles", &mut sp.ring_freq, 4.0),
     ] {
         if ui.add(egui::Slider::new(v, 0.0..=max).text(label)).changed() {
             ed.mark_field(format!("{p}.{key}"));

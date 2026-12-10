@@ -218,6 +218,13 @@ spawners:
     lead: 7bars                   # appear 7 bars early...
     life: 9bars                   # long enough to glide off the bottom of the frame
     when_full: skip               # never cut short a well that's already on its way
+    # Dying away: when its life ends a black hole shrinks over 5 s (pull,
+    # funnel, core, ring, squeeze and radiation all together) with a slow
+    # ringdown: a few fading wobbles, about two per bar at 120 bpm; strong
+    # holes wobble more, weak ones just fade.
+    fade_out: 5
+    ringdown: 0.45
+    ring_freq: 0.9
     make: sink
     template:
       # x: a random lane per well. Speed: 3.36 units per 7 bars, matching the grid.
@@ -231,9 +238,9 @@ spawners:
       # Pull: the hit's strength (curve 2: most wells small, strong hits
       # big). A third of cruise's pull, with 3x `lattice.wells` and
       # `fluid.dent`: the same dents, but matter is pulled in gently
-      # enough to circle instead of falling straight in. Grows in over the first tenth of its life and eases out over
-      # the last tenth, so wells never pop in or out.
-      strength: { mul: [{ from: strength, curve: 2, range: [0.1, 1.2] }, { from: age, range: [0, 10], clamp: [0, 1] }, { from: age, invert: true, scale: 10, clamp: [0, 1] }] }
+      # enough to circle instead of falling straight in. Grows in over the
+      # first tenth of its life; at the end it dies away (`fade_out`).
+      strength: { mul: [{ from: strength, curve: 2, range: [0.1, 1.2] }, { from: age, range: [0, 10], clamp: [0, 1] }] }
       # Reach (and the grid dent's width and depth) also grows with the hit.
       radius: { from: strength, curve: 3, range: [0.3, 0.7] }
 

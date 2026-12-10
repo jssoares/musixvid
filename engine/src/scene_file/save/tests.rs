@@ -572,3 +572,28 @@ fn deflect_saves_and_loads() {
     let src = |v: &Value| format!("{:?}", v.source);
     assert_eq!((src(&back.emitters[0].deflect), src(&back.emitters[0].deflect_radius)), (src(&Value::constant(0.8)), src(&Value::constant(0.5))));
 }
+
+/// A black hole's dying away (`fade_out`, `ringdown`, `ring_freq`) edited
+/// on the spawner card is saved and Reset brings it back; a spawner without
+/// them gets no lines.
+#[test]
+fn fade_out_saves_and_loads() {
+    let text = "spawners:\n  - id: wells\n    on: bass\n    life: 2bars\n    make: sink\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    let sp = &scene.spawners[0];
+    assert_eq!((sp.fade_out, sp.ringdown, sp.ring_freq), (0.0, 0.0, 0.0));
+    let (same, _) = save_scene_text(text, &scene, &[], &[]).unwrap();
+    assert_eq!(same, text);
+    assert!(!same.contains("fade_out"), "{same}");
+    let sp = &mut scene.spawners[0];
+    (sp.fade_out, sp.ringdown, sp.ring_freq) = (4.0, 0.5, 1.25);
+    let edits = [edit("spawners[0].fade_out"), edit("spawners[0].ringdown"), edit("spawners[0].ring_freq")];
+    let (out, skipped) = save_scene_text(text, &scene, &edits, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let sp = &back.spawners[0];
+    assert_eq!((sp.fade_out, sp.ringdown, sp.ring_freq), (4.0, 0.5, 1.25), "{out}");
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[wells]").unwrap();
+    assert_eq!(back.spawners, orig.spawners);
+}

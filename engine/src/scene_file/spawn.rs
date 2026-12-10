@@ -220,7 +220,38 @@ pub fn store_left(sp: &Spawner, spawn_t: f64, t: f64) -> f32 {
 
 /// Still around at `t`: not swallowed, within its life, store not empty.
 fn alive(sp: &Spawner, grid: &Grid, i: &Instance, t: f64) -> bool {
-    !i.merged && age(sp, grid, i.spawn_t, t) < 1.0 && (sp.store <= 0.0 || t < i.spawn_t || store_left(sp, i.spawn_t, t) > 0.0)
+    !i.merged && (age(sp, grid, i.spawn_t, t) < 1.0 || dying(sp, grid, i, t).is_some()) && (sp.store <= 0.0 || t < i.spawn_t || store_left(sp, i.spawn_t, t) > 0.0)
+}
+
+/// `fade_out`: how far through dying away the instance is at `t` (0 when
+/// its `life` ends .. 1 when it is gone), or None while it is still in its
+/// life, already gone, or the spawner has no `fade_out`. A pure function
+/// of the playhead (seek-safe).
+pub fn dying(sp: &Spawner, grid: &Grid, i: &Instance, t: f64) -> Option<f32> {
+    if sp.fade_out <= 0.0 || age(sp, grid, i.spawn_t, t) < 1.0 {
+        return None;
+    }
+    // When its life ended: bisect (age only grows with time).
+    let (mut lo, mut hi) = (i.spawn_t, t);
+    for _ in 0..40 {
+        let mid = 0.5 * (lo + hi);
+        if age(sp, grid, i.spawn_t, mid) < 1.0 { lo = mid } else { hi = mid }
+    }
+    let tau = ((t - hi) / sp.fade_out as f64) as f32;
+    (tau < 1.0).then_some(tau.max(0.0))
+}
+
+/// `fade_out`/`ringdown`/`ring_freq`: what a dying black hole's pull and
+/// reach are multiplied by, `tau` (0..1) through dying away, `bounce`
+/// 0..1 how strong the hole is (weak holes just fade). (pull, reach):
+/// a smooth fall to nothing (flat at both ends) with decaying wobbles that
+/// start from zero, so nothing jumps.
+pub fn death_shape(sp: &Spawner, tau: f32, bounce: f32) -> (f32, f32) {
+    let tau = tau.clamp(0.0, 1.0);
+    let env = 1.0 - tau * tau * (3.0 - 2.0 * tau);
+    let s = tau * sp.fade_out;
+    let wob = sp.ringdown * bounce.clamp(0.0, 1.0) * (std::f32::consts::TAU * sp.ring_freq * s).sin() * (-3.0 * tau).exp();
+    (env * (1.0 + 0.6 * wob), (1.0 - 0.3 * tau) * (1.0 + 0.25 * wob))
 }
 
 /// The name a spawned instance's mass is stored under (see `SinkState::key`).
@@ -340,6 +371,23 @@ mod tests {
             assert!(p.length() <= 2.0 * 1.5 + 1e-3);
             assert!((p - prev).length() < 0.05 * 0.1 * 3.0, "step {k}");
             prev = p;
+        }
+    }
+
+    /// `fade_out`: a dying hole starts whole, ends at nothing, never jumps
+    /// between frames, and a weak one does not wobble.
+    #[test]
+    fn death_shape_is_smooth() {
+        let sp = Spawner { fade_out: 5.0, ringdown: 1.0, ring_freq: 1.0, ..white("") };
+        assert_eq!(death_shape(&sp, 0.0, 1.0), (1.0, 1.0));
+        assert!(death_shape(&sp, 1.0, 1.0).0.abs() < 1e-6);
+        let mut prev = 1.0;
+        for k in 1..=300 {
+            let (p, r) = death_shape(&sp, k as f32 / 300.0, 1.0);
+            assert!(p >= 0.0 && r > 0.0 && (p - prev).abs() < 0.08, "frame {k}");
+            prev = p;
+            let weak = death_shape(&sp, k as f32 / 300.0, 0.0).0;
+            assert!(weak <= death_shape(&sp, (k - 1) as f32 / 300.0, 0.0).0);
         }
     }
 }

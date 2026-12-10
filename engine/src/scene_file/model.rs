@@ -959,6 +959,15 @@ pub struct Spawner {
     /// `formation:` (emitter spawners only): each hit throws out a faint
     /// rigid figure of particles from in front of the camera (None = off).
     pub formation: Option<Formation>,
+    /// Black holes dying away (sink spawners; all 0 = off): after its
+    /// `life` an instance lingers `fade_out` more seconds while its pull,
+    /// funnel, core and squeeze shrink smoothly to nothing...
+    pub fade_out: f32,
+    /// ...with a ringdown: decaying wobbles of size and depth, this big
+    /// (0..1; scaled by the hole's strength, so weak holes just fade)...
+    pub ringdown: f32,
+    /// ...this many per second.
+    pub ring_freq: f32,
     pub line: usize,
 }
 

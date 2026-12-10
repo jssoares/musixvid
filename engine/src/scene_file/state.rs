@@ -75,6 +75,9 @@ pub struct SinkState {
     /// Normalised mass it holds (as last read back from the GPU).
     pub mass: f32,
     pub disc: Option<super::model::Disc>,
+    /// `fade_out`: how much of a dying black hole is left (1 = whole, ->0
+    /// as it dies away); the grid squeeze and radiation follow it down.
+    pub fade: f32,
 }
 
 impl SinkState {
@@ -94,6 +97,7 @@ impl SinkState {
             ball: 0.0,
             mass: 0.0,
             disc: None,
+            fade: 1.0,
         }
     }
 

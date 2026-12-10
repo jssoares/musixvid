@@ -562,6 +562,33 @@ with any `make`, though they are meant for emitters. "+ Add > White hole" makes 
 - On the spawner card: "How much matter it holds", "How fast it wanders",
   "How far it wanders"; the emitter's hill is "Hill in the grid under it".
 
+### Black holes dying away (`fade_out`, `ringdown`, `ring_freq`)
+
+Spawned wells (`make: sink`) normally vanish when their `life` ends. With
+`fade_out` they linger that many extra seconds and die away instead:
+
+```yaml
+spawners:
+  - id: wells
+    life: 9bars
+    fade_out: 5      # seconds it takes to die away (0 = off: it just ends)
+    ringdown: 0.45   # how much it wobbles as it dies (0..1)
+    ring_freq: 0.9   # wobbles per second
+    make: sink
+```
+
+- Its pull (so the funnel's depth, the `lattice.core` ball and its photon
+  ring) falls smoothly to nothing (flat at both ends); its reach shrinks to
+  70%. The `lattice.feed` squeeze (`inflow`/`letgo`) and the grains it sends
+  back out (`radiate`) follow it down, so nothing springs back when it is gone.
+- `ringdown`: decaying wobbles of size and depth on the way down, starting
+  from zero; scaled by the hole's strength (pull 1 or more = full wobble), so
+  strong holes are bouncier and weak ones just fade.
+- A pure function of the playhead (seek-safe). A dying hole still counts
+  towards `max`. Don't also ease the template's `strength` out with `age`.
+- On the spawner card: "How long a black hole takes to die away", "How much
+  it wobbles as it dies", "How fast it wobbles".
+
 ### Formations (`formation:`)
 
 An emitter spawner with a `formation:` block throws out a faint figure of

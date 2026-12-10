@@ -443,6 +443,7 @@ impl SceneRuntime {
                 let icx = Ctx { inst: Some(iv), ..cx };
                 // `wander`: its own smooth path away from `pos` (zero if off).
                 let roam = run.roam(sp, &run.instances[i], frame.t);
+                let dying = super::spawn::dying(sp, grid, &run.instances[i], frame.t);
                 // Borrow the two fields separately so both can be used below.
                 let inst = &mut run.instances[i];
                 let inst_key = &inst.key;
@@ -459,7 +460,16 @@ impl SceneRuntime {
                         let key = inst_key.clone().unwrap_or_default();
                         well = Some(sinks.len());
                         links[sinks.len()] = WellLink { owner: WellOwner::Spawned(spi, i), body: None };
-                        sinks.push(sink_state(s, pos, &icx, key));
+                        let mut st = sink_state(s, pos, &icx, key);
+                        // `fade_out`: past its life, a black hole dies away
+                        // (shrinks with a ringdown) instead of vanishing.
+                        if let Some(tau) = dying {
+                            let (k, kr) = super::spawn::death_shape(sp, tau, st.strength);
+                            st.strength *= k;
+                            st.radius *= kr;
+                            st.fade = (1.0 - tau * tau * (3.0 - 2.0 * tau)).max(0.0);
+                        }
+                        sinks.push(st);
                         (pos, &mut s.body)
                     }
                     Template::Emitter(e) if emitters.len() < MAX_EMITTERS => {
@@ -887,6 +897,7 @@ fn sink_state(s: &mut Sink, pos: Vec3, cx: &Ctx, key: String) -> SinkState {
         ball: 0.0, // likewise, when the body is a sphere
         mass: cx.inst.map_or(0.0, |i| i.mass),
         disc: s.disc,
+        fade: 1.0,
     }
 }
 
