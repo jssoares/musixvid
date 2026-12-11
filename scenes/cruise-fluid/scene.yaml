@@ -188,7 +188,7 @@ fluid:
   horizon_fade: 0.75            # far-away matter fades, so the far streams stay calm
   horizon_start: 5
   horizon_end: 9.5
-  settle: 0.35                  # dust from the high and low nurseries glides onto the grid this fast (units a second)
+  settle: 0                     # off: all matter is born on the grid now, so nothing has to glide down onto it
   glow_cap: 0.8                 # piled-up dust is held back, so clumps don't glow like orbs
   # Galaxies: inside a strong black hole's disc the matter keeps
   # some of its sideways speed and spirals in instead of falling straight in, and a
@@ -255,106 +255,107 @@ matter:
 
 emitters:
   # No ship trail: we ARE the ship (the camera).
-  # Galaxy nurseries: nine faint dust sources on a big shell all round the
-  # ship, out at the edge of the fog: ahead, both sides, behind, and high
-  # above and deep below the grid. Together they give as much dust as the
-  # old three in a row ahead (4700..9400 a second in all, with the
-  # loudness), most of it from the ones that land in the holes' lanes.
-  # How the dust gets in:
-  #  - the flow carries everything on (and over, and under) the grid
-  #    towards the ship, so the ones ahead just drift in;
-  #  - the side and back ones (and the high/low ones off to a side) throw
-  #    their dust inwards (`direction`), fast enough to cross into the
-  #    lanes the black holes travel in;
-  #  - dust from the high and low ones drifts with the flow while it glides
-  #    down (or up) onto the grid at `fluid.settle` units a second, so it
-  #    streams in from above and below and lands ahead of the ship.
+  # Galaxy nurseries: nine faint dust sources in a big ring all round the
+  # ship, ON the grid (z = 0), out at the edge of the fog: ahead, ahead
+  # to both sides, both sides, behind to both sides, and straight behind.
+  # Matter only ever comes from places on the grid, never from above or
+  # below it. Each one throws its dust inwards along the grid, towards the
+  # lanes the black holes travel in; once the dust reaches the flowing
+  # plane, the flow carries it on to the holes and their discs.
+  # Together: 3760..7520 dust grains a second (with the loudness; trimmed,
+  # and their dust lives 10..14 s, was 16..22, so the generous white holes fit under
+  # the particle cap), the
+  # most from the ones ahead (that is where the holes come from); less
+  # from behind, as most of that ends up under the camera.
   # So every hole travels inside a cloud of matter and has something to
   # swirl into a galaxy (the white holes add bright sprays on top).
-  - id: nursery-ahead   # far ahead on the grid
-    pos: [0, 5.0, 0]
-    rate: { from: level, range: [1000, 2000] }   # the most: a cloud right in the holes' lanes
-    spread: 360
-    speed: [0.1, 1.6]
-    life: [16, 22]
-    matter: dust
-    color: "#8aa0d0"
-    size: 1.0
-  - id: nursery-left    # off the left edge
-    pos: [-4.4, 3.0, 0]
-    direction: { towards: [0, 2.5, 0] }
-    rate: { from: level, range: [450, 900] }
+  - id: nursery-ahead     # far ahead
+    pos: [0, 6.5, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { from: level, range: [720, 1440] }   # the most: right in the holes' lanes
     spread: 40
     speed: [3.0, 9.0]
-    life: [16, 22]
+    life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-right   # off the right edge
-    pos: [4.4, 3.0, 0]
-    direction: { towards: [0, 2.5, 0] }
-    rate: { from: level, range: [450, 900] }
+  - id: nursery-ahead-l   # ahead, to the left
+    pos: [-3.5, 6.0, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { from: level, range: [520, 1040] }
     spread: 40
     speed: [3.0, 9.0]
-    life: [16, 22]
+    life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-back-l  # behind the ship, left
-    pos: [-3.5, -4.5, 0]
-    direction: { towards: [0, 2.5, 0] }
-    rate: { from: level, range: [250, 500] }   # less: most of it ends up behind the camera
+  - id: nursery-ahead-r   # ahead, to the right
+    pos: [3.5, 6.0, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { from: level, range: [520, 1040] }
     spread: 40
     speed: [3.0, 9.0]
-    life: [16, 22]
+    life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-back-r  # behind the ship, right
-    pos: [3.5, -4.5, 0]
-    direction: { towards: [0, 2.5, 0] }
-    rate: { from: level, range: [250, 500] }
+  - id: nursery-left      # off the left edge
+    pos: [-5.5, 3.0, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { from: level, range: [480, 960] }
     spread: 40
     speed: [3.0, 9.0]
-    life: [16, 22]
+    life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-high-a  # high above, ahead
-    pos: [-1.5, 4.5, 3.0]
-    rate: { from: level, range: [700, 1400] }   # more: it lands in the holes' lanes
-    spread: 360
-    speed: [0.1, 1.6]
-    life: [16, 22]
+  - id: nursery-right     # off the right edge
+    pos: [5.5, 3.0, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { from: level, range: [480, 960] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-high-r  # high above, right
-    pos: [3.5, 1.5, 3.0]
-    direction: { towards: [0, 2.5, 0] }
-    rate: { from: level, range: [450, 900] }
-    spread: 60
-    speed: [0.5, 4.0]
-    life: [16, 22]
+  - id: nursery-side-bl   # left, a little behind the ship
+    pos: [-5.0, -1.5, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { from: level, range: [280, 560] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-low-a   # deep below, ahead
-    pos: [2.0, 6.0, -3.0]
-    rate: { from: level, range: [700, 1400] }
-    spread: 360
-    speed: [0.1, 1.6]
-    life: [16, 22]
+  - id: nursery-side-br   # right, a little behind the ship
+    pos: [5.0, -1.5, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { from: level, range: [280, 560] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-low-l   # deep below, left
-    pos: [-3.5, 2.5, -3.0]
-    direction: { towards: [0, 2.5, 0] }
-    rate: { from: level, range: [450, 900] }
-    spread: 60
-    speed: [0.5, 4.0]
-    life: [16, 22]
+  - id: nursery-back-l    # behind, to the left
+    pos: [-3.0, -4.5, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { from: level, range: [240, 480] }   # less: much of it ends up under the camera
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-back-r    # behind, to the right
+    pos: [3.0, -4.5, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { from: level, range: [240, 480] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
@@ -461,23 +462,31 @@ spawners:
       matter: dust
       life: [4, 6]
 
-  # White holes: the time-reverse of the wells. Nothing goes in; each one
-  # opens on a bar line somewhere on the plane (near or far; bars, not a
-  # voice, so every track gets them, quiet stretches too), holding a
-  # store of dust that it sprays out, faster when the track is loud. It
-  # wanders slowly on its own smooth path while it empties, shrinking and
-  # dimming with its store, then closes. The wells drink what they spray:
-  # white holes give, black holes take.
+  # White holes: the far ends of black holes in other universes. Nothing
+  # goes in; everything those holes swallowed pours out here, so they give
+  # generously and forcefully, never a trickle. These are the smaller
+  # ones that turn up from time to time (failed experiments over there):
+  # frequent, generous bursts, but with a modest spike and reach, clearly
+  # smaller than the one huge white hole meant to open a song. They open
+  # readily: one opens on any stretch where the bright high end of the
+  # track is even a little up, holding a store of dust. It sprays that dust
+  # from the tip of its spike all the time (harder when the track is
+  # loud), and on every sudden high-pitched hit (hats, shimmer, bright
+  # transients) it throws a big puff on top. The hole wanders slowly on
+  # its own smooth path while it empties, its spike shrinking with its
+  # store, then closes. The wells drink what they spray: white holes give,
+  # black holes take.
   - id: white-holes
     # Black holes answer to the bass (taking); white holes to the bright
-    # high end of the mix (giving): one opens only while the hats, air and
-    # shimmer are up (2 s average of mix.band.high over `threshold`; the
-    # signal is normalised per track, so most music sits near 0.05).
+    # high end of the mix (giving). A low trigger: a 2 s average of
+    # mix.band.high over 0.04 opens one (the signal is normalised per
+    # track, so most music sits near 0.05: almost any hats or air will do;
+    # was 0.15, which only the brightest stretches reached).
     on: mix.band.high
-    threshold: 0.15
-    cooldown: 3bars               # a new one at most every 3 bars...
-    max: 2                        # ...and never more than 2 at once
-    min_gap: 1.6                  # keeps its room from the black holes (and the other white hole)
+    threshold: 0.04
+    cooldown: 2bars               # a new one at most every 2 bars (was 3)...
+    max: 3                        # ...and never more than 3 at once (was 2)
+    min_gap: 1.6                  # keeps its room from the black holes (and the other white holes)
     when_full: skip
     life: 64bars                  # a cap only: the store runs out first
     store: 20                     # seconds of emptying at drain 1
@@ -489,12 +498,19 @@ spawners:
       # Sprays from the tip of its spike (z = the spike's height).
       pos: [{ from: seed, range: [-3.8, 3.8] }, { from: seed2, range: [-1.2, 4.6] }, { mul: [{ from: store, curve: 0.7, range: [0, 0.7] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }]
       matter: dust
-      # Sprays harder when the track is fuller; fades as the store empties
-      # (square root: it keeps going until near the end, then closes).
-      rate: { mul: [{ from: store, curve: 0.5 }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }, { from: level, curve: 1.2, range: [6000, 20000] }] }
+      # How hard it sprays = (steady spray + burst puffs), times: fades as
+      # the store empties (square root: it keeps going until near the end,
+      # then closes), and starts up over its first half second.
+      #  - steady spray: harder when the track is fuller (6000..20000 a second);
+      #  - burst puffs, "how sudden the highs are": the high band minus its
+      #    own half-second average, so only a high sound that jumps up counts
+      #    (a steady hiss or a long cymbal wash does not). Every jump snaps a
+      #    puff on (up to 40000 a second more) that dies away over a quarter
+      #    of a second (envelope); curve 1.5 keeps the small jumps quiet.
+      rate: { mul: [{ from: store, curve: 0.5 }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }, { sum: [{ from: level, curve: 1.2, range: [6000, 20000] }, { sum: [{ from: mix.band.high }, { from: mix.band.high, smooth: 0.5, scale: -1 }], envelope: [0.0, 0.25], scale: 1.5, clamp: [0, 1], curve: 1.5, range: [0, 40000] }] }] }
       spread: 360
-      speed: [0.3, 1.4]
-      life: [18, 24]
+      speed: [0.5, 2.0]           # forceful: it shoots out (was 0.3..1.4)
+      life: [4.5, 6.5]            # short-lived (was 18..24): lots of it, but each grain fades soon, so it stays under the particle cap
       # The mirror of a well: the grid rises into a sharp upward spike
       # under it, growing as it opens (over 3 s) and sinking back as the
       # store drains, and its lines are pushed outward (cells wider near
