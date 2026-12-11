@@ -1245,9 +1245,9 @@ fn step_wells(
 /// One `formation:` figure for a newly spawned instance: shape, size,
 /// count and brightness from the hit; seeded by the instance, so repeatable.
 fn formation_burst(f: &super::model::Formation, e: &EmitterState, iv: &super::eval::Inst, grid: &Grid, t: f64) -> crate::formation::FormationBurst {
-    use crate::formation::{Rng, SHAPES};
+    use crate::formation::Rng;
     let mut rng = Rng::new(((iv.seed.to_bits() as u64) << 32) | iv.seed2.to_bits() as u64);
-    let shapes: Vec<&str> = if f.shapes.is_empty() { SHAPES.to_vec() } else { f.shapes.iter().map(|s| s.as_str()).collect() };
+    let shapes = crate::formation::expand(&f.shapes);
     let shape = shapes[((rng.next() * shapes.len() as f32) as usize).min(shapes.len() - 1)].to_string();
     let v = iv.strength.clamp(0.0, 1.0);
     // Somewhere off the middle, never on it: between half and all of `off_centre`.
@@ -1270,6 +1270,8 @@ fn formation_burst(f: &super::model::Formation, e: &EmitterState, iv: &super::ev
         point_size: e.size.max(0.0),
         life: e.life,
         look: e.shape.gpu_id(),
+        edge: f.edge,
+        fuzz: f.fuzz,
         weight: e.weight,
         grounded: e.grounded,
         matter: e.matter.clone(),

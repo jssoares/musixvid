@@ -176,7 +176,7 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
     });
     let formation = get(node, "formation").map(|n| {
         let fp = join(path, "formation");
-        p.check_keys(n, &fp, &["shapes", "hold", "size", "count", "faint", "off_centre", "speed", "scatter", "charge", "leak", "release", "spread"]);
+        p.check_keys(n, &fp, &["shapes", "edge", "fuzz", "hold", "size", "count", "faint", "off_centre", "speed", "scatter", "charge", "leak", "release", "spread"]);
         if !matches!(template, Template::Emitter(_)) {
             p.error(n, &fp, "`formation` needs `make: emitter`");
         }
@@ -187,22 +187,24 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
         let (speed, scatter) = (num("speed", d.speed, 0.0, 10.0), num("scatter", d.scatter, 0.0, 2.0));
         let (charge, leak) = (num("charge", d.charge, 0.0, 100.0), num("leak", d.leak, 0.0, 100.0));
         let (release, spread) = (num("release", d.release, 0.01, 1000.0), num("spread", d.spread, 0.0, 80.0));
+        let (edge, fuzz) = (num("edge", d.edge, 0.0, 1.0), num("fuzz", d.fuzz, 0.0, 1.0));
         let mut shapes = Vec::new();
         if let Some(sn) = get(n, "shapes") {
             if let Kind::Seq(items) = &sn.kind {
                 for it in items {
                     let name = p.text(it, &join(&fp, "shapes"));
-                    if crate::formation::SHAPES.contains(&name.as_str()) {
+                    if crate::formation::known_name(&name) {
                         shapes.push(name);
                     } else {
-                        p.error(it, &join(&fp, "shapes"), format!("unknown shape `{name}`; expected one of {}", crate::formation::SHAPES.join(", ")));
+                        let groups: Vec<&str> = crate::formation::GROUPS.iter().map(|(g, _)| *g).collect();
+                        p.error(it, &join(&fp, "shapes"), format!("unknown shape `{name}`; expected a group ({}, all) or one of {}", groups.join(", "), crate::formation::SHAPES.join(", ")));
                     }
                 }
             } else {
                 p.error(sn, &join(&fp, "shapes"), "expected a list of shape names");
             }
         }
-        crate::scene_file::model::Formation { shapes, hold, size, count, faint, off_centre, speed, scatter, charge, leak, release, spread }
+        crate::scene_file::model::Formation { shapes, edge, fuzz, hold, size, count, faint, off_centre, speed, scatter, charge, leak, release, spread }
     });
     Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, store, drain, wander, reach, formation, fade_out, ringdown, ring_freq, swallow, min_gap, line: node.line }
 }

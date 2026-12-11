@@ -428,10 +428,14 @@ spawners:
       radius: { from: strength, curve: 3, range: [0.45, 0.9] }
 
   # Synths / everything else: the improbability drive. The camera is the
-  # ship; each synth hit throws a faint figure of an improbable shape (a
-  # Moebius strip, a trefoil knot, an impossible triangle or cube, a Klein
-  # bottle, or a key, a chair, a teacup) out of the lens, a little off the
-  # middle. It flies ahead and down towards the grid holding its form for
+  # ship; each synth hit throws a faint figure out of the lens, a little
+  # off the middle. It can make anything: things of space (a ringed
+  # planet, a moon, a galaxy, a comet, a star), life (a cell, DNA, a leaf,
+  # a tree, a flower, a jellyfish, a fish, a bird, a whale, a hand, a
+  # person, an eye), things (a key, a chair, a teacup, a clock, a lamp, an
+  # umbrella) and impossible figures (a Moebius strip, a knot, an
+  # impossible triangle or cube, a Klein bottle). Ghostly, like the haze
+  # behind it, but each outline clear enough to name. It flies ahead and down towards the grid holding its form for
   # a beat, then falls apart into ordinary dust that drifts to the wells.
   # The shape is picked at random per hit; a strong hit makes it bigger,
   # brighter and denser.
@@ -442,9 +446,12 @@ spawners:
     when_full: replace
     life: 2bars
     formation:
+      shapes: [all]    # groups: cosmos, life, things, impossible, all; or single shapes
+      edge: 0.72       # share of specks on the outline (the rest a soft fill inside)
+      fuzz: 0.6        # a faint halo just past the outline (0 = a clean line)
       hold: 3          # beats it takes to melt into dust
       size: 0.6        # on screen, at full strength (1 = picture height)
-      count: 500       # specks at full strength
+      count: 700       # specks at full strength (more than before: some go to the fill)
       faint: 0.8       # 0 = full template brightness, 1 = invisible
       off_centre: 0.5  # how far from the middle figures start
       speed: 0.8       # scene units per second, away from the lens

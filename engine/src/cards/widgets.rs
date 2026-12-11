@@ -758,10 +758,15 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
             ("release", "How much synth builds up before the drive releases a shape", &mut f.release, 0.1, 20.0),
             ("leak", "How fast the build-up leaks away (per second)", &mut f.leak, 0.0, 2.0),
             ("spread", "How widely shapes scatter in direction (degrees)", &mut f.spread, 0.0, 80.0),
+            ("edge", "How much of each shape sits on its outline (1 = all, less = a soft fill inside)", &mut f.edge, 0.0, 1.0),
+            ("fuzz", "How soft the outline is (0 = a clean line)", &mut f.fuzz, 0.0, 1.0),
         ] {
             if ui.add(egui::Slider::new(v, lo..=hi).text(label)).changed() {
                 ed.mark_field(format!("{p}.formation.{key}"));
             }
+        }
+        if shape_choice(ui, &mut f.shapes) {
+            ed.mark_field(format!("{p}.formation.shapes"));
         }
     }
     ui.separator();
@@ -791,4 +796,45 @@ pub(super) fn sliders<E: Entity>(ui: &mut Ui, ed: &mut Ed, e: &mut E, card: &[Ca
         let v = e.number_mut(s.key).expect("card slider names a field number_mut() doesn't know");
         number(ui, ed, s.label, v, s.min..=s.max);
     }
+}
+
+/// Tick boxes for which shapes the improbability drive may make: one per
+/// group, and one per shape (folded away). Returns true when changed.
+fn shape_choice(ui: &mut Ui, list: &mut Vec<String>) -> bool {
+    use crate::formation::{expand, tidy, GROUPS, SHAPES};
+    let mut chosen = expand(list);
+    let mut changed = false;
+    ui.label("Shapes the drive may make:");
+    ui.horizontal_wrapped(|ui| {
+        for (group, members) in GROUPS {
+            let mut on = members.iter().all(|m| chosen.contains(m));
+            if ui.checkbox(&mut on, *group).changed() {
+                chosen.retain(|s| !members.contains(s));
+                if on {
+                    chosen.extend(members.iter());
+                }
+                changed = true;
+            }
+        }
+    });
+    ui.collapsing("Single shapes", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for s in SHAPES {
+                let mut on = chosen.contains(s);
+                if ui.checkbox(&mut on, *s).changed() {
+                    chosen.retain(|c| c != s);
+                    if on {
+                        chosen.push(s);
+                    }
+                    changed = true;
+                }
+            }
+        });
+    });
+    // Nothing ticked would fall back to the old eight: keep the old list.
+    if changed && !chosen.is_empty() {
+        *list = tidy(&chosen);
+        return true;
+    }
+    false
 }

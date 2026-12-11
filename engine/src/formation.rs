@@ -10,8 +10,78 @@
 
 use glam::Vec3;
 
-/// Every shape name a `formation.shapes` list may use.
-pub const SHAPES: &[&str] = &["mobius", "trefoil", "penrose", "klein", "impossible_cube", "key", "chair", "teacup"];
+mod shapes;
+
+/// Every shape name a `formation.shapes` list may use (the first eight
+/// are the old set, also used when a scene gives no list).
+pub const SHAPES: &[&str] = &[
+    "mobius", "trefoil", "penrose", "klein", "impossible_cube", "key", "chair", "teacup",
+    "planet", "moon", "galaxy", "comet", "star",
+    "cell", "dna", "leaf", "tree", "flower", "jellyfish", "fish", "bird", "whale", "hand", "human", "eye",
+    "clock", "lamp", "umbrella",
+];
+
+/// The shapes picked from when a scene gives no `shapes` list.
+const OLD_SHAPES: &[&str] = &["mobius", "trefoil", "penrose", "klein", "impossible_cube", "key", "chair", "teacup"];
+
+/// Group names a `shapes` list may use instead of single shapes
+/// (`all` means every shape).
+pub const GROUPS: &[(&str, &[&str])] = &[
+    ("cosmos", &["planet", "moon", "galaxy", "comet", "star"]),
+    ("life", &["cell", "dna", "leaf", "tree", "flower", "jellyfish", "fish", "bird", "whale", "hand", "human", "eye"]),
+    ("things", &["key", "chair", "teacup", "clock", "lamp", "umbrella"]),
+    ("impossible", &["mobius", "trefoil", "penrose", "klein", "impossible_cube"]),
+];
+
+/// True for a shape name, a group name or `all`.
+pub fn known_name(name: &str) -> bool {
+    name == "all" || SHAPES.contains(&name) || GROUPS.iter().any(|(g, _)| *g == name)
+}
+
+/// The shapes a `shapes` list stands for, groups opened up, each once.
+/// An empty list means the old eight.
+pub fn expand(names: &[String]) -> Vec<&'static str> {
+    if names.is_empty() {
+        return OLD_SHAPES.to_vec();
+    }
+    let mut out: Vec<&'static str> = Vec::new();
+    for name in names {
+        let members: Vec<&'static str> = if name == "all" {
+            SHAPES.to_vec()
+        } else if let Some((_, m)) = GROUPS.iter().find(|(g, _)| *g == name) {
+            m.to_vec()
+        } else {
+            SHAPES.iter().copied().filter(|s| *s == name).collect()
+        };
+        for m in members {
+            if !out.contains(&m) {
+                out.push(m);
+            }
+        }
+    }
+    out
+}
+
+/// The shortest list for a set of chosen shapes: whole groups by their
+/// name, `all` when everything is chosen (used by the card).
+pub fn tidy(chosen: &[&str]) -> Vec<String> {
+    if SHAPES.iter().all(|s| chosen.contains(s)) {
+        return vec!["all".into()];
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (g, members) in GROUPS {
+        if members.iter().all(|m| chosen.contains(m)) {
+            out.push(g.to_string());
+        }
+    }
+    let covered = expand(&out);
+    for s in SHAPES {
+        if chosen.contains(s) && !covered.contains(s) {
+            out.push(s.to_string());
+        }
+    }
+    out
+}
 
 /// A tiny deterministic random source (splitmix64).
 pub struct Rng(u64);
@@ -101,8 +171,127 @@ pub fn point(shape: &str, rng: &mut Rng) -> Vec3 {
             let r = 2.0 + (u * 0.5).cos() * v.sin() - (u * 0.5).sin() * (2.0 * v).sin();
             Vec3::new(r * u.cos(), r * u.sin(), (u * 0.5).sin() * v.sin() + (u * 0.5).cos() * (2.0 * v).sin()) / 3.2
         }
-        _ => on_polylines(&outline(shape), rng),
+        "planet" => planet(rng),
+        "galaxy" => galaxy(rng),
+        "dna" => dna(rng),
+        _ => on_polylines(&flat_lines(shape).0, rng),
     }
+}
+
+/// A ringed planet: a ball (its rim shows brightest) and a tipped ring.
+fn planet(rng: &mut Rng) -> Vec3 {
+    use std::f32::consts::TAU;
+    let a = rng.next() * TAU;
+    let pick = rng.next();
+    if pick < 0.2 {
+        // Its rim as seen from the front: a clean round outline.
+        return Vec3::new(a.cos(), a.sin(), 0.0) * 0.48;
+    }
+    if pick < 0.55 {
+        let z = rng.range(-1.0, 1.0);
+        let r = (1.0 - z * z).sqrt();
+        return Vec3::new(r * a.cos(), r * a.sin(), z) * 0.48;
+    }
+    // Mostly the ring's two edges, some specks between them.
+    let r = match rng.next() {
+        x if x < 0.35 => 0.72,
+        x if x < 0.7 => 0.95,
+        _ => rng.range(0.72, 0.95),
+    };
+    glam::Quat::from_rotation_x(0.85) * glam::Quat::from_rotation_z(0.3) * Vec3::new(r * a.cos(), r * a.sin(), 0.0)
+}
+
+/// A spiral galaxy: a bright core and two arms, tipped towards the viewer.
+fn galaxy(rng: &mut Rng) -> Vec3 {
+    let p = if rng.next() < 0.2 {
+        let a = rng.next() * std::f32::consts::TAU;
+        let r = 0.2 * rng.next().sqrt();
+        Vec3::new(r * a.cos(), r * a.sin(), rng.range(-0.06, 0.06))
+    } else {
+        let s = rng.next();
+        let t = s * 4.0 + if rng.next() < 0.5 { 0.0 } else { std::f32::consts::PI };
+        let r = 0.15 + 0.8 * s;
+        let w = 0.07 * s * rng.range(-1.0, 1.0);
+        Vec3::new((r + w) * t.cos(), (r + w) * t.sin(), rng.range(-0.03, 0.03))
+    };
+    glam::Quat::from_rotation_x(0.7) * p
+}
+
+/// A DNA double helix: two strands winding round each other, with rungs.
+fn dna(rng: &mut Rng) -> Vec3 {
+    let strand = |y: f32, phase: f32| {
+        let t = y * 7.0 + phase;
+        Vec3::new(0.38 * t.cos(), y, 0.38 * t.sin())
+    };
+    if rng.next() < 0.75 {
+        let y = rng.range(-0.95, 0.95);
+        strand(y, if rng.next() < 0.5 { 0.0 } else { std::f32::consts::PI })
+    } else {
+        let y = -0.9 + 1.8 * (rng.next() * 15.0).floor() / 14.0;
+        strand(y, 0.0).lerp(strand(y, std::f32::consts::PI), rng.next())
+    }
+}
+
+/// A flat shape's lines, and the areas its inside fill may use (its
+/// closed lines and any `ghost` areas).
+fn flat_lines(shape: &str) -> (Vec<Vec<[f32; 2]>>, Vec<Vec<[f32; 2]>>) {
+    let (lines, ghost) = match shapes::flat(shape) {
+        Some(f) => (f.lines, f.ghost),
+        None => (outline(shape), Vec::new()),
+    };
+    let mut areas: Vec<Vec<[f32; 2]>> = lines.iter().filter(|l| l.len() > 3 && l[0] == l[l.len() - 1]).cloned().collect();
+    areas.extend(ghost);
+    (lines, areas)
+}
+
+/// True if `q` is inside the closed line `poly` (even-odd rule).
+fn inside_polygon(poly: &[[f32; 2]], q: [f32; 2]) -> bool {
+    let mut inside = false;
+    for w in poly.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if (a[1] > q[1]) != (b[1] > q[1]) && q[0] < a[0] + (q[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// A random direction times a random length up to 1.
+fn in_ball(rng: &mut Rng) -> Vec3 {
+    let v = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0));
+    v.normalize_or(Vec3::X) * rng.next()
+}
+
+/// One point of `shape` in a formation's look. `edge` (0..1) is the share
+/// of points on the outline; the rest sit sparsely inside. `fuzz` lets
+/// outline points stray a little past the edge (a faint halo).
+/// edge 1, fuzz 0 is the old look (exactly `point`).
+pub fn point_look(shape: &str, edge: f32, fuzz: f32, rng: &mut Rng) -> Vec3 {
+    if edge >= 1.0 && fuzz <= 0.0 {
+        return point(shape, rng);
+    }
+    if rng.next() >= edge {
+        return inside(shape, rng);
+    }
+    let p = point(shape, rng);
+    // Cubed: most stay on the line, a few drift out.
+    let r = rng.next();
+    p + in_ball(rng) * (fuzz * 0.3 * r * r * r)
+}
+
+/// A point inside a shape, for the soft fill.
+fn inside(shape: &str, rng: &mut Rng) -> Vec3 {
+    let areas = flat_lines(shape).1;
+    if !areas.is_empty() && !matches!(shape, "mobius" | "trefoil" | "klein" | "planet" | "galaxy" | "dna") {
+        for _ in 0..40 {
+            let q = [rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)];
+            if areas.iter().any(|a| inside_polygon(a, q)) {
+                return Vec3::new(q[0], q[1], 0.0);
+            }
+        }
+    }
+    // No closed outline (3D shapes, line drawings): a loose cloud round the line.
+    point(shape, rng) + in_ball(rng) * 0.18
 }
 
 /// Flat shapes as outline polylines.
@@ -196,6 +385,10 @@ pub struct FormationBurst {
     pub point_size: f32,
     pub life: [f32; 2],
     pub look: u32,
+    /// Share of specks on the outline (1 = all; see `point_look`).
+    pub edge: f32,
+    /// How far outline specks may stray past the edge (0 = none).
+    pub fuzz: f32,
     pub weight: f32,
     pub grounded: bool,
     /// The matter state id its particles start in ("" = none).
@@ -252,7 +445,7 @@ pub fn build(b: &FormationBurst, cam: &crate::scene_file::CameraState, aspect: f
     let tilt = glam::Quat::from_axis_angle(axis, rng.range(-0.5, 0.5));
     (0..b.count)
         .map(|_| {
-            let local = tilt * point(&b.shape, &mut rng) * scale;
+            let local = tilt * point_look(&b.shape, b.edge, b.fuzz, &mut rng) * scale;
             // A slight per-speck blur, so it is soft from the start.
             let blur = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * (0.04 * scale);
             let off = right * local.x + up * local.y - fwd * local.z + blur;
@@ -320,9 +513,28 @@ mod tests {
             assert!(a.iter().all(|p| p.abs().max_element() <= 1.3 && p.is_finite()), "{s}");
             let mut r = Rng::new(7);
             assert_eq!(a[17], (0..18).map(|_| point(s, &mut r)).last().unwrap(), "{s}");
+            // The ghostly look stays near the frame too.
+            let b: Vec<Vec3> = (0..500).map(|_| point_look(s, 0.7, 1.0, &mut r)).collect();
+            assert!(b.iter().all(|p| p.abs().max_element() <= 1.6 && p.is_finite()), "{s} look");
         }
+        assert_eq!(SHAPES.len(), 28);
         assert_eq!(std::mem::size_of::<GpuParticle>(), 80);
         assert_eq!((f16_bits(1.0), f16_bits(0.5), f16_bits(-2.0)), (0x3c00, 0x3800, 0xc000));
+    }
+
+    #[test]
+    fn shape_lists_open_groups_and_tidy_back() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(expand(&[]), OLD_SHAPES);
+        assert_eq!(expand(&names(&["all"])).len(), SHAPES.len());
+        assert_eq!(expand(&names(&["cosmos", "key", "planet"])), ["planet", "moon", "galaxy", "comet", "star", "key"]);
+        assert_eq!(tidy(&expand(&names(&["life", "key"]))), names(&["life", "key"]));
+        assert_eq!(tidy(SHAPES), names(&["all"]));
+        // Every shape belongs to a group, and every group name is known.
+        for s in SHAPES {
+            assert!(GROUPS.iter().any(|(_, m)| m.contains(s)), "{s}");
+        }
+        assert!(known_name("things") && known_name("whale") && !known_name("dragon"));
     }
 }
 
@@ -333,21 +545,26 @@ mod tests {
 #[ignore]
 fn formation_sheet() {
     let Ok(out) = std::env::var("FORMATION_SHEET") else { return };
-    let (w, h) = (200usize, 200usize);
-    let mut img = vec![0u8; w * h * SHAPES.len()];
+    // `FORMATION_LOOK=edge,fuzz` draws in that look (default: the old one).
+    let look: Vec<f32> = std::env::var("FORMATION_LOOK").unwrap_or("1,0".into()).split(',').map(|x| x.parse().unwrap()).collect();
+    let (w, h, cols) = (200usize, 200usize, 7usize);
+    let rows = SHAPES.len().div_ceil(cols);
+    let width = w * cols;
+    let mut img = vec![0u8; width * h * rows];
     for (k, s) in SHAPES.iter().enumerate() {
+        let (cx, cy) = ((k % cols) * w, (k / cols) * h);
         let mut rng = Rng::new(3);
         let tilt = glam::Quat::from_euler(glam::EulerRot::XYZ, 0.35, 0.25, 0.0);
         for _ in 0..1200 {
-            let p = tilt * point(s, &mut rng);
+            let p = tilt * point_look(s, look[0], look[1], &mut rng);
             let (x, y) = ((p.x * 80.0 + 100.0) as usize, (100.0 - p.y * 80.0) as usize);
             if x < w && y < h {
-                let i = y * w * SHAPES.len() + k * w + x;
+                let i = (cy + y) * width + cx + x;
                 img[i] = img[i].saturating_add(90);
             }
         }
     }
-    let mut f = format!("P5\n{} {h}\n255\n", w * SHAPES.len()).into_bytes();
+    let mut f = format!("P5\n{width} {}\n255\n", h * rows).into_bytes();
     f.extend(img);
     std::fs::write(out, f).unwrap();
 }

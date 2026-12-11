@@ -539,6 +539,19 @@ fn formation_saves_and_loads() {
     let (again, _) = parse_scene(&out2, "scene.yaml").unwrap();
     let g = again.spawners[0].formation.as_ref().unwrap();
     assert_eq!((g.charge, g.leak, g.release, g.spread, g.hold), (1.0, 0.5, 35.0, 40.0, 1.5));
+    // The shape list (groups allowed) and the look keys: added on Save, read back.
+    assert_eq!((g.edge, g.fuzz), (1.0, 0.0));
+    let mut scene = again;
+    let f = scene.spawners[0].formation.as_mut().unwrap();
+    (f.shapes, f.edge, f.fuzz) = (vec!["cosmos".into(), "whale".into()], 0.7, 0.4);
+    let keys = ["shapes", "edge", "fuzz"].map(|k| format!("spawners[0].formation.{k}"));
+    let dirty: Vec<EditOrigin> = keys.iter().map(|k| edit(k.as_str())).collect();
+    let (out3, skipped) = save_scene_text(&out2, &scene, &dirty, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out3.contains("shapes: [cosmos, whale]"), "{out3}");
+    let (again, _) = parse_scene(&out3, "scene.yaml").unwrap();
+    let g = again.spawners[0].formation.as_ref().unwrap();
+    assert_eq!((g.shapes.clone(), g.edge, g.fuzz), (vec!["cosmos".to_string(), "whale".to_string()], 0.7, 0.4));
     let plain = "spawners:\n  - id: s\n    on: beat\n    life: 1bar\n    make: vortex\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n";
     let (scene, _) = parse_scene(plain, "scene.yaml").unwrap();
     assert!(scene.spawners[0].formation.is_none());

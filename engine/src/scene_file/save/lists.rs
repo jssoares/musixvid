@@ -222,7 +222,7 @@ pub fn save_scene_text(text: &str, scene: &Scene, dirty: &[EditOrigin], lists: &
         }
         // `formation:` (only when the spawner has one).
         if sp.formation.is_some() {
-            for k in ["hold", "size", "count", "faint", "off_centre", "speed", "scatter", "charge", "leak", "release", "spread"] {
+            for k in ["shapes", "edge", "fuzz", "hold", "size", "count", "faint", "off_centre", "speed", "scatter", "charge", "leak", "release", "spread"] {
                 want(&format!("spawners[{}].formation.{k}", sp.id), None);
             }
         }

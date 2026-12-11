@@ -1114,8 +1114,14 @@ pub struct Spawner {
 /// colour, size, life, matter and weight; its `pos` and `rate` are unused).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Formation {
-    /// Shape names to pick from (see `crate::formation::SHAPES`); empty = all.
+    /// Shape or group names to pick from (see `crate::formation::SHAPES`
+    /// and `GROUPS`; `all` = every shape); empty = the old eight.
     pub shapes: Vec<String>,
+    /// Share of a shape's specks on its outline (1 = all of them, the old
+    /// look); the rest make a sparse soft fill inside.
+    pub edge: f32,
+    /// How far outline specks may stray past the edge (0 = a clean line).
+    pub fuzz: f32,
     /// Beats it holds together before falling apart.
     pub hold: f32,
     /// Size on screen (1 = as tall as the picture) at full hit strength.
@@ -1146,6 +1152,6 @@ pub struct Formation {
 
 impl Default for Formation {
     fn default() -> Self {
-        Formation { shapes: Vec::new(), hold: 1.0, size: 0.5, count: 800.0, faint: 0.6, off_centre: 0.5, speed: 1.0, scatter: 0.08, charge: 0.0, leak: 0.1, release: 3.0, spread: 0.0 }
+        Formation { shapes: Vec::new(), edge: 1.0, fuzz: 0.0, hold: 1.0, size: 0.5, count: 800.0, faint: 0.6, off_centre: 0.5, speed: 1.0, scatter: 0.08, charge: 0.0, leak: 0.1, release: 3.0, spread: 0.0 }
     }
 }
