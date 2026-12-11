@@ -63,6 +63,10 @@ camera:
     radius:
       mul:
         - { from: finale, curve: 3, range: [4.0, 0.0] }   # 4.0: the home distance
+        # The opening (the mirror of the finale): we start at the big bang's
+        # centre and are spat out backwards, slowly at first, then thrown,
+        # landing at the home distance (see `spat` in signals).
+        - { from: spat, range: [0.06, 1] }
         # pull-back: 1 = home distance, 1.9 = nearly twice as far
         - sum: [1, { mul: [{ steps: [0, 0, 0, 0, 0, 0.9, 0.9, 0, 0, 0, 0, 0, 0, 0], on: bar, every: 4, glide: 8 }, { from: wander }] }]
     # -90 = behind the ship, looking ahead (+y); +45 / -45 look across to one side or the other
@@ -73,7 +77,12 @@ camera:
             - { steps: [0, 0, 45, 45, 0, 0, 0, 0, -45, -45, 0, 0, 0, 0], on: bar, every: 4, glide: 8 }
             - { from: wander }
             - { from: energy, smooth: 4, clamp: [0, 1], range: [0.65, 1] }   # calmer when quiet
-    elevation: { steps: [28, 28, 22, 22, 30, 55, 48, 28, 20, 20, 10, 28, 70, 28], on: bar, every: 4, glide: 8 }
+    elevation:
+      sum:
+        - { steps: [28, 28, 22, 22, 30, 55, 48, 28, 20, 20, 10, 28, 70, 28], on: bar, every: 4, glide: 8 }
+        # The opening: at first we look almost straight down into the big
+        # bang (28 + 55 = 83 degrees), and tip up to the front view as we fly out.
+        - { from: spat, invert: true, scale: 55 }
   target: [{ mul: [{ steps: [0, 1.6, 2.0, 0, -2.0, -1.6], on: bar, every: 8, glide: 14 }, { from: wander }] }, 0.3, 0]
   fov: 70                         # a wide lens: more of the landscape at once
   # The grid's height is z, so z is "up" on screen. WHY: with the default
@@ -130,7 +139,8 @@ container:
   softness: 0.7
   grid_fade: 0.9
   presence: build
-  flash: { from: bass, curve: 3, range: [0, 0.5] }
+  # (plus a white-out while we are inside the big bang at the start)
+  flash: { sum: [{ from: bass, curve: 3, range: [0, 0.5] }, { from: opening, curve: 2, scale: 3 }] }
 
 signals:
   level: { from: mix.rms, smooth: 0.25 }
@@ -157,7 +167,29 @@ signals:
   # The camera's tour (turns, pull-backs, roaming): 1 for the whole song,
   # easing to 0 over the first part of the finale, so the fall into the
   # hole is the plain front view again.
-  wander: { from: finale, scale: 8, clamp: [0, 1], invert: true, smooth: 3 }
+  # (It is also 0 while we are spat out of the big bang at the start.)
+  wander: { mul: [{ from: finale, scale: 8, clamp: [0, 1], invert: true }, { from: opening, invert: true }], smooth: 3 }
+
+  # THE BIG BANG at the start of the song: one huge white hole right
+  # where the ship is, holding a store of matter that it pours out.
+  # How much of its store is used up (0 at the start, 1 = empty): a
+  # running total of how hard it drains, counted in bars. Quiet music
+  # drains it at 0.6 a second, loud at up to 1.2 (mix.rms 0.3 .. 0.9), so
+  # it is empty after 16 bars when the intro is quiet (a slow birth) and
+  # after 8 bars when it is loud (a blast). The scale is tempo / (4 x 9.6): `tempo` is in
+  # beats a second, 4 beats make a bar, 9.6 is the size of the store.
+  bang_used: { accumulate: { sum: [0.3, { from: mix.rms }], clamp: [0.6, 1.2] }, scale: { from: tempo, scale: 0.026 } }
+  # What is left in the store: 1 at the first sound, 0 once it is empty.
+  bigbang: { from: bang_used, invert: true, clamp: [0, 1] }
+  # The opening: the mirror of `finale`. 1 at the start (we are at the
+  # big bang's centre), down to 0 once 40 % of the store is gone (we
+  # have landed in the usual front view).
+  opening: { from: bigbang, offset: -0.6, scale: 2.5, clamp: [0, 1] }
+  # How far out we have been thrown (0 = at the centre, 1 = home): slow
+  # at first, faster and faster (curve 2), softened at the landing.
+  spat: { from: opening, invert: true, curve: 2, smooth: 1.0 }
+  # The nurseries wake up as the big bang empties (30 % at first).
+  nursery_in: { from: bigbang, invert: true, range: [0.3, 1] }
 
 # The flowing matter lives on the grid's plane: 9 wide, 7.5 deep, from
 # behind the ship (y = -2.5) to well past where the wells appear (y = 5).
@@ -232,6 +264,26 @@ matter:
       size: 0.8
       stretch: 0
       life: 0.6
+    # The big bang's matter goes light -> plasma -> ember -> dust.
+    - id: radiance          # first just light: big soft white glow that fills the screen
+      color: "#ffffff"
+      glow: 3.0
+      soft: 1.0
+      size: 6
+      stretch: 0
+      churn: 0.3
+      churn_size: 0.3
+      drag: 0.3             # light drag: it flies far out before it cools
+    - id: plasma            # then plasma: blinding blue-white to violet, soft, churning fast
+      color: "#b8b4ff"
+      glow: 3.0
+      soft: 0.6
+      size: 2.5
+      stretch: 0
+      churn: 0.6
+      churn_size: 0.15
+      wander: 0.1
+      drag: 0.6
     - id: ember             # synth hits: a warm puff that cools into dust
       color: "#ff9050"
       glow: 1.2
@@ -247,6 +299,10 @@ matter:
     - { from: ember, to: disc, when: well, below: 0.45, chance: 1.5 }
     - { from: disc, to: dust, when: well, above: 1.5, chance: 0.4 }
     - { from: ember, to: dust, when: age, above: 2.5, chance: 0.6 }
+    # The big bang's matter cools: light -> plasma -> ember (-> dust, above).
+    - { from: radiance, to: plasma, when: age, above: 1.2, chance: 1.5 }
+    - { from: plasma, to: ember, when: age, above: 2.5, chance: 1.0 }
+    - { from: plasma, to: disc, when: well, below: 0.45, chance: 1.5 }
     # Right at the centre it flashes and is gone: the hole is where matter never stays.
     - { from: disc, to: light, when: well, below: 0.1 }
     - { from: dust, to: light, when: well, below: 0.05 }
@@ -272,7 +328,7 @@ emitters:
   - id: nursery-ahead     # far ahead
     pos: [0, 6.5, 0]
     direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { from: level, range: [720, 1440] }   # the most: right in the holes' lanes
+    rate: { mul: [{ from: level, range: [720, 1440] }, { from: nursery_in }] }   # the most: right in the holes' lanes
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
@@ -282,7 +338,7 @@ emitters:
   - id: nursery-ahead-l   # ahead, to the left
     pos: [-3.5, 6.0, 0]
     direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { from: level, range: [520, 1040] }
+    rate: { mul: [{ from: level, range: [520, 1040] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
@@ -292,7 +348,7 @@ emitters:
   - id: nursery-ahead-r   # ahead, to the right
     pos: [3.5, 6.0, 0]
     direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { from: level, range: [520, 1040] }
+    rate: { mul: [{ from: level, range: [520, 1040] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
@@ -302,7 +358,7 @@ emitters:
   - id: nursery-left      # off the left edge
     pos: [-5.5, 3.0, 0]
     direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { from: level, range: [480, 960] }
+    rate: { mul: [{ from: level, range: [480, 960] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
@@ -312,7 +368,7 @@ emitters:
   - id: nursery-right     # off the right edge
     pos: [5.5, 3.0, 0]
     direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { from: level, range: [480, 960] }
+    rate: { mul: [{ from: level, range: [480, 960] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
@@ -322,7 +378,7 @@ emitters:
   - id: nursery-side-bl   # left, a little behind the ship
     pos: [-5.0, -1.5, 0]
     direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { from: level, range: [280, 560] }
+    rate: { mul: [{ from: level, range: [280, 560] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
@@ -332,7 +388,7 @@ emitters:
   - id: nursery-side-br   # right, a little behind the ship
     pos: [5.0, -1.5, 0]
     direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { from: level, range: [280, 560] }
+    rate: { mul: [{ from: level, range: [280, 560] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
@@ -342,7 +398,7 @@ emitters:
   - id: nursery-back-l    # behind, to the left
     pos: [-3.0, -4.5, 0]
     direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { from: level, range: [240, 480] }   # less: much of it ends up under the camera
+    rate: { mul: [{ from: level, range: [240, 480] }, { from: nursery_in }] }   # less: much of it ends up under the camera
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
@@ -352,13 +408,33 @@ emitters:
   - id: nursery-back-r    # behind, to the right
     pos: [3.0, -4.5, 0]
     direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { from: level, range: [240, 480] }
+    rate: { mul: [{ from: level, range: [240, 480] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
+
+# THE BIG BANG: one huge white hole where the ship is, open from the
+# first sound (see `bigbang` in signals). It pours out loads of matter,
+# hardest in the first bars, less and less as its store empties, then it
+# closes and the usual white holes and nurseries take over. Its matter is
+# born as pure light and cools to plasma, ember and finally the cold dust
+# that feeds the first black holes. Its spike is the tallest of all.
+  - id: big-bang
+    pos: [0, 0.3, { from: bigbang, curve: 0.7, range: [0, 1.2] }]   # at the tip of its spike
+    matter: radiance
+    rate: { mul: [{ from: bigbang, curve: 0.7 }, { from: level, range: [0.6, 1] }, 12000] }
+    spread: 360
+    speed: [2.0, 6.0]
+    life: [7, 10]
+    color: "#ffffff"
+    size: 1.0
+    spike: { from: bigbang, curve: 0.7, range: [0, 1.2] }
+    push: { from: bigbang, curve: 0.7, range: [0, 1.0] }
+    deflect: { from: bigbang, curve: 0.7, range: [0, 1.2] }
+    deflect_radius: 0.6
 
 # The finale: a supermassive black hole ahead of the ship. It does not
 # exist (no pull, no size) until `finale` starts, then grows over the last
@@ -613,7 +689,9 @@ palette:
 render:
   # Fades to black as the ship falls in (finale 0.7 -> 0.85): black by the
   # time the camera crosses the rim, so nothing shows from inside the hole.
-  exposure: { mul: [{ from: mix.rms, smooth: 0.3, range: [0.8, 1.3] }, { from: finale, range: [5.67, -1.0], clamp: [0, 1] }] }
+  # And the mirror at the start: very bright while we are inside the big
+  # bang (the screen starts white), fading to normal as we are spat out.
+  exposure: { mul: [{ from: mix.rms, smooth: 0.3, range: [0.8, 1.3] }, { from: finale, range: [5.67, -1.0], clamp: [0, 1] }, { from: opening, curve: 1.5, range: [1, 6] }] }
   bloom: { intensity: 0.8, threshold: 1.0 }
 
 post:
