@@ -172,11 +172,15 @@ fluid:
   calm: 0.4
   curl: 0.3
   gusts: 0.05                   # a hint of the scene's flow noise
-  wells: 0.5                    # how hard wells drink the flow (strong drains sweep the dust into lanes)
-  spin: { from: bass, range: [0.9, 1.2] }   # how hard wells swirl it round them
+  # The pull: each hole drinks the flow, so the dust streams in from all
+  # sides, slowly far out (~0.06 units a second at 1-2 units away) and
+  # faster and faster near the hole (~0.1 at half a unit, ~0.2 at the
+  # rim). Was 0.5: the dust hardly fell in at all, it only circled.
+  wells: 3.5                    # how hard wells drink the flow
+  spin: { from: bass, range: [0.4, 0.55] }   # how hard wells swirl it round them (was 0.9-1.2: lower, so the fall wins against the swirl and the dust spirals in instead of only circling)
   swirls: 0.6                   # the vocal swirls
   push: 0
-  dent: 1.5                     # = lattice.wells: matter lies in the grid's dents
+  dent: 2.5                     # = lattice.wells: matter lies in the grid's dents (was 1.5)
   hover: 0.04                   # a thin layer just above the lines
   # How the matter is shaded (colour and brightness only):
   doppler: 0.7                  # coming towards the camera: icy blue-white and brighter; going away: amber and dimmer; deep in a well: redder and fading
@@ -186,11 +190,11 @@ fluid:
   horizon_end: 9.5
   settle: 0.35                  # dust from the high and low nurseries glides onto the grid this fast (units a second)
   glow_cap: 0.8                 # piled-up dust is held back, so clumps don't glow like orbs
-  # Galaxies: inside a strong black hole's disc the matter keeps most of
-  # its sideways speed and circles instead of falling straight in, and a
+  # Galaxies: inside a strong black hole's disc the matter keeps
+  # some of its sideways speed and spirals in instead of falling straight in, and a
   # slow two-armed spiral pattern (one turn in 40 s) herds it into arms.
-  keep_swirl: 0.9               # share of the inward fall it loses near the hole
-  swirl_size: 4.0               # disc radius: 4 x hole radius x sqrt(strength)
+  keep_swirl: 0.3               # share of the inward fall it loses near the hole (was 0.9: the disc then held its matter out and nothing fell in)
+  swirl_size: 3.0               # disc radius: 3 x hole radius x sqrt(strength) (was 4; the holes are wider now)
   arms: 2
   arm_strength: 1.5             # units per second x hole strength (0.2-0.7 here): herds the disc into arms
   arm_wind: 2.5                 # how tightly the arms wind
@@ -412,13 +416,15 @@ spawners:
       attract: { sum: [0.001, { from: finale, scale: 0.08 }] }
       merge: true
       # Pull: the hit's strength (curve 2: most wells small, strong hits
-      # big). A third of cruise's pull, with 3x `lattice.wells` and
-      # `fluid.dent`: the same dents, but matter is pulled in gently
-      # enough to circle instead of falling straight in. Grows in over the
+      # big). The grains also feel this pull directly, but most of the
+      # infall comes from the flow drinking into the hole (`fluid.wells`),
+      # so the dust spirals in rather than draining straight. Grows in over the
       # first tenth of its life; at the end it dies away (`fade_out`).
       strength: { mul: [{ from: strength, curve: 2, range: [0.1, 1.2] }, { from: age, range: [0, 10], clamp: [0, 1] }] }
       # Reach (and the grid dent's width and depth) also grows with the hit.
-      radius: { from: strength, curve: 3, range: [0.3, 0.7] }
+      # 0.45-0.9 (was 0.3-0.7): wider, deeper dents, so the landscape shows
+      # the pull, and the pull reaches further out.
+      radius: { from: strength, curve: 3, range: [0.45, 0.9] }
 
   # Synths / everything else: the improbability drive. The camera is the
   # ship; each synth hit throws a faint figure of an improbable shape (a
@@ -556,7 +562,7 @@ lattice:
     amplitude: { from: level, range: [0, 0.03] }
     speed: { from: level, range: [0.2, 0.6] }   # a very slow ripple
     wavelength: 8
-  wells: 1.5                     # keep equal to fluid.dent
+  wells: 2.5                     # keep equal to fluid.dent. How deep the dents are: 2.5 x strength x radius, at most 0.9 x radius (was 1.5: now most holes reach the full depth)
   # The holes squeeze spacetime: round every well the grid's own lines are
   # pulled in towards the core (bunched up, so the grid looks finer there);
   # while a hole feeds it tightens and the lines slide in, once it stops it
