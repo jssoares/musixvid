@@ -28,21 +28,58 @@ camera:
   # Home: front-facing. The camera sits behind the ship (-y) and a little
   # above the grid's plane (on the side the wells dent away from, so they
   # read as holes), looking ahead along it like the song's start, but
-  # lifted so the grid fills the frame and recedes into the fog. Every 4
-  # bars it glides (over ~8 s) to the next height in the list: mostly this
-  # front view (~28 degrees), now and then a look down (62, 70) or a low,
-  # nearly edge-on moment (10, 12). Elevation 0 would be exactly edge-on.
+  # lifted so the grid fills the frame and recedes into the fog.
+  #
+  # A slow tour, one step every 4 bars (8 s at 120 bpm), each change a
+  # smooth glide of 8 s. The three lists below line up entry by entry
+  # (14 entries = 56 bars, then it starts again; 14 so that a song of
+  # ~200 bars gets whole tours, with as many left as right turns):
+  #   entry:      1  2  3  4  5  6  7  8  9 10 11 12 13 14
+  #   turn:       .  .  L  L  .  .  .  .  R  R  .  .  .  .
+  #   pull-back:  .  .  .  .  .  W  W  .  .  .  .  .  .  .
+  #   height:    28 28 22 22 30 55 48 28 20 20 10 28 70 28
+  # So the front view is home for 10 of every 14 steps; once per tour the
+  # camera turns 45 degrees to look across the world to one side, later
+  # the other side, and once it rises and pulls back to ~2x the distance
+  # for a wide view of the grid, the holes and the galaxies.
+  # Calm passages turn less (down to 65 % of the turn, see `energy`).
+  # Elevation 0 would be exactly edge-on.
+  #
+  # Roam: the ship stays put (the world scrolls past it, the nurseries
+  # sit round it), so instead the camera and the point it looks at sweep
+  # slowly sideways together, up to 2 units either way, one step every
+  # 8 bars with a 14 s glide (6 entries = 48 bars, so roaming and turns
+  # fall differently on each tour). Different strips of the landscape then pass
+  # under the camera. (The grid's bend follows the camera, so it is fine.)
+  #
+  # All three (turns, pull-backs, roaming) fade out as the finale starts
+  # (`wander` below), so the fall goes straight into the hole ahead.
   # In the finale the ship falls into the supermassive black hole: the
   # distance shrinks slowly, then faster and faster (curve 3). Its dark ball
-  # fills the whole screen (from finale ~0.8) before the camera crosses its
-  # rim (~0.85), and the picture is black by then (see render.exposure).
+  # fills the whole screen before the camera crosses its rim (finale
+  # ~0.85), and the picture is black by then (see render.exposure).
   pos:
-    around: [0, 0.3, 0]
-    radius: { from: finale, curve: 3, range: [4.0, 0.0] }   # 4.0: zoomed out
-    angle: -90                    # behind the ship, looking ahead (+y)
-    elevation: { steps: [28, 28, 30, 62, 28, 26, 10, 28, 32, 28, 70, 30, 28, 12], on: bar, every: 4, glide: 8 }
-  target: [0, 0.3, 0]
-  fov: 55
+    around: [{ mul: [{ steps: [0, 1.6, 2.0, 0, -2.0, -1.6], on: bar, every: 8, glide: 14 }, { from: wander }] }, 0.3, 0]
+    radius:
+      mul:
+        - { from: finale, curve: 3, range: [4.0, 0.0] }   # 4.0: the home distance
+        # pull-back: 1 = home distance, 1.9 = nearly twice as far
+        - sum: [1, { mul: [{ steps: [0, 0, 0, 0, 0, 0.9, 0.9, 0, 0, 0, 0, 0, 0, 0], on: bar, every: 4, glide: 8 }, { from: wander }] }]
+    # -90 = behind the ship, looking ahead (+y); +45 / -45 look across to one side or the other
+    angle:
+      sum:
+        - -90
+        - mul:
+            - { steps: [0, 0, 45, 45, 0, 0, 0, 0, -45, -45, 0, 0, 0, 0], on: bar, every: 4, glide: 8 }
+            - { from: wander }
+            - { from: energy, smooth: 4, clamp: [0, 1], range: [0.65, 1] }   # calmer when quiet
+    elevation: { steps: [28, 28, 22, 22, 30, 55, 48, 28, 20, 20, 10, 28, 70, 28], on: bar, every: 4, glide: 8 }
+  target: [{ mul: [{ steps: [0, 1.6, 2.0, 0, -2.0, -1.6], on: bar, every: 8, glide: 14 }, { from: wander }] }, 0.3, 0]
+  fov: 70                         # a wide lens: more of the landscape at once
+  # The grid's height is z, so z is "up" on screen. WHY: with the default
+  # (y up) the picture would roll over as soon as the camera turns to look
+  # sideways. Looking straight ahead it makes no difference.
+  up: [0, 0, 1]
   roll: { from: bass, smooth: 0.6, range: [0, 2] }
   # Stereo leaning (relative to the last 4 s): bank gently towards that
   # side, then come home. No full rolls, no sideways picture: just a slow
@@ -117,6 +154,10 @@ signals:
           - min:
               - { mul: [section.last, section.progress] }                   # 0..1 through the last section
               - { from: song.progress, range: [-5.667, 1], clamp: [0, 1] }  # 0 at 85 %, 1 at the end
+  # The camera's tour (turns, pull-backs, roaming): 1 for the whole song,
+  # easing to 0 over the first part of the finale, so the fall into the
+  # hole is the plain front view again.
+  wander: { from: finale, scale: 8, clamp: [0, 1], invert: true, smooth: 3 }
 
 # The flowing matter lives on the grid's plane: 9 wide, 7.5 deep, from
 # behind the ship (y = -2.5) to well past where the wells appear (y = 5).
