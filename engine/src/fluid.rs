@@ -52,7 +52,7 @@ pub struct GpuFluid {
     pub misc: [f32; 4],
     pub flags: [f32; 4],
     /// x = wells spin the flow, y = matter sinks into the wells' dents,
-    /// z = how high matter floats above the dents, w = unused.
+    /// z = how high matter floats above the dents, w = how fast matter far off the sheet glides onto it (0 = at once).
     pub dents: [f32; 4],
     pub states: [GpuState; MAX_STATES],
     pub changes: [GpuChange; MAX_CHANGES],
@@ -143,7 +143,7 @@ pub fn pack(state: &SceneState, cells: u32, count: u32) -> GpuFluid {
     // Dents follow the grid, which lies in the x-y plane: only a plane
     // facing front can follow them.
     let dent = if f.facing == Facing::Front { f.dent } else { 0.0 };
-    g.dents = [f.spin, dent, f.hover, 0.0];
+    g.dents = [f.spin, dent, f.hover, f.settle];
     g.shade = [f.doppler, f.doppler_speed, f.glow_cap, f.horizon_fade];
     g.horizon = [f.horizon_start, f.horizon_end.max(f.horizon_start + 0.01), 0.0, 0.0];
     g.galaxy = [f.keep_swirl, f.swirl_size, f.arms, f.arm_strength];

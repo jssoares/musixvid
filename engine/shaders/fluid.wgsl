@@ -42,7 +42,7 @@ struct FluidParams {
     wind: vec4f,    // xy = steady push, z = gusts, w = emitter push
     misc: vec4f,    // x = lift, y = ground height, z = 1 has ground, w = crowd gain
     flags: vec4f,   // x = states, y = changes, z = 1 fluid runs, w = thickness
-    dents: vec4f,   // x = wells spin the flow, y = matter sinks into the dents, z = hover height
+    dents: vec4f,   // x = wells spin the flow, y = matter sinks into the dents, z = hover height, w = settle speed (0 = at once)
     states: array<MatterState, MAX_STATES>,
     changes: array<Change, MAX_CHANGES>,
     // White-hole spikes (see lattice.wgsl): xy = centre, z = height, w = push.
@@ -355,7 +355,13 @@ fn step_matter(i: u32, p: ptr<function, Particle>, dt: f32) {
         // height above the dented sheet, so matter reads as a thin layer
         // that follows the funnel down. Eased, so it never jumps.
         let goal = F.centre.z - dent_depth((*p).pos) + F.dents.z * fract((*p).seed * 23.17);
-        (*p).pos.z = mix(goal, (*p).pos.z, exp(-8.0 * dt));
+        var z = mix(goal, (*p).pos.z, exp(-8.0 * dt));
+        if (F.dents.w > 0.0) {
+            // `settle`: far off the sheet it glides in at this speed at most.
+            let most = F.dents.w * dt;
+            z = clamp(z, (*p).pos.z - most, (*p).pos.z + most);
+        }
+        (*p).pos.z = z;
         (*p).vel.z = 0.0;
         // ...and slides down the white holes' spikes, outward.
         for (var k = 0u; k < 4u; k++) {

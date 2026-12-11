@@ -65,6 +65,12 @@ pub struct Fluid {
     /// units). Each particle gets its own height up to this, so matter is a
     /// thin layer, not a flat skin.
     pub hover: Value,
+    /// How fast matter far above or below the sheet glides down (or up)
+    /// onto it, in scene units a second (0 = it is put on the sheet at
+    /// once). Near the sheet it still eases in as before; only matter that
+    /// starts well off it, e.g. from an emitter placed high or low, comes in
+    /// slowly, so it is seen streaming in from above and below.
+    pub settle: Value,
     /// How the matter's colour follows its motion (0 = off): coming towards
     /// the camera it turns icy blue-white and brighter, going away amber and
     /// dimmer; deep in a well it reddens and fades; near a white hole's
@@ -124,6 +130,7 @@ impl Default for Fluid {
             spin: v("spin", 0.0),
             dent: v("dent", 0.0),
             hover: v("hover", 0.03),
+            settle: v("settle", 0.0),
             doppler: v("doppler", 0.0),
             doppler_speed: v("doppler_speed", 1.0),
             horizon_fade: v("horizon_fade", 0.0),
@@ -166,6 +173,7 @@ impl Fluid {
             ("spin", &mut self.spin),
             ("dent", &mut self.dent),
             ("hover", &mut self.hover),
+            ("settle", &mut self.settle),
             ("doppler", &mut self.doppler),
             ("doppler_speed", &mut self.doppler_speed),
             ("horizon_fade", &mut self.horizon_fade),
@@ -513,6 +521,7 @@ pub struct FluidFrame {
     pub spin: f32,
     pub dent: f32,
     pub hover: f32,
+    pub settle: f32,
     pub doppler: f32,
     pub doppler_speed: f32,
     pub horizon_fade: f32,
@@ -586,6 +595,7 @@ pub(super) fn eval_fluid(f: &mut Fluid, cx: &Ctx) -> FluidFrame {
         spin: e(&mut f.spin),
         dent: e(&mut f.dent),
         hover: e(&mut f.hover).max(0.0),
+        settle: e(&mut f.settle).max(0.0),
         doppler: e(&mut f.doppler).clamp(0.0, 1.0),
         doppler_speed: e(&mut f.doppler_speed).max(0.01),
         horizon_fade: e(&mut f.horizon_fade).clamp(0.0, 1.0),

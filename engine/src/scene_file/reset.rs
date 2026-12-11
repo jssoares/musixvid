@@ -51,7 +51,7 @@ pub fn original_text(scene_file: &Path) -> Result<String, String> {
 }
 
 /// The matter shading keys (Scene card): each is reset on its own.
-pub const SHADE_KEYS: [&str; 12] = ["fluid.doppler", "fluid.doppler_speed", "fluid.horizon_fade", "fluid.horizon_start", "fluid.horizon_end", "fluid.glow_cap", "fluid.keep_swirl", "fluid.swirl_size", "fluid.arms", "fluid.arm_strength", "fluid.arm_wind", "fluid.arm_speed"];
+pub const SHADE_KEYS: [&str; 13] = ["fluid.doppler", "fluid.doppler_speed", "fluid.horizon_fade", "fluid.horizon_start", "fluid.horizon_end", "fluid.glow_cap", "fluid.keep_swirl", "fluid.swirl_size", "fluid.arms", "fluid.arm_strength", "fluid.arm_wind", "fluid.arm_speed", "fluid.settle"];
 
 /// Put `section` (see save/restore.rs for the names) of the running scene
 /// back to the original's. Err if there is nothing to go back to.

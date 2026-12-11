@@ -722,3 +722,20 @@ fn galaxy_keys_save_and_load() {
     }
     assert_eq!(back.fluid.unwrap().arms.source, Source::Const(0.0));
 }
+
+/// `fluid.settle` (dust from high or low sources glides onto the sheet):
+/// default 0, saved, loads back, and Reset puts it back.
+#[test]
+fn fluid_settle_saves_and_loads() {
+    let text = "fluid:\n  carry: 1\n  dent: 1\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    assert_eq!(scene.fluid.as_ref().unwrap().settle.source, Source::Const(0.0));
+    crate::scene_file::with_value(&mut scene, "fluid.settle", |v| v.source = Source::Const(0.4)).unwrap();
+    let (out, skipped) = save_scene_text(text, &scene, &[edit("fluid.settle")], &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.fluid.as_ref().unwrap().settle.source, Source::Const(0.4), "{out}");
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "fluid.settle").unwrap();
+    assert_eq!(back.fluid.unwrap().settle.source, Source::Const(0.0));
+}

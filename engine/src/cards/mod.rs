@@ -184,6 +184,8 @@ fn scene_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
         number(ui, ed, "How strong the spiral arms are", &mut f.arm_strength, 0.0..=0.5);
         number(ui, ed, "How tightly the arms wind", &mut f.arm_wind, 0.0..=6.0);
         number(ui, ed, "How fast the arms turn (turns per minute)", &mut f.arm_speed, 0.0..=6.0);
+        // `fluid.settle`: dust from high or low sources glides onto the sheet.
+        number(ui, ed, "How slowly dust from above and below sinks onto the grid (0 = at once)", &mut f.settle, 0.0..=2.0);
     }
 }
 
