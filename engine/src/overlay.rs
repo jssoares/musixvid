@@ -44,6 +44,10 @@ pub struct OverlayData {
     pub manual_camera: bool,
     /// Open track: the corner button, and the progress / "drop a track" card.
     pub track: cards::track::TrackPanel,
+    /// Set by the timeline strip: jump the music here.
+    pub seek_to: Option<f64>,
+    /// Set by the timeline strip: play/pause pressed.
+    pub toggle_play: bool,
 }
 
 pub struct Overlay {
@@ -61,6 +65,8 @@ pub struct Overlay {
     pub cards: Cards,
     /// Shift/Ctrl/Alt/Super held right now (for `is_paste_key`).
     modifiers: winit::keyboard::ModifiersState,
+    /// The timeline strip along the bottom (filled by the app).
+    pub timeline: crate::timeline::Timeline,
 }
 
 impl Overlay {
@@ -76,7 +82,7 @@ impl Overlay {
             Some(device.limits().max_texture_dimension_2d as usize),
         );
         let renderer = egui_wgpu::Renderer::new(device, format, egui_wgpu::RendererOptions::default());
-        Overlay { ctx, state, renderer, visible: true, inspector: Inspector::default(), scene_area: None, cards: Cards::default(), modifiers: Default::default() }
+        Overlay { ctx, state, renderer, visible: true, inspector: Inspector::default(), scene_area: None, cards: Cards::default(), modifiers: Default::default(), timeline: Default::default() }
     }
 
     /// Feed a window event to egui. Returns true if egui used it (e.g. a
@@ -128,6 +134,7 @@ impl Overlay {
         // Borrow the inspector separately from `ctx` (different fields).
         let insp = &mut self.inspector;
         let card_state = &mut self.cards;
+        let timeline = &mut self.timeline;
         let mut free = egui::Rect::NOTHING;
         let output = self.ctx.run_ui(input, |ui| {
             // The full settings panel only when Advanced is on.
@@ -137,6 +144,9 @@ impl Overlay {
             let ctx = ui.ctx().clone();
             cards::toolbar(&ctx, card_state, insp, &mut data.inspector, data.centre);
             cards::cards(&ctx, card_state, insp, &mut data.inspector, &data.markers);
+            let act = crate::timeline::draw(&ctx, timeline, data.time_s, data.playing);
+            data.seek_to = act.seek;
+            data.toggle_play = act.toggle_play;
             if data.manual_camera {
                 manual_hint(&ctx);
             }
@@ -248,7 +258,7 @@ fn mmss(t: f64) -> String {
 /// Small corner note while the user's camera is in charge.
 fn manual_hint(ctx: &egui::Context) {
     egui::Area::new(egui::Id::unique("manual_camera_hint"))
-        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -12.0))
+        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -20.0 - crate::timeline::HEIGHT))
         .interactable(false)
         .show(ctx, |ui| {
             ui.label(egui::RichText::new("manual camera · double-click to release").small().weak());

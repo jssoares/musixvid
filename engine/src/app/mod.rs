@@ -167,6 +167,8 @@ struct Engine {
     particles: Particles,
     /// Reads back how much each sink holds (its `mass`), without stalling.
     mass: MassReadback,
+    /// ...and what each sink ate since the last copy (`feed.give_back`).
+    eaten: MassReadback,
     lattice: Lattice,
     bodies: Bodies,
     outputs: Vec<OutputWindow>,

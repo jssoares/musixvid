@@ -2,7 +2,7 @@
 // Edit and save while the engine runs: it hot-reloads this file.
 
 // A vec3f is 16-byte aligned in WGSL, so each vec3f is paired with a
-// 4-byte scalar that fills the rest of its row: 64 bytes in total.
+// 4-byte scalar that fills the rest of its row: 80 bytes in total.
 struct Particle {
     pos: vec3f,     // scene units: y in [-1, 1] at the default framing, z towards the viewer
     life: f32,      // 1 at birth -> 0 at death
@@ -15,6 +15,11 @@ struct Particle {
     sink: u32,      // 0 = free; k + 1 = captured by sink k
     shape: u32,     // look AND weight packed together: use shape_look() / shape_weight(),
                     // never read this directly (see pack_shape below)
+    matter: u32,    // matter state + the one before (see matter_state in fluid.wgsl)
+    age: f32,       // seconds in its current matter state
+    hold: vec2f,    // `formation:` figures (src/formation.rs): x = seconds left holding
+                    // its form (0 = a normal particle), y = how fast it diffuses
+                    // (-1 after the hold: was a figure; age counts the hold)
 }
 
 // Slot counts. Must equal MAX_EMITTERS / MAX_SINKS / MAX_VORTICES in
@@ -102,7 +107,9 @@ struct View {
     fog_density: f32,
     proj_scale: f32,     // clip y units per scene unit at clip w = 1
     size_ref_w: f32,     // 0: size by each particle's own w; else this w
-    _pad: f32,
+    core_count: f32,  // `lattice.core`: cores in `cores`
+    bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up, w = lattice.core.fade_grid
+    cores: array<vec4f, 24>,  // `lattice.core`: per core [xyz centre (bent), w radius], [rgb ring, w glow width], [rgb glow, w spin x lopsided]
 }
 
 @group(0) @binding(0) var<uniform> P: Params;
@@ -111,7 +118,57 @@ struct View {
 @group(0) @binding(1) var<storage, read_write> particles_rw: array<Particle>;
 @group(0) @binding(2) var<storage, read> particles_ro: array<Particle>;
 @group(0) @binding(3) var<uniform> V: View;
-// Entries 0..MAX_EMITTERS are unused (spawning uses ring slots, see try_spawn).
+
+// `lattice.core`: is the world point `p` (already bent) hidden by a black
+// hole's core? There is no depth buffer, so every pass tests itself against
+// the cores' spheres (V.cores): hidden if the straight line from the camera
+// to `p` enters a sphere before reaching `p`, i.e. `p` lies inside a core or
+// behind it from this camera. Cores are drawn first (bodies.wgsl), so what
+// survives in front of one is simply drawn over its black.
+fn core_hides(p: vec3f) -> bool {
+    let n = u32(V.core_count);
+    if (n == 0u) {
+        return false;
+    }
+    let c = V.cam_pos.xyz;
+    let d = p - c;
+    let a = dot(d, d);
+    for (var k = 0u; k < min(n, 8u); k++) {
+        let s = V.cores[3u * k];
+        let f = c - s.xyz;
+        let cc = dot(f, f) - s.w * s.w;
+        if (cc <= 0.0) {
+            continue; // the camera is inside this core: it hides nothing
+        }
+        let b = dot(f, d);
+        let disc = b * b - a * cc;
+        if (disc <= 0.0) {
+            continue;
+        }
+        let t = (-b - sqrt(disc)) / a; // where the line first enters it
+        if (t > 0.0 && t < 1.0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// `world.bend`: the whole world drawn on a very big saddle (the curved-world
+// trick). Up towards the camera side (+z) along the axis V.bend.yz, down
+// across it, centred on the camera's ground position so it looks the same
+// wherever it travels. Applied only at the world -> clip step: the
+// simulation stays flat. Off (x = 0): the point is untouched.
+fn bend(p: vec3f) -> vec3f {
+    if (V.bend.x == 0.0) {
+        return p;
+    }
+    let d = p.xy - V.cam_pos.xy;
+    let a = dot(d, V.bend.yz);
+    let b = dot(d, vec2f(V.bend.z, -V.bend.y));
+    return vec3f(p.xy, p.z + V.bend.x * (a * a - b * b));
+}
+// Entries 0..MAX_SINKS sum what each sink slot ate (swallowed, `feed.give_back`),
+// cleared by the CPU after each readback; the rest up to MAX_EMITTERS are unused.
 // Entries MAX_EMITTERS.. count the particles each sink slot holds this frame (zeroed
 // by the CPU, read back as the sinks' `mass`, see src/mass.rs).
 @group(0) @binding(4) var<storage, read_write> budget: array<atomic<i32>, MAX_EMITTERS + MAX_SINKS>;
@@ -264,6 +321,11 @@ fn try_spawn(i: u32, p: ptr<function, Particle>) -> bool {
         (*p).sink = 0u;
         (*p).shape = pack_shape(u32(e.pos.w + 0.5), e.extra.x, e.extra.z > 0.5);
         (*p).life = 1.0;
+        // extra.w = starting matter state + 1 (0 = none); "before" = the same.
+        let m = u32(e.extra.w + 0.5);
+        (*p).matter = m | (m << 8u);
+        (*p).age = 0.0;
+        (*p).hold = vec2f(0.0);
         return true;
     }
     return false;
@@ -285,6 +347,26 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
             particles_rw[i] = p;
             return;
         }
+    }
+
+    if (p.hold.x > 0.0) {
+        // A `formation:` figure: no forces, but each speck drifts off along
+        // its own fixed direction, ever faster, so the figure melts into
+        // dust smoothly over the hold (no moment of breaking).
+        p.hold.x -= dt;
+        p.age += dt;
+        let away = random_dir(fract(p.seed * 91.7), fract(p.seed * 37.3)) * (0.3 + 0.7 * fract(p.seed * 13.7));
+        p.vel += away * p.hold.y * 4.0 * dt;
+        if (p.hold.x > 0.0) {
+            p.motion = p.vel;
+            p.pos += p.vel * dt;
+            p.life -= dt * p.decay;
+            particles_rw[i] = p;
+            return;
+        }
+        // Time's up: it keeps its drift and from here on it's ordinary matter.
+        p.hold = vec2f(0.0, -1.0);
+        p.age = 0.0;
     }
 
     if (p.sink > 0u) {
@@ -381,8 +463,67 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
 
     let calm = p.sink > 0u || shape_grounded(p.shape);
     let flow = curl(p.pos * P.flow.x, P.flow_time, P.flow.z) * P.flow.y * select(1.0, 0.0, calm);
-    p.motion = p.vel + flow;
+    // Ride the fluid (fluid.wgsl): it carries particles like a current.
+    // Midpoint step: a plain step drifts outwards in every eddy, which
+    // emptied small round holes into the matter at the eddies' cores.
+    let carry = select(carry_of(p), 0.0, calm);
+    let half = p.pos + flow_at(p.pos) * carry * 0.5 * dt;
+    let fluid = flow_at(half) * carry;
+    p.motion = p.vel + flow + fluid;
+    // Galaxies (`fluid.keep_swirl`, `fluid.arms`; all 0 = off): inside a
+    // strong well's disc, matter loses most of its inward fall (seen from
+    // the well, which drifts too) and keeps circling; a slowly turning
+    // log-spiral pattern herds it onto `arms` arms.
+    if ((F.galaxy.x > 0.0 || F.galaxy.w > 0.0) && !calm) {
+        for (var k = 0u; k < P.sink_count; k++) {
+            let s = P.sinks[k];
+            if (s.pos.w <= 0.0) {
+                continue;
+            }
+            let disc_r = F.galaxy.y * s.params.x * sqrt(s.pos.w) + 1e-4;
+            let d = p.pos.xy - s.pos.xy;
+            let r = length(d) + 1e-4;
+            if (r > 2.5 * disc_r) {
+                continue;
+            }
+            let n = d / r;
+            let tng = vec2f(-n.y, n.x);
+            let fall = exp(-(r * r) / (disc_r * disc_r));
+            // Keep the swirl: drop that share of the inward motion.
+            let rel = p.motion.xy - s.vel.xy;
+            let inward = min(dot(rel, n), 0.0);
+            p.motion = vec3f(p.motion.xy - n * inward * F.galaxy.x * fall, p.motion.z);
+            let vin = min(dot(p.vel.xy, n), 0.0);
+            p.vel = vec3f(p.vel.xy - n * vin * (1.0 - exp(-6.0 * F.galaxy.x * fall * dt)), p.vel.z);
+            // Spiral arms: towards the nearest crest of
+            // cos(arms * (angle - pattern) + wind * ln(r / disc)), trailing.
+            if (F.galaxy.z > 0.0 && F.galaxy.w > 0.0) {
+                let phase = F.galaxy.z * (atan2(d.y, d.x) - F.arms.y) + F.arms.x * log(r / disc_r);
+                let grad = (F.arms.x * n + F.galaxy.z * tng) / length(vec2f(F.arms.x, F.galaxy.z));
+                let a = F.galaxy.w * fall * smoothstep(0.1 * disc_r, 0.35 * disc_r, r) * min(s.pos.w, 1.5);
+                p.motion = vec3f(p.motion.xy - grad * sin(phase) * a, p.motion.z);
+            }
+        }
+    }
+    // White holes (`deflect`): passing matter curves round them instead of
+    // crossing; the particle's own velocity turns too, so a well's pull
+    // doesn't pile up against the hole. Grounded / held particles skip it.
+    for (var k = 0u; k < select(4u, 0u, calm); k++) {
+        let b = F.deflects[k];
+        if (b.z > 0.0) {
+            let d = p.pos.xy - b.xy;
+            let n = d / max(length(d), 1e-4);
+            let fall = deflect_fall(b, d);
+            p.motion = vec3f(deflect_turn(p.motion.xy, n, min(fall, 1.0)), p.motion.z);
+            p.vel = vec3f(deflect_turn(p.vel.xy, n, 1.0 - exp(-8.0 * fall * dt)), p.vel.z);
+            // Nothing rests inside: a slow outward seep near the core.
+            p.motion += vec3f(n * 0.05 * fall * fall, 0.0);
+        }
+    }
     p.pos += p.motion * dt;
+    if (p.sink == 0u) {
+        step_matter(i, &p, dt);
+    }
 
     // Held particles age slowly, so a hoard can build up; but never stay
     // longer than the sink's `hold` seconds (life 1 -> 0 in at most `hold`).
@@ -399,6 +540,20 @@ fn cs_update(@builtin(global_invocation_id) gid: vec3u) {
     if (p.sink > 0u && p.life > 0.0) {
         atomicAdd(&budget[MAX_EMITTERS + min(p.sink - 1u, MAX_SINKS - 1u)], i32(shape_weight_steps(p.shape)));
     }
+    // `lattice.feed.give_back`: a sink with an eating core (vel.w = its
+    // radius, 0 = none) swallows the free matter that reaches it. budget[k]
+    // sums the weight it ate since the last readback (src/mass.rs).
+    if (p.sink == 0u && p.life > 0.0) {
+        for (var k = 0u; k < P.sink_count; k++) {
+            let s = P.sinks[k];
+            if (s.vel.w > 0.0 && s.pos.w > 0.0 && length(s.pos.xy - p.pos.xy) < s.vel.w) {
+                p.life = 0.0;
+                atomicAdd(&budget[k], i32(shape_weight_steps(p.shape)));
+                break;
+            }
+        }
+    }
+    add_matter(p);
     particles_rw[i] = p;
 }
 
@@ -449,7 +604,7 @@ fn behind_ball(pos: vec3f, clip: vec4f) -> bool {
         if (r <= 0.0) {
             continue;
         }
-        let sc = V.view_proj * vec4f(s.pos.xyz, 1.0);
+        let sc = V.view_proj * vec4f(bend(s.pos.xyz), 1.0);
         if (sc.w <= 1e-4) {
             continue; // the ball is behind the camera
         }
@@ -476,18 +631,53 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // Colour (rgb) and size multiplier, unpacked from half floats.
     let rg = unpack2x16float(p.color_rg);
     let b_size = unpack2x16float(p.color_b);
-    let size_mul = b_size.y;
+    var size_mul = b_size.y;
+    var base_color = vec3f(rg, b_size.x);
+    // Matter with a state takes its state's look; soft matter is mostly
+    // drawn as one mass by fs_plane, so its dots fade out.
+    var dots = 1.0;
+    var stretch = 1.0;
+    if (matter_state(p.matter) > 0u) {
+        let l = matter_look(p.matter, p.age);
+        size_mul *= l.size;
+        base_color = l.color * l.glow;
+        dots = 1.0 - l.soft;
+        // The state's `stretch`: how long its dots are drawn along the motion.
+        stretch = state_slot(matter_state(p.matter)).more.y;
+    }
+    if (p.hold.x > 0.0) {
+        // A `formation:` figure: its own faint colour, turning into its
+        // matter's look as it melts (age = seconds held so far).
+        let k = smoothstep(0.0, 1.0, p.age / (p.age + p.hold.x));
+        base_color = mix(vec3f(rg, b_size.x), base_color, k);
+    }
+    var shade_gain = 1.0;
+    if (matter_state(p.matter) > 0u && any(F.shade.xzw > vec3f(0.0))) {
+        var q = p;
+        if (p.hold.x > 0.0 || p.hold.y < 0.0) {
+            // Figures fly away fast: no doppler for them (a blue speck half
+            // turned amber reads mauve), so they stay in the palette.
+            q.motion = F.axis_u.xyz * F.wind.x + F.axis_v.xyz * F.wind.y;
+        }
+        let sh = shade_matter(q, base_color);
+        base_color = sh.rgb;
+        shade_gain = sh.w;
+    }
     var out: VOut;
     out.uv = corner;
     out.shape = shape_look(p.shape);
     out.ratio = 1.0;
 
     // Project the particle centre: world -> clip -> NDC (divide by w).
-    let clip = V.view_proj * vec4f(p.pos, 1.0);
+    let clip = V.view_proj * vec4f(bend(p.pos), 1.0);
     // Behind a perspective camera, or hidden behind a solid ball (so the far
     // side of an accretion disc goes behind its black hole): emit a
     // degenerate, off-screen quad.
-    if (clip.w <= 1e-4 || behind_ball(p.pos, clip)) {
+    let fade = smoothstep(0.0, 0.2, p.life) * (1.0 - smoothstep(0.95, 1.0, p.life));
+    let alive = select(0.0, 1.0, p.seed > 0.0);
+    // Invisible quads (dead, or matter drawn only as the soft mass) are
+    // skipped: rasterising them cost most of the frame in overdraw.
+    if (clip.w <= 1e-4 || fade * alive * dots <= 0.0 || behind_ball(p.pos, clip) || core_hides(bend(p.pos))) {
         out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
         out.color = vec3f(0.0);
         return out;
@@ -500,7 +690,7 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // Streak direction: project a point a little ahead along the motion and
     // take the on-screen difference. Works for any camera angle.
     let speed = length(p.motion);
-    let ahead = V.view_proj * vec4f(p.pos + p.motion * P.streak, 1.0);
+    let ahead = V.view_proj * vec4f(bend(p.pos + p.motion * (P.streak * stretch)), 1.0);
     var tail = vec2f(0.0);
     if (ahead.w > 1e-4) {
         tail = (ahead.xy / ahead.w * vec2f(aspect, 1.0)) - centre;
@@ -535,11 +725,9 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // Depth (z / w) is kept so the near/far planes still clip.
     out.clip = vec4f(ndc, clip.z / clip.w, 1.0);
 
-    let fade = smoothstep(0.0, 0.2, p.life) * (1.0 - smoothstep(0.95, 1.0, p.life));
-    let alive = select(0.0, 1.0, p.seed > 0.0);
     // Faster particles glow hotter; stretched quads are dimmed so a streak
     // carries the same energy as a dot.
-    let weight = P.gravity.w * (1.0 + speed * 1.5) * (size / length_along) * fade * alive;
+    let weight = P.gravity.w * (1.0 + speed * 1.5) * (size / length_along) * fade * alive * dots;
 
     // Exponential depth fog, starting at the camera target: particles at the
     // target keep full strength, each scene unit further back keeps only
@@ -548,8 +736,7 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     // towards the fog colour (black fog = simply dimmer).
     let depth = dot(p.pos - V.cam_pos.xyz, V.cam_forward.xyz);
     let fog = exp(-V.fog_density * max(depth - V.cam_forward.w, 0.0));
-    let color = vec3f(rg, b_size.x);
-    out.color = mix(V.fog_color.rgb, color, fog) * weight;
+    out.color = mix(V.fog_color.rgb, base_color, fog) * weight * shade_gain;
     return out;
 }
 

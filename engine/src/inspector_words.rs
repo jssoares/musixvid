@@ -19,6 +19,7 @@ pub fn friendly(id: &str) -> String {
         "section.index" => return "Section number".into(),
         "section.last" => return "In the last section".into(),
         "song.progress" => return "Song progress".into(),
+        "tempo" => return "Tempo (beats per second)".into(),
         "section" => return "Section name".into(),
         "velocity" => return "Hit strength".into(),
         "orientation" => return "Screen orientation".into(),

@@ -40,6 +40,8 @@ pub struct Inst {
     pub mass: f32,
     pub arrival: f32,
     pub to_event: f32,
+    /// Share of a spawner's `store` left (1 full .. 0 empty; 1 without a store).
+    pub store: f32,
     /// Spawn time of a spawned instance (None for fixed sinks): where an
     /// `accumulate` inside a template starts counting.
     pub born: Option<f64>,
@@ -56,6 +58,7 @@ impl Inst {
             "mass" => Some(self.mass),
             "arrival" => Some(self.arrival),
             "to_event" => Some(self.to_event),
+            "store" => Some(self.store),
             _ => None,
         }
     }
@@ -115,6 +118,7 @@ fn eval_inner(v: &mut Value, cx: &Ctx) -> f32 {
         Source::SectionIndex => cx.grid.section_index(t).map_or(0.0, |i| i as f32),
         Source::SectionLast => cx.grid.section_last(t),
         Source::SongProgress => cx.grid.song_progress(t),
+        Source::Tempo => cx.grid.beats_per_second(t),
         // The label is used by the `map` operator below.
         Source::Section | Source::Orientation => 0.0,
         Source::Aspect => cx.aspect,

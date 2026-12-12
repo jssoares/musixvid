@@ -38,6 +38,12 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
         value(&mut m.shift, "camera.moves.shift", f);
     }
     value(&mut scene.depth.fog_density, "depth.fog_density", f);
+    value(&mut scene.world.bend, "world.bend", f);
+    value(&mut scene.world.bend_radius, "world.bend_radius", f);
+    value(&mut scene.world.bend_angle, "world.bend_angle", f);
+    for (key, v) in scene.container.values_mut() {
+        value(v, &format!("container.{key}"), f);
+    }
     if let Some(m) = &mut scene.depth.fog_mix {
         value(&mut m.by, "depth.fog_color.by", f);
     }
@@ -61,6 +67,9 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
             Template::Emitter(e) => emitter_values(e, &p, f),
             Template::Vortex(v) => vortex_values(v, &p, f),
         }
+        if let Some(d) = &mut sp.drain {
+            value(d, &format!("spawners[{}].drain", sp.id), f);
+        }
     }
     let fl = &mut scene.fields;
     value(&mut fl.flow_scale, "fields.flow_scale", f);
@@ -68,6 +77,14 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
     value(&mut fl.flow_strength, "fields.flow_strength", f);
     value(&mut fl.drag, "fields.drag", f);
     vec3(&mut fl.gravity, "fields.gravity", f);
+    if let Some(fl) = &mut scene.fluid {
+        for (key, v) in fl.values_mut() {
+            value(v, &format!("fluid.{key}"), f);
+        }
+    }
+    for (path, v) in scene.matter.values_mut() {
+        value(v, &path, f);
+    }
     let r = &mut scene.render;
     value(&mut r.exposure, "render.exposure", f);
     value(&mut r.bloom_intensity, "render.bloom_intensity", f);

@@ -7,12 +7,13 @@ use glam::{Quat, Vec3};
 
 use super::error::SceneErrors;
 use super::eval::{Ctx, Inst, eval};
+use super::feed::FeedState;
 use super::focus::{Focus, follow_zoom, smooth_k};
 use super::grid::Grid;
 use super::edit::fit_state;
 use super::model::*;
 use super::moves::{MovesNow, MovesState, turn_offset};
-use super::spawn::{SpawnerRun, instance_key};
+use super::spawn::{Grow, SpawnerRun, Swallowed, instance_key};
 use super::state::*;
 use crate::terrain::Land;
 use super::validate::{EntityRef, Names, Plan, validate};
@@ -57,6 +58,10 @@ pub struct SceneRuntime {
     follow_state: Option<(Vec3, f32)>,
     /// `camera.moves`' smoothers and its last change.
     moves_state: MovesState,
+    /// `lattice.feed`: the patches of finer grid around fed wells.
+    feed_state: FeedState,
+    /// `container.drift`: (time of the last frame, turns drifted so far).
+    haze_phase: (f64, f32),
     /// Normalised mass (held particles / absorb_scale) per sink key (see
     /// `SinkState::key`), as last read back from the GPU.
     masses: HashMap<String, f32>,
@@ -106,6 +111,8 @@ impl SceneRuntime {
             focus: Focus::default(),
             follow_state: None,
             moves_state: MovesState::default(),
+            feed_state: FeedState::default(),
+            haze_phase: (0.0, 0.0),
             masses: HashMap::new(),
             scroll: ([0.0; 2], None),
             travel: None,
@@ -115,6 +122,14 @@ impl SceneRuntime {
         rt.spawn_runs = rt.build_spawn_runs();
         rt.fill_step_times();
         rt.fill_accumulators();
+        // MUSIXVID_LOG_BIRTHS=1: print when each spawner will spawn (for tuning;
+        // after the accumulators, which white holes' `drain` needs).
+        if std::env::var_os("MUSIXVID_LOG_BIRTHS").is_some() {
+            for (sp, run) in rt.scene.spawners.iter().zip(&rt.spawn_runs) {
+                let at: Vec<String> = run.spawn_times(sp, &rt.grid).iter().map(|t| format!("{t:.1}")).collect();
+                eprintln!("births {}: {}", sp.id, at.join(" "));
+            }
+        }
         Ok(rt)
     }
 
@@ -132,6 +147,7 @@ impl SceneRuntime {
                     SpawnOn::Beat => ones(g.beat_times(false, self.duration)),
                     SpawnOn::Bar => ones(g.beat_times(true, self.duration)),
                     SpawnOn::Section => ones(g.section_starts()),
+                    SpawnOn::Signal(name) => signal_triggers(&self.analysis, name, sp.threshold, self.duration),
                 };
                 SpawnerRun::new(sp, triggers)
             })
@@ -167,6 +183,12 @@ impl SceneRuntime {
 
     /// How many spawned things were dropped last frame because the GPU
     /// lists (8 sinks, 32 emitters, 8 vortices, 48 bodies) were full.
+    /// Hand over the weight each sink swallowed (by `SinkState::key`)
+    /// since the last readback (`lattice.feed.give_back`).
+    pub fn add_sink_eaten(&mut self, eaten: &HashMap<String, f32>) {
+        self.feed_state.eat(eaten);
+    }
+
     /// Hand over the total particle weight each sink holds (by
     /// `SinkState::key`), read back from the GPU a frame or two late.
     pub fn set_sink_weights(&mut self, weights: &HashMap<String, f32>) {
@@ -176,6 +198,30 @@ impl SceneRuntime {
 
     pub fn dropped(&self) -> usize {
         self.last_dropped
+    }
+
+    /// For the timeline: (spawner id, kind, event times) of the spawners that
+    /// make drive releases (kind `MARK_DRIVE`), wells (`MARK_WELL`) or white
+    /// holes (`MARK_WHITE`: spawners with a `store`).
+    pub fn spawn_marks(&self) -> Vec<(String, u8, Vec<f64>)> {
+        self.scene
+            .spawners
+            .iter()
+            .zip(&self.spawn_runs)
+            .filter_map(|(sp, run)| {
+                use crate::timeline::{MARK_DRIVE, MARK_WELL, MARK_WHITE};
+                let kind = if sp.formation.is_some() {
+                    MARK_DRIVE
+                } else if matches!(sp.template, super::model::Template::Sink(_)) {
+                    MARK_WELL
+                } else if sp.store > 0.0 {
+                    MARK_WHITE
+                } else {
+                    return None;
+                };
+                Some((sp.id.clone(), kind, run.spawn_times(sp, &self.grid)))
+            })
+            .collect()
     }
 
     pub fn scene(&self) -> &Scene {
@@ -243,7 +289,7 @@ impl SceneRuntime {
     /// Evaluate every binding for this frame. `aspect` is output width / height.
     pub fn evaluate(&mut self, frame: &FrameContext, aspect: f32) -> SceneState {
         let SceneRuntime {
-            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, masses, scroll, travel, voice_events, well_drift, wells_t, ..
+            scene, plan, grid, positions, signal_values, notes, release_was_on, spawn_runs, last_dropped, focus, follow_state, moves_state, feed_state, haze_phase, masses, scroll, travel, voice_events, well_drift, wells_t, ..
         } = self;
         let masses = &*masses;
         // Authored wells start from their own place again after a backwards
@@ -403,8 +449,38 @@ impl SceneRuntime {
 
         // Spawned instances go after the fixed entities, within the GPU caps.
         let mut dropped = 0;
+        let mut formations = Vec::new();
+        // `min_gap`: where the live holes of every spawner with a gap are
+        // now; a new one must keep its room from them (and from each other).
+        let mut placed: Vec<Vec3> = Vec::new();
+        if scene.spawners.iter().any(|sp| sp.min_gap > 0.0) {
+            for (sp, run) in scene.spawners.iter().zip(spawn_runs.iter()) {
+                if sp.min_gap <= 0.0 {
+                    continue;
+                }
+                for inst in run.instances.iter().filter(|i| !i.merged) {
+                    let icx = Ctx { inst: Some(run.inst_values(sp, grid, inst, frame.t)), ..cx };
+                    if let Some(p) = probe_pos(&sp.template, &icx, positions) {
+                        placed.push(p + inst.drift + run.roam(sp, inst, frame.t));
+                    }
+                }
+            }
+        }
         for (spi, (sp, run)) in scene.spawners.iter().zip(spawn_runs.iter_mut()).enumerate() {
-            run.advance(sp, grid, frame.t);
+            if sp.min_gap > 0.0 {
+                let placed = &mut placed;
+                run.advance_gated(sp, grid, frame.t, &mut |iv, roam| {
+                    let icx = Ctx { inst: Some(*iv), ..cx };
+                    let Some(p) = probe_pos(&sp.template, &icx, positions).map(|p| p + roam) else { return true };
+                    if placed.iter().any(|q| q.distance(p) < sp.min_gap) {
+                        return false;
+                    }
+                    placed.push(p);
+                    true
+                });
+            } else {
+                run.advance(sp, grid, frame.t);
+            }
             for i in 0..run.instances.len() {
                 if run.instances[i].merged {
                     continue; // swallowed by another well: ended early
@@ -416,10 +492,16 @@ impl SceneRuntime {
                 let mut iv = run.inst_values(sp, grid, &run.instances[i], frame.t);
                 iv.mass = mass;
                 let icx = Ctx { inst: Some(iv), ..cx };
+                // `wander`: its own smooth path away from `pos` (zero if off).
+                let roam = run.roam(sp, &run.instances[i], frame.t);
+                let dying = super::spawn::dying(sp, grid, &run.instances[i], frame.t);
                 // Borrow the two fields separately so both can be used below.
                 let inst = &mut run.instances[i];
                 let inst_key = &inst.key;
-                let drift = inst.drift;
+                let drift = inst.drift + roam;
+                // `formation:` figures are thrown once, on the first frame (a
+                // replay that lands mid-life doesn't throw a late one).
+                let first = inst.entity.is_none() && frame.t - inst.spawn_t < 0.25;
                 let entity = inst.entity.get_or_insert_with(|| sp.template.clone());
                 let mut well = None;
                 // Each arm: skip (and count) if that list is full, else evaluate.
@@ -429,17 +511,45 @@ impl SceneRuntime {
                         let key = inst_key.clone().unwrap_or_default();
                         well = Some(sinks.len());
                         links[sinks.len()] = WellLink { owner: WellOwner::Spawned(spi, i), body: None };
-                        sinks.push(sink_state(s, pos, &icx, key));
+                        let mut st = sink_state(s, pos, &icx, key);
+                        // `fade_out`: past its life, a black hole dies away
+                        // (shrinks with a ringdown) instead of vanishing.
+                        if let Some(tau) = dying {
+                            let (k, kr) = super::spawn::death_shape(sp, tau, st.strength);
+                            st.strength *= k;
+                            st.radius *= kr;
+                            st.fade = (1.0 - tau * tau * (3.0 - 2.0 * tau)).max(0.0);
+                        }
+                        // `swallow`: a survivor grows by what it swallowed
+                        // (and rings); a swallowed hole shrinks to nothing
+                        // as it is drawn in (`step_wells` moves it).
+                        if sp.swallow > 0.0 {
+                            if !inst.grows.is_empty() {
+                                let (ds, dr, w) = super::spawn::growth(sp, &inst.grows, frame.t);
+                                st.strength = (st.strength + ds) * (1.0 + 0.6 * w);
+                                st.radius = (st.radius + dr) * (1.0 + 0.25 * w);
+                            }
+                            if let Some(sw) = &inst.swallowed {
+                                let e = super::spawn::swallow_ease(sp, sw.t0, frame.t);
+                                st.strength *= 1.0 - e;
+                                st.radius *= 1.0 - 0.7 * e;
+                                st.fade = st.fade.min(1.0 - e);
+                            }
+                        }
+                        sinks.push(st);
                         (pos, &mut s.body)
                     }
                     Template::Emitter(e) if emitters.len() < MAX_EMITTERS => {
-                        let pos = position(&mut e.pos, &icx, positions);
+                        let pos = position(&mut e.pos, &icx, positions) + roam;
                         let index = emitters.len();
                         emitters.push(emitter_state(e, pos, index, &icx, positions, &mut bursts));
+                        if first && let (Some(f), Some(es), Some(iv)) = (&sp.formation, emitters.last(), icx.inst) {
+                            formations.push(formation_burst(f, es, &iv, grid, frame.t));
+                        }
                         (pos, &mut e.body)
                     }
                     Template::Vortex(v) if vortices.len() < MAX_VORTICES => {
-                        let pos = position(&mut v.pos, &icx, positions);
+                        let pos = position(&mut v.pos, &icx, positions) + roam;
                         vortices.push(vortex_state(v, pos, &icx));
                         (pos, &mut v.body)
                     }
@@ -465,7 +575,15 @@ impl SceneRuntime {
             }
         }
         // Wells pull on each other and merge where their rims touch.
-        let merges = step_wells(&mut sinks, &mut bodies, &links, well_drift, spawn_runs, frame.dt);
+        // `swallow`: a well without a body uses its visible dark core
+        // (`lattice.core`) as its rim. Cloned so the scene's own values
+        // are evaluated exactly as before.
+        let core = match scene.lattice.as_ref() {
+            Some(l) if l.core_size > 0.0 && scene.spawners.iter().any(|sp| sp.swallow > 0.0) => Some((l.core_size, eval(&mut l.wells.clone(), &cx))),
+            _ => None,
+        };
+        let swallow: Vec<f32> = scene.spawners.iter().map(|sp| sp.swallow).collect();
+        let merges = step_wells(&mut sinks, &mut bodies, &links, well_drift, spawn_runs, Swallow { core, secs: &swallow, t: frame.t }, frame.dt);
 
         // Emitters with `pull` also act as wells, after the real ones.
         dropped += add_pull_sinks(&mut sinks, &emitters);
@@ -522,6 +640,9 @@ impl SceneRuntime {
             fog_density: eval(&mut d.fog_density, &cx).max(0.0),
             fog_color: mixed(d.fog_color, &mut d.fog_mix, &cx),
             size_attenuation: d.size_attenuation,
+            bend: eval(&mut scene.world.bend, &cx).max(0.0),
+            bend_radius: eval(&mut scene.world.bend_radius, &cx),
+            bend_angle: eval(&mut scene.world.bend_angle, &cx),
         };
         let f = &mut scene.fields;
         let fields = FieldsState {
@@ -547,7 +668,20 @@ impl SceneRuntime {
             shake: eval(&mut p.shake, &cx),
         };
 
-        let lattice = scene.lattice.as_mut().map(|l| {
+        // `lattice.feed`: wells that swallow matter grow finer grid round
+        // them (and send faint grains back out, added after `focus` below).
+        let feed_spots = match scene.lattice.as_ref().and_then(|l| l.feed.as_ref()) {
+            Some(feed) => feed_state.step(feed, &sinks, frame.t, frame.dt),
+            None => Vec::new(),
+        };
+        let feed_plane = scene.lattice.as_ref().and_then(|l| l.feed.as_ref()).filter(|f| f.wide > 0.0).map(|_| feed_state.plane_level());
+        // `lattice.core.glow`: which way the matter swirls round the wells
+        // (`fluid.spin` turns the flow counter-clockwise round +z).
+        let core_spin = match scene.fluid.as_ref() {
+            Some(f) if eval(&mut f.spin.clone(), &cx) < 0.0 => -1.0,
+            _ => 1.0,
+        };
+        let mut lattice = scene.lattice.as_mut().map(|l| {
             let intensity = eval(&mut l.intensity, &cx).max(0.0);
             let terrain = match (&land, &mut l.terrain) {
                 (Some(land), Some(t)) => Some(TerrainState {
@@ -559,7 +693,13 @@ impl SceneRuntime {
                 }),
                 _ => None,
             };
+            let wells = eval(&mut l.wells, &cx);
+            let inflow = match &l.feed {
+                Some(f) => feed_state.inflow(f, &sinks, wells, frame.t, frame.dt),
+                None => Vec::new(),
+            };
             LatticeState {
+                haze_fade: 0.0,
                 spacing,
                 color: l.color.map(|c| c * intensity),
                 pos: lattice_pos,
@@ -567,9 +707,35 @@ impl SceneRuntime {
                 wave_amplitude: eval(&mut l.wave_amplitude, &cx),
                 wave_speed: eval(&mut l.wave_speed, &cx),
                 wavelength: eval(&mut l.wavelength, &cx),
-                wells: eval(&mut l.wells, &cx),
+                wells,
                 scroll: scroll.0,
                 terrain,
+                feed: feed_spots.clone(),
+                feed_plane,
+                inflow,
+                thin: l.thin,
+                thin_even: l.thin_even,
+                core_size: l.core_size,
+                core_ring: l.core_ring,
+                core_glow: l.core_glow,
+                core_lopsided: l.core_lopsided,
+                core_width: l.core_width,
+                core_fade_grid: l.core_fade_grid,
+                core_glow_color: l.well_color,
+                core_spin,
+                core_fed: if l.core_glow > 0.0 {
+                    let eats = l.feed.as_ref().is_some_and(|f| f.radiate > 0.0 && f.give_back > 0.0);
+                    sinks.iter().map(|s| (s.key.clone(), feed_state.core_fed(&s.key, (wells * s.strength).clamp(0.0, 0.9) / 0.9, eats))).collect()
+                } else {
+                    Vec::new()
+                },
+                // White holes: a gentle hill under each emitter with a `bump`.
+                bumps: emitters.iter().filter(|e| e.bump > 0.0).take(crate::lattice::MAX_BUMPS).map(|e| [e.pos.x, e.pos.y, e.bump, 0.0]).collect(),
+                // ...and a spike (and an outward push) under each with `spike` / `push`.
+                spikes: emitters.iter().filter(|e| e.spike > 0.0 || e.push > 0.0).take(crate::lattice::MAX_BUMPS).map(|e| [e.pos.x, e.pos.y, e.spike, e.push]).collect(),
+                hole_tint: l.hole_tint,
+                well_color: l.well_color.map(|c| c * intensity),
+                spike_color: l.spike_color.map(|c| c * intensity),
             }
         });
 
@@ -579,11 +745,34 @@ impl SceneRuntime {
             .or_else(|| find("default"))
             .unwrap_or([[0.002; 3], [0.13; 3], [1.0; 3]]);
 
+        // `container:` (the background haze). Evaluated every frame so its
+        // values stay live on the cards; drawn only when it shows.
+        let (container, grid_fade) = container_frame(&mut scene.container, &cx, palette, frame, haze_phase);
+        if let Some(l) = &mut lattice {
+            l.haze_fade = grid_fade;
+        }
+
         // Measured after everything else, so it is read next frame.
         focus.update(frame.dt, &emitters, &sinks, &vortices, &bodies, &bursts);
+        // Radiation from fed wells. Added after `focus`, so the camera never
+        // drifts towards these faint grains.
+        if let Some(feed) = scene.lattice.as_ref().and_then(|l| l.feed.as_ref()) {
+            let like = emitters.iter().find(|e| e.matter == feed.matter).cloned();
+            for e in feed_state.radiation(feed, like.as_ref(), frame.t, frame.dt) {
+                if emitters.len() < MAX_EMITTERS {
+                    emitters.push(e);
+                }
+            }
+        }
 
         let signals = scene.signals.iter().map(|(n, _)| (n.clone(), signal_values[n])).collect();
+        let fluid = scene.fluid.as_mut().map(|f| super::matter::eval_fluid(f, &cx));
+        let matter = super::matter::eval_matter(&mut scene.matter, &cx);
         let state = SceneState {
+            container,
+            formations,
+            fluid,
+            matter,
             emitters,
             sinks,
             vortices,
@@ -600,6 +789,10 @@ impl SceneRuntime {
             bodies,
             signals,
             dropped,
+            eat_core: match scene.lattice.as_ref().and_then(|l| l.feed.as_ref()) {
+                Some(f) if f.radiate > 0.0 && f.give_back > 0.0 => super::feed::EAT_CORE,
+                _ => 0.0,
+            },
         };
         // A merged well's mass now belongs to the one that swallowed it (the
         // GPU readback confirms this a frame or two later).
@@ -610,6 +803,59 @@ impl SceneRuntime {
         }
         state
     }
+}
+
+/// `container:` this frame, and its grid fade (0 when off). Presence:
+/// `always` 1, `build` rises with the song (0.04 at the start, 1 at the
+/// end), `flash` 0; `flash` is added on top. The drift is integrated so a
+/// music-driven speed never jumps the pattern (reset on a backwards seek).
+fn container_frame(c: &mut Container, cx: &Ctx, palette: [[f32; 3]; 3], frame: &FrameContext, phase: &mut (f64, f32)) -> (Option<ContainerState>, f32) {
+    let strength = eval(&mut c.strength, cx).max(0.0);
+    let tones = eval(&mut c.tones, cx).round().clamp(1.0, MAX_TONES as f32) as usize;
+    let scale = eval(&mut c.scale, cx).max(0.01);
+    let drift = eval(&mut c.drift, cx);
+    let softness = eval(&mut c.softness, cx).clamp(0.0, 1.0);
+    let grid_fade = eval(&mut c.grid_fade, cx).clamp(0.0, 1.0);
+    let flash = eval(&mut c.flash, cx).max(0.0);
+    if frame.t < phase.0 {
+        phase.1 = (drift / 60.0) * frame.t as f32;
+    } else {
+        phase.1 += (drift / 60.0) * (frame.t - phase.0) as f32;
+    }
+    phase.0 = frame.t;
+    if strength <= 0.0 {
+        return (None, 0.0);
+    }
+    let base = match c.presence {
+        ContainerPresence::Always => 1.0,
+        ContainerPresence::Build => 0.04 + 0.96 * cx.grid.song_progress(frame.t).powf(1.3),
+        ContainerPresence::Flash => 0.0,
+    };
+    let presence = (base + flash).min(2.0);
+    if presence <= 0.0 {
+        return (None, grid_fade);
+    }
+    // Default tones: the palette's ramp from mid to highlight.
+    let ramp = |x: f32| {
+        let (a, b, k) = if x < 0.5 { (palette[0], palette[1], x * 2.0) } else { (palette[1], palette[2], x * 2.0 - 1.0) };
+        [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k)
+    };
+    let colors = (0..tones)
+        .map(|k| match c.colors.len() {
+            0 => ramp(0.5 + 0.5 * k as f32 / (tones.max(2) - 1) as f32),
+            n => c.colors[k % n],
+        })
+        .collect();
+    let state = ContainerState {
+        strength: strength * presence,
+        tones: colors,
+        rainbow: c.rainbow,
+        wrap: c.wrap as u32,
+        scale,
+        phase: phase.1,
+        softness,
+    };
+    (Some(state), grid_fade)
 }
 
 /// `camera.follow`'s values for this frame.
@@ -682,6 +928,30 @@ pub(crate) fn accumulate_table(input: &Value, decay: f32, analysis: &Analysis, g
     table
 }
 
+/// `on: <signal>` (spawners): a possible trigger every `SIGNAL_STEP` s while
+/// the signal's average over the last `SIGNAL_WINDOW` s is at or above
+/// `threshold` (strength 1). Pure over the analysis, so seeks, `--snapshot`
+/// and `--video` agree.
+pub(crate) fn signal_triggers(analysis: &Analysis, name: &str, threshold: f32, duration: f64) -> Vec<(f64, f32)> {
+    use crate::scene_file::model::{SIGNAL_STEP, SIGNAL_WINDOW};
+    let Some(sig) = analysis.signals.get(name) else { return Vec::new() };
+    let n = (duration / SIGNAL_STEP).floor() as usize;
+    let w = (SIGNAL_WINDOW / SIGNAL_STEP).round() as usize;
+    let vals: Vec<f32> = (0..=n).map(|i| sig.sample(i as f64 * SIGNAL_STEP, 0)).collect();
+    let (mut sum, mut out) = (0.0f64, Vec::new());
+    for i in 0..vals.len() {
+        sum += vals[i] as f64;
+        if i >= w {
+            sum -= vals[i - w] as f64;
+        }
+        // A full window first: the opening samples alone are no passage.
+        if i + 1 >= w && sum / w as f64 >= threshold as f64 {
+            out.push((i as f64 * SIGNAL_STEP, 1.0));
+        }
+    }
+    out
+}
+
 pub(crate) fn step_times(g: &Grid, duration: f64, events: &HashMap<String, Vec<(f64, f32)>>, on: &SpawnOn, threshold: f32) -> Vec<f64> {
     let mut times: Vec<f64> = match on {
         SpawnOn::Voice(v) => events.get(v).map_or_else(Vec::new, |evs| evs.iter().filter(|e| e.1 >= threshold).map(|e| e.0).collect()),
@@ -689,6 +959,8 @@ pub(crate) fn step_times(g: &Grid, duration: f64, events: &HashMap<String, Vec<(
         SpawnOn::Bar => g.beat_times(true, duration),
         // A section *change*: the first section's start is not one.
         SpawnOn::Section => g.section_starts().into_iter().filter(|&t| t > 0.0).collect(),
+        // Rejected by validation for `steps` (spawners only).
+        SpawnOn::Signal(_) => Vec::new(),
     };
     times.sort_by(f64::total_cmp);
     times
@@ -776,6 +1048,12 @@ fn emitter_state(
         color: hsvi(&mut e.color, cx),
         shape: e.shape,
         grounded: e.grounded,
+        matter: e.matter.clone(),
+        bump: eval(&mut e.bump, cx).max(0.0),
+        spike: eval(&mut e.spike, cx).max(0.0),
+        push: eval(&mut e.push, cx).clamp(0.0, 1.0),
+        deflect: eval(&mut e.deflect, cx).max(0.0),
+        deflect_radius: eval(&mut e.deflect_radius, cx).max(0.01),
     }
 }
 
@@ -800,7 +1078,18 @@ fn sink_state(s: &mut Sink, pos: Vec3, cx: &Ctx, key: String) -> SinkState {
         ball: 0.0, // likewise, when the body is a sphere
         mass: cx.inst.map_or(0.0, |i| i.mass),
         disc: s.disc,
+        fade: 1.0,
     }
+}
+
+/// `swallow` settings for `step_wells`.
+struct Swallow<'a> {
+    /// `lattice.core` size and `lattice.wells`, if the dark cores are on
+    /// and some spawner swallows.
+    core: Option<(f32, f32)>,
+    /// Each spawner's `swallow` (seconds; 0 = off).
+    secs: &'a [f32],
+    t: f64,
 }
 
 /// Which entity a real well came from (see `step_wells`).
@@ -835,6 +1124,7 @@ fn step_wells(
     links: &[WellLink; MAX_SINKS],
     well_drift: &mut [Vec3],
     runs: &mut [SpawnerRun],
+    sw: Swallow,
     dt: f32,
 ) -> Vec<(String, String)> {
     let n = sinks.len().min(MAX_SINKS);
@@ -850,8 +1140,64 @@ fn step_wells(
         };
         // `s.pos` already has the drift in it; the step wants it apart.
         ws[k] = Well { pos: s.pos - drift, drift, strength: s.strength, rim: s.rim, mass: s.mass, attract: s.attract, merge: s.merge, spawned, gone_into: None };
+        if let WellOwner::Spawned(a, b) = links[k].owner
+            && sw.secs[a] > 0.0
+        {
+            if runs[a].instances[b].swallowed.is_some() {
+                // Already on its way in: out of the game (no pull, no rim).
+                (ws[k].attract, ws[k].merge, ws[k].rim) = (0.0, false, 0.0);
+            } else if let (0.0, Some((size, lw))) = (s.rim, sw.core) {
+                // No body: its horizon is the dark core drawn for it
+                // (as `lattice::add_cores` sizes it).
+                ws[k].rim = size * (lw * s.strength).clamp(0.0, 0.9) * s.radius.max(1e-3);
+            }
+        }
     }
     wells::step(&mut ws[..n], dt);
+    // `swallow`: a new merge of a swallow well does not remove it yet; it
+    // starts being drawn in, and a spawned survivor starts growing.
+    let mut finished = [false; MAX_SINKS];
+    for k in 0..n {
+        let WellOwner::Spawned(a, b) = links[k].owner else { continue };
+        if sw.secs[a] <= 0.0 {
+            continue;
+        }
+        if let Some(into) = ws[k].gone_into {
+            ws[k].gone_into = None;
+            ws[k].mass = sinks[k].mass;
+            if let WellOwner::Spawned(c, d) = links[into].owner {
+                ws[into].mass -= sinks[k].mass;
+                let (rb, rs) = (sinks[into].radius, sinks[k].radius);
+                let g = Grow { t0: sw.t, strength: sinks[k].strength, radius: (rb * rb + rs * rs).sqrt() - rb };
+                runs[c].instances[d].grows.push(g);
+            } else {
+                ws[into].mass -= sinks[k].mass;
+            }
+            runs[a].instances[b].swallowed = Some(Swallowed { t0: sw.t, into: sinks[into].key.clone() });
+            if std::env::var_os("MUSIXVID_LOG_SWALLOW").is_some() {
+                eprintln!("[swallow] t={:.2} {} -> {}", sw.t, sinks[k].key, sinks[into].key);
+            }
+        }
+    }
+    // Wells being swallowed glide from their own path into the survivor's
+    // centre; when done they go (and hand their matter over).
+    for k in 0..n {
+        let WellOwner::Spawned(a, b) = links[k].owner else { continue };
+        let Some(s) = runs[a].instances[b].swallowed.clone() else { continue };
+        let u = ((sw.t - s.t0) / sw.secs[a].max(1e-3) as f64).clamp(0.0, 1.0) as f32;
+        let e = u * u * (3.0 - 2.0 * u);
+        if let Some(j) = (0..n).find(|&j| j != k && sinks[j].key == s.into) {
+            let target = ws[j].at();
+            ws[k].drift += (target - ws[k].at()) * e;
+            if u >= 1.0 {
+                ws[j].mass += sinks[k].mass;
+                ws[k].gone_into = Some(j);
+            }
+        } else if u >= 1.0 {
+            // Its survivor is gone already: it just vanishes, shrunk to nothing.
+            finished[k] = true;
+        }
+    }
 
     let mut merges = Vec::new();
     for k in 0..n {
@@ -860,8 +1206,12 @@ fn step_wells(
             WellOwner::Authored(i) => well_drift[i] = w.drift,
             WellOwner::Spawned(a, b) => {
                 let inst = &mut runs[a].instances[b];
-                inst.drift = w.drift;
-                inst.merged = w.gone_into.is_some();
+                // A swallowed well's glide is not kept as drift (it is
+                // redone from its own path each frame).
+                if inst.swallowed.is_none() {
+                    inst.drift = w.drift;
+                }
+                inst.merged = w.gone_into.is_some() || finished[k];
             }
         }
         sinks[k].pos = w.at();
@@ -876,7 +1226,7 @@ fn step_wells(
     // Remove the merged ones, last first so the earlier indices stay valid
     // (body indices grow with the well index, so the same holds for them).
     for k in (0..n).rev() {
-        if ws[k].gone_into.is_some() {
+        if ws[k].gone_into.is_some() || finished[k] {
             sinks.remove(k);
             if let Some(b) = links[k].body {
                 bodies.remove(b);
@@ -892,6 +1242,42 @@ fn step_wells(
 /// is simply "one more sink" at its position.
 /// The GPU holds `MAX_SINKS`: real sinks keep their slots, then the
 /// strongest pulls win. Returns how many pulls did not fit.
+/// One `formation:` figure for a newly spawned instance: shape, size,
+/// count and brightness from the hit; seeded by the instance, so repeatable.
+fn formation_burst(f: &super::model::Formation, e: &EmitterState, iv: &super::eval::Inst, grid: &Grid, t: f64) -> crate::formation::FormationBurst {
+    use crate::formation::Rng;
+    let mut rng = Rng::new(((iv.seed.to_bits() as u64) << 32) | iv.seed2.to_bits() as u64);
+    let shapes = crate::formation::expand(&f.shapes);
+    let shape = shapes[((rng.next() * shapes.len() as f32) as usize).min(shapes.len() - 1)].to_string();
+    let v = iv.strength.clamp(0.0, 1.0);
+    // Somewhere off the middle, never on it: between half and all of `off_centre`.
+    let a = rng.next() * std::f32::consts::TAU;
+    let r = f.off_centre * rng.range(0.5, 1.0);
+    let rgb = crate::scene::hsv_to_rgb(e.color.hue, e.color.sat, e.color.value);
+    let bright = e.color.intensity.max(0.0) * (1.0 - f.faint) * (0.4 + 0.6 * v);
+    let b = grid.beat_pos(t);
+    crate::formation::FormationBurst {
+        shape,
+        seed: rng.next().to_bits() as u64 ^ ((iv.seed.to_bits() as u64) << 20),
+        count: (f.count * (0.35 + 0.65 * v)).round().max(1.0) as u32,
+        size: f.size * (0.6 + 0.4 * v),
+        screen: [r * a.cos(), r * a.sin()],
+        hold_s: (grid.time_at_beat(b + f.hold as f64) - t).max(0.0) as f32,
+        speed: f.speed,
+        scatter: f.scatter,
+        spread: f.spread,
+        color: rgb.map(|c| c * bright),
+        point_size: e.size.max(0.0),
+        life: e.life,
+        look: e.shape.gpu_id(),
+        edge: f.edge,
+        fuzz: f.fuzz,
+        weight: e.weight,
+        grounded: e.grounded,
+        matter: e.matter.clone(),
+    }
+}
+
 /// Advance a scroll phase (in lines) by `lines_per_beat` over `beats`,
 /// wrapped into 0..1. WHY wrap at one line: shifting the grid by a whole
 /// spacing looks exactly the same, so the drift looks endless while the
@@ -1032,6 +1418,16 @@ fn plant_variants(b: &mut Body, sides: f32, cx: &Ctx) -> (u32, u32) {
     (b.shape.variant_index(raw), b.shape.other_plant().variant_index(other_raw))
 }
 
+/// Where a spawner's new instance would be (`min_gap`): its template's
+/// position, evaluated on a copy so no smoothing state is touched.
+fn probe_pos(t: &Template, cx: &Ctx, positions: &HashMap<String, Vec3>) -> Option<Vec3> {
+    match t {
+        Template::Sink(s) => Some(position(&mut s.pos.clone(), cx, positions)),
+        Template::Emitter(e) => Some(position(&mut e.pos.clone(), cx, positions)),
+        _ => None,
+    }
+}
+
 fn vec3(xyz: &mut [Value; 3], cx: &Ctx) -> Vec3 {
     Vec3::new(eval(&mut xyz[0], cx), eval(&mut xyz[1], cx), eval(&mut xyz[2], cx))
 }
@@ -1147,7 +1543,13 @@ mod tests {
             pull_radius: 0.4,
             color: Hsvi::default(),
             shape: ParticleShape::default(),
+            bump: 0.0,
+            spike: 0.0,
+            push: 0.0,
+            deflect: 0.0,
+            deflect_radius: 0.3,
             grounded: false,
+            matter: String::new(),
         }
     }
 

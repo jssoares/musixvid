@@ -17,7 +17,9 @@ use crate::scene_file::kinds::{self, CardSlider};
 // each other's helpers by plain name.
 mod add;
 mod camera;
+mod haze;
 mod pick;
+pub mod reset;
 mod terrain;
 pub mod track;
 mod widgets;
@@ -45,6 +47,8 @@ pub enum Thing {
     Camera,
     /// The grid's mountains and valley (toolbar, or from the Grid card).
     Terrain,
+    /// The background haze (`container:`, toolbar).
+    Haze,
 }
 
 /// A thing and where it is drawn on screen (in egui points).
@@ -78,7 +82,7 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
                         if scene.lattice.is_none() {
                             menu.push(("Grid", "lattice"));
                         }
-                        menu.extend([("Well that appears on a sound", "spawn-well"), ("Spark burst on a sound", "spawn-spark"), ("Swirl on a sound", "spawn-swirl")]);
+                        menu.extend([("Well that appears on a sound", "spawn-well"), ("Spark burst on a sound", "spawn-spark"), ("Swirl on a sound", "spawn-swirl"), ("White hole", "spawn-white")]);
                         for (label, kind) in menu {
                             if kind == "spawn-well" {
                                 ui.separator();
@@ -102,8 +106,21 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
                 if ui.selectable_label(cards.open == Some(Thing::Camera), "🎥 Camera").on_hover_text("home view, moves with the stereo, full turns").clicked() {
                     cards.open = if cards.open == Some(Thing::Camera) { None } else { Some(Thing::Camera) };
                 }
+                if ui.selectable_label(cards.open == Some(Thing::Haze), "🌫 Haze").on_hover_text("the soft background haze the world is held inside").clicked() {
+                    cards.open = if cards.open == Some(Thing::Haze) { None } else { Some(Thing::Haze) };
+                }
                 if ui.selectable_label(cards.open == Some(Thing::Terrain), "⛰ Land").on_hover_text("mountains on the grid and the winding valley the camera follows").clicked() {
                     cards.open = if cards.open == Some(Thing::Terrain) { None } else { Some(Thing::Terrain) };
+                }
+                ui.separator();
+                if let Some(scene) = &mut d.scene
+                    && ui.button("Reset all").on_hover_text(format!("{}: every card", reset::HOVER)).clicked()
+                    && reset::reset(insp, scene, d.path.as_deref(), &[String::new()])
+                {
+                    // Things may come back or go: their cards' numbers change.
+                    cards.open = None;
+                    d.changed = true;
+                    d.release_view = true;
                 }
                 ui.toggle_value(&mut cards.advanced, "⚙ Advanced");
             });
@@ -146,6 +163,31 @@ fn scene_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
     if let Some(l) = &mut scene.lattice {
         number(ui, ed, "grid brightness", &mut l.intensity, 0.0..=2.0);
     }
+    // `world:`: the very big, very gentle saddle the whole world bends into.
+    ui.separator();
+    number(ui, ed, "How much the world bends", &mut scene.world.bend, 0.0..=1.0);
+    number(ui, ed, "How big the bend is (bigger is gentler)", &mut scene.world.bend_radius, 5.0..=500.0);
+    number(ui, ed, "Which way the world bends up (degrees from ahead)", &mut scene.world.bend_angle, -180.0..=180.0);
+    // `fluid.doppler`, `fluid.horizon_fade`, `fluid.glow_cap`: how the
+    // matter is shaded (colour and brightness only).
+    if let Some(f) = &mut scene.fluid {
+        ui.separator();
+        number(ui, ed, "How much the dust's colour follows its motion", &mut f.doppler, 0.0..=1.0);
+        number(ui, ed, "How fast it must move for the full colour change", &mut f.doppler_speed, 0.05..=3.0);
+        number(ui, ed, "How much far-away dust fades out", &mut f.horizon_fade, 0.0..=1.0);
+        number(ui, ed, "How far away the fade starts", &mut f.horizon_start, 0.0..=20.0);
+        number(ui, ed, "How far away the fade is complete", &mut f.horizon_end, 0.0..=30.0);
+        number(ui, ed, "How much bright clumps of dust are held back", &mut f.glow_cap, 0.0..=1.0);
+        // Galaxies round strong black holes (all 0 = off).
+        number(ui, ed, "How much matter keeps swirling round a black hole", &mut f.keep_swirl, 0.0..=1.0);
+        number(ui, ed, "How wide a black hole's swirling disc is", &mut f.swirl_size, 0.0..=6.0);
+        number(ui, ed, "How many spiral arms", &mut f.arms, 0.0..=4.0);
+        number(ui, ed, "How strong the spiral arms are", &mut f.arm_strength, 0.0..=0.5);
+        number(ui, ed, "How tightly the arms wind", &mut f.arm_wind, 0.0..=6.0);
+        number(ui, ed, "How fast the arms turn (turns per minute)", &mut f.arm_speed, 0.0..=6.0);
+        // `fluid.settle`: dust from high or low sources glides onto the sheet.
+        number(ui, ed, "How slowly dust from above and below sinks onto the grid (0 = at once)", &mut f.settle, 0.0..=2.0);
+    }
 }
 
 /// Hover rings, click picking and the open card.
@@ -176,7 +218,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             painter.circle_stroke(Pos2::from(m.pos), 22.0, Stroke::new(2.5, crate::overlay::ACCENT));
             m.pos
         }
-        None if matches!(open, Thing::Spawner(_) | Thing::Scene | Thing::Camera | Thing::Grid | Thing::Terrain) => [screen.max.x - 360.0, screen.min.y + 80.0],
+        None if matches!(open, Thing::Spawner(_) | Thing::Scene | Thing::Camera | Thing::Grid | Thing::Terrain | Thing::Haze) => [screen.max.x - 360.0, screen.min.y + 80.0],
         None => return,
     };
 
@@ -186,6 +228,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         (Thing::Scene, _) => "Scene".into(),
         (Thing::Camera, _) => "Camera".into(),
         (Thing::Terrain, _) => "Land".into(),
+        (Thing::Haze, _) => "Background haze".into(),
         (Thing::Spawner(_), Some((_, id))) => format!("{id} (appears on a sound)"),
         (_, Some((_, id))) if !id.is_empty() => id,
         _ => "Grid".into(),
@@ -199,6 +242,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             Thing::Scene => scene_card(ui, &mut ed, scene),
             Thing::Camera => camera::camera_card(ui, &mut ed, scene, &d.voices),
             Thing::Terrain => terrain::terrain_card(ui, &mut ed, scene),
+            Thing::Haze => haze::haze_card(ui, &mut ed, scene),
             Thing::Well(i) => {
                 let s = &mut scene.sinks[i];
                 sliders(ui, &mut ed, s, Sink::DESC.card);
@@ -248,6 +292,60 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                     ui.label("colour");
                 });
                 number(ui, &mut ed, "sag into wells", &mut l.wells, 0.0..=1.0);
+                // `lattice.thin_even`: far cells fade as squares.
+                if ui
+                    .checkbox(&mut l.thin_even, "Fade far lines evenly in both directions")
+                    .on_hover_text("far away, the lines across the view and the lines towards the horizon fade out together, so the far grid fades as whole squares; off = each line fades by its own gap (needs a crowd fade, `thin`)")
+                    .changed()
+                {
+                    ed.mark_field("lattice.thin_even".into());
+                }
+                // `lattice.hole_tint`: colour shift down wells and up spikes.
+                if ui
+                    .add(egui::Slider::new(&mut l.hole_tint, 0.0..=1.0).text("How much the lines change colour near holes"))
+                    .on_hover_text("down a black hole's funnel the lines warm towards the first colour below, up a white hole's spike they cool towards the second; 0 = off")
+                    .changed()
+                {
+                    ed.mark_field("lattice.hole_tint".into());
+                }
+                // `lattice.core`: the black sphere at the bottom of every black hole.
+                if ui
+                    .add(egui::Slider::new(&mut l.core_size, 0.0..=1.0).text("How big a black hole's dark core is"))
+                    .on_hover_text("a solid black ball at the bottom of every black hole's funnel that hides everything inside and behind it; its radius as a share of the funnel's depth, so it grows with the hole; 0 = off")
+                    .changed()
+                {
+                    ed.mark_field("lattice.core".into());
+                }
+                if ui
+                    .add(egui::Slider::new(&mut l.core_ring, 0.0..=2.0).text("How bright the ring at its edge is"))
+                    .on_hover_text("a thin warm-white ring of light just outside the dark core's edge; 0 = none")
+                    .changed()
+                {
+                    ed.mark_field("lattice.core".into());
+                }
+                let glow_sliders = [
+                    (&mut l.core_glow, 0.0..=3.0, "How brightly a feeding black hole's edge glows", "a soft amber-gold halo round the dark core (the disc colour, warm white at the very edge), as bright as the hole is swallowing matter right now; a starving hole stays pure black; 0 = off"),
+                    (&mut l.core_lopsided, 0.0..=1.0, "How lopsided the glow is (brighter where matter comes towards us)", "the swirling matter is brighter on the side where it comes towards the camera and dimmer where it goes away (a crescent); seen from straight above it is even; 0 = even all round"),
+                    (&mut l.core_width, 0.01..=0.3, "How wide the glow is", "how far the glow reaches out from the core's edge, as a share of its radius"),
+                    (&mut l.core_fade_grid, 0.0..=1.0, "Fade the grid lines into the dark core", "grid lines fade out as they near a core, over this share of its radius, so the funnel ends in the dark instead of a bright squeezed circle; 0 = off"),
+                ];
+                for (v, range, text, hover) in glow_sliders {
+                    if ui.add(egui::Slider::new(v, range).text(text)).on_hover_text(hover).changed() {
+                        ed.mark_field("lattice.core".into());
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.color_edit_button_rgb(&mut l.well_color).changed() {
+                        ed.mark_field("lattice.well_color".into());
+                    }
+                    ui.label("Colour deep in a black hole");
+                });
+                ui.horizontal(|ui| {
+                    if ui.color_edit_button_rgb(&mut l.spike_color).changed() {
+                        ed.mark_field("lattice.spike_color".into());
+                    }
+                    ui.label("Colour at a white hole's tip");
+                });
                 number(ui, &mut ed, "sway", &mut l.wave_amplitude, 0.0..=0.1);
                 number(ui, &mut ed, "sway speed (slower ← → faster)", &mut l.wave_speed, 0.0..=4.0);
                 // Drift: where the grid sits (follow the music to make it
@@ -258,6 +356,20 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 let [sx, sy] = &mut l.scroll;
                 number(ui, &mut ed, "scroll speed sideways (lines/beat)", sx, -2.0..=2.0);
                 number(ui, &mut ed, "scroll speed forwards (lines/beat)", sy, -2.0..=2.0);
+                // `lattice.feed.wide`: finer grid spreading from feeding wells.
+                if let Some(f) = &mut l.feed {
+                    let mut plain = |ui: &mut Ui, label: &str, key: &str, x: &mut f32, range: std::ops::RangeInclusive<f32>, hover: &str| {
+                        if ui.add(egui::Slider::new(x, range).text(label)).on_hover_text(hover).changed() {
+                            ed.mark_field(format!("lattice.feed.{key}"));
+                        }
+                    };
+                    plain(ui, "How fast finer grid spreads", "wide", &mut f.wide, 0.0..=2.0, "how fast (units a second) the division (cells split in two, then four) travels out from a well that swallows matter, over the whole grid; 0 = only a patch round the well");
+                    plain(ui, "How slowly it relaxes (s)", "relax", &mut f.relax, 1.0..=120.0, "seconds the whole grid takes to go back to normal once a wave has crossed it; new waves start once it has");
+                    plain(ui, "How hard holes squeeze the grid", "inflow", &mut f.inflow, 0.0..=1.0, "the grid lines round each pulling well are pulled in towards it, bunched up so the grid looks finer there; the more a hole feeds, the tighter it squeezes (0.5 = cells a quarter as wide at the core); 0 = off");
+                    plain(ui, "How slowly it lets go", "letgo", &mut f.letgo, 0.5..=60.0, "seconds a hole takes to let the grid go back to normal once it stops feeding");
+                    plain(ui, "How much dust black holes send back out", "radiate", &mut f.radiate, 0.0..=1000.0, "most faint grains a second a black hole sends back out (Hawking-like); it only gives back matter it has swallowed; 0 = none");
+                    plain(ui, "How much a black hole gives back of what it swallowed", "give_back", &mut f.give_back, 0.0..=1.0, "share of the matter a black hole has actually swallowed that it sends back out as faint grains; a hole that has eaten nothing sends nothing");
+                }
                 let label = if l.terrain.is_some() { "⛰ Mountains and valley…" } else { "⛰ Add mountains…" };
                 if ui.button(label).clicked() {
                     action = Some("land");
@@ -266,11 +378,14 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         }
         ui.separator();
         ui.horizontal(|ui| {
-            if !matches!(open, Thing::Grid | Thing::Scene | Thing::Camera | Thing::Terrain) && ui.button("Duplicate").clicked() {
+            if !matches!(open, Thing::Grid | Thing::Scene | Thing::Camera | Thing::Terrain | Thing::Haze) && ui.button("Duplicate").clicked() {
                 action = Some("dup");
             }
-            if !matches!(open, Thing::Scene | Thing::Camera | Thing::Terrain) && ui.button("Remove").clicked() {
+            if !matches!(open, Thing::Scene | Thing::Camera | Thing::Terrain | Thing::Haze) && ui.button("Remove").clicked() {
                 action = Some("remove");
+            }
+            if ui.button("Reset").on_hover_text(reset::HOVER).clicked() {
+                action = Some("reset");
             }
             if ui.button("Close").clicked() {
                 action = Some("close");
@@ -288,6 +403,11 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             ed.changed = true;
         }
         Some("land") => cards.open = Some(Thing::Terrain),
+        Some("reset") => {
+            let sections = reset::sections(open, scene);
+            ed.changed |= reset::reset(ed.insp, scene, d.path.as_deref(), &sections);
+            d.release_view |= open == Thing::Camera;
+        }
         Some(_) => cards.open = None,
         None => {}
     }
@@ -367,6 +487,17 @@ mod tests {
     }
 
     /// Clicking a spawned instance opens its spawner's card.
+    /// "+ Add > White hole" makes a valid emitter spawner with a store.
+    #[test]
+    fn white_hole_template_parses() {
+        let yaml = spawner_template("spawn-white", "white", "other", [0.0; 3]);
+        let text = format!("spawners:\n{}", yaml.lines().map(|l| format!("  {l}\n")).collect::<String>());
+        let (scene, _) = parse_scene(&text, "x").unwrap();
+        let sp = &scene.spawners[0];
+        assert!(sp.store > 0.0 && sp.wander > 0.0 && sp.reach > 0.0 && sp.drain.is_some());
+        assert!(matches!(sp.template, Template::Emitter(_)));
+    }
+
     #[test]
     fn picking_an_instance_resolves_to_its_spawner() {
         let mut yaml = String::from("sinks:\n");

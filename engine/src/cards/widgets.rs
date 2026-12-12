@@ -524,6 +524,7 @@ pub fn steps_summary(st: &StepsCard) -> String {
         SpawnOn::Beat => "on beats".into(),
         SpawnOn::Bar => "on bars".into(),
         SpawnOn::Section => "on section changes".into(),
+        SpawnOn::Signal(s) => format!("while {s} is high"),
     };
     if st.every > 1 {
         on += &format!(" (every {})", st.every);
@@ -641,7 +642,7 @@ pub(super) fn hue(ui: &mut Ui, ed: &mut Ed, c: &mut Color) {
 
 pub(super) fn on_word(on: &SpawnOn) -> &str {
     match on {
-        SpawnOn::Voice(v) => v,
+        SpawnOn::Voice(v) | SpawnOn::Signal(v) => v,
         SpawnOn::Beat => "beat",
         SpawnOn::Bar => "bar",
         SpawnOn::Section => "section",
@@ -685,9 +686,18 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
     ui.small("Edits apply to the next ones that appear.");
     let current = on_word(&sp.on).to_string();
     let mut choice = current.clone();
+    // White holes (a store that empties) say what opens them, and can also
+    // follow a signal: the bright high end of the mix.
+    let white = sp.store > 0.0;
     ui.horizontal(|ui| {
-        ui.label("Appears on");
-        let choices = appears_choices(sounds);
+        ui.label(if white { "What music opens a white hole" } else { "Appears on" });
+        let mut choices = appears_choices(sounds);
+        if white || matches!(sp.on, SpawnOn::Signal(_)) {
+            choices.insert(0, ("The high end of the mix (bright)".into(), "mix.band.high".into()));
+        }
+        if let Some(c) = choices.iter_mut().find(|c| c.1 == "bar") {
+            c.0 = "Bar (a timer)".into();
+        }
         let text = choices.iter().find(|(_, w)| *w == current).map_or(current.as_str(), |(l, _)| l.as_str());
         egui::ComboBox::from_id_salt("appears").selected_text(text).show_ui(ui, |ui| {
             for (label, word) in &choices {
@@ -696,15 +706,11 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
         });
     });
     if choice != current {
-        sp.on = match choice.as_str() {
-            "beat" => SpawnOn::Beat,
-            "bar" => SpawnOn::Bar,
-            "section" => SpawnOn::Section,
-            v => SpawnOn::Voice(v.to_string()),
-        };
+        sp.on = crate::scene_file::on_from_word(&choice);
         ed.mark_field(format!("{p}.on"));
     }
-    if ui.add(egui::Slider::new(&mut sp.threshold, 0.0..=1.0).text("only hits stronger than")).changed() {
+    let gate = if matches!(sp.on, SpawnOn::Signal(_)) { "only while (2 s average) above" } else { "only hits stronger than" };
+    if ui.add(egui::Slider::new(&mut sp.threshold, 0.0..=1.0).text(gate)).changed() {
         ed.mark_field(format!("{p}.threshold"));
     }
     let mut cd = sp.cooldown.unwrap_or(Period::Beats(1.0));
@@ -720,6 +726,49 @@ pub(super) fn spawner_card(ui: &mut Ui, ed: &mut Ed, sounds: &[(String, String)]
     period(ui, ed, "lives for", format!("{p}.life"), &mut sp.life, &[0, 1, 2]);
     // WHY: things created early can travel in and land exactly on the hit.
     period_min(ui, ed, "arrives early by", format!("{p}.lead"), &mut sp.lead, &[0, 1, 2], 0.0);
+    // White holes: a store that empties (then it closes) and a wandering path.
+    for (key, label, v, max) in [
+        ("store", "How much matter it holds (0 = off)", &mut sp.store, 60.0),
+        ("wander", "How fast it wanders", &mut sp.wander, 0.5),
+        ("reach", "How far it wanders", &mut sp.reach, 4.0),
+        // Black holes dying away (sink spawners).
+        ("fade_out", "How long a black hole takes to die away", &mut sp.fade_out, 10.0),
+        ("ringdown", "How much it wobbles as it dies", &mut sp.ringdown, 1.0),
+        ("ring_freq", "How fast it wobbles", &mut sp.ring_freq, 4.0),
+        // Black holes swallowing smaller ones they touch (0 = off).
+        ("swallow", "How long a black hole takes to swallow a smaller one it touches (0 = never)", &mut sp.swallow, 5.0),
+        // Room between holes, so matter has space to orbit (0 = off).
+        ("min_gap", "How much room holes keep between them (0 = none)", &mut sp.min_gap, 4.0),
+    ] {
+        if ui.add(egui::Slider::new(v, 0.0..=max).text(label)).changed() {
+            ed.mark_field(format!("{p}.{key}"));
+        }
+    }
+    // `formation:` figures the improbability drive throws out on each hit.
+    if let Some(f) = &mut sp.formation {
+        for (key, label, v, lo, hi) in [
+            ("hold", "How long a shape holds together (beats)", &mut f.hold, 0.0, 4.0),
+            ("size", "How big shapes are on screen", &mut f.size, 0.05, 1.5),
+            ("count", "How many specks make a shape", &mut f.count, 50.0, 3000.0),
+            ("faint", "How faint the shapes are", &mut f.faint, 0.0, 1.0),
+            ("off_centre", "How far off-centre shapes leave", &mut f.off_centre, 0.0, 1.0),
+            ("speed", "How fast shapes fly away", &mut f.speed, 0.0, 4.0),
+            ("scatter", "How fast shapes melt into dust", &mut f.scatter, 0.0, 0.5),
+            ("charge", "How much each synth hit builds up (0 = every hit makes a shape)", &mut f.charge, 0.0, 2.0),
+            ("release", "How much synth builds up before the drive releases a shape", &mut f.release, 0.1, 20.0),
+            ("leak", "How fast the build-up leaks away (per second)", &mut f.leak, 0.0, 2.0),
+            ("spread", "How widely shapes scatter in direction (degrees)", &mut f.spread, 0.0, 80.0),
+            ("edge", "How much of each shape sits on its outline (1 = all, less = a soft fill inside)", &mut f.edge, 0.0, 1.0),
+            ("fuzz", "How soft the outline is (0 = a clean line)", &mut f.fuzz, 0.0, 1.0),
+        ] {
+            if ui.add(egui::Slider::new(v, lo..=hi).text(label)).changed() {
+                ed.mark_field(format!("{p}.formation.{key}"));
+            }
+        }
+        if shape_choice(ui, &mut f.shapes) {
+            ed.mark_field(format!("{p}.formation.shapes"));
+        }
+    }
     ui.separator();
     match &mut sp.template {
         Template::Sink(s) => {
@@ -747,4 +796,45 @@ pub(super) fn sliders<E: Entity>(ui: &mut Ui, ed: &mut Ed, e: &mut E, card: &[Ca
         let v = e.number_mut(s.key).expect("card slider names a field number_mut() doesn't know");
         number(ui, ed, s.label, v, s.min..=s.max);
     }
+}
+
+/// Tick boxes for which shapes the improbability drive may make: one per
+/// group, and one per shape (folded away). Returns true when changed.
+fn shape_choice(ui: &mut Ui, list: &mut Vec<String>) -> bool {
+    use crate::formation::{expand, tidy, GROUPS, SHAPES};
+    let mut chosen = expand(list);
+    let mut changed = false;
+    ui.label("Shapes the drive may make:");
+    ui.horizontal_wrapped(|ui| {
+        for (group, members) in GROUPS {
+            let mut on = members.iter().all(|m| chosen.contains(m));
+            if ui.checkbox(&mut on, *group).changed() {
+                chosen.retain(|s| !members.contains(s));
+                if on {
+                    chosen.extend(members.iter());
+                }
+                changed = true;
+            }
+        }
+    });
+    ui.collapsing("Single shapes", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for s in SHAPES {
+                let mut on = chosen.contains(s);
+                if ui.checkbox(&mut on, *s).changed() {
+                    chosen.retain(|c| c != s);
+                    if on {
+                        chosen.push(s);
+                    }
+                    changed = true;
+                }
+            }
+        });
+    });
+    // Nothing ticked would fall back to the old eight: keep the old list.
+    if changed && !chosen.is_empty() {
+        *list = tidy(&chosen);
+        return true;
+    }
+    false
 }

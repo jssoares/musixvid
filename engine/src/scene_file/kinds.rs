@@ -85,10 +85,10 @@ pub const EMITTER: KindDesc = KindDesc {
     stem: "emitter",
     menu_label: "Emitter",
     inspector_word: "emitter",
-    keys: &["id", "pos", "rate", "bursts", "direction", "spread", "speed", "life", "size", "weight", "pull", "pull_radius", "color", "shape", "body", "grounded"],
-    numbers: &[num("rate", 0.0, true), num("spread", 360.0, true), num("size", 1.0, true), num("weight", 1.0, true), num("pull", 0.0, true), num("pull_radius", 0.4, true)],
+    keys: &["id", "pos", "rate", "bursts", "direction", "spread", "speed", "life", "size", "weight", "pull", "pull_radius", "color", "shape", "body", "grounded", "matter", "bump", "spike", "push", "deflect", "deflect_radius"],
+    numbers: &[num("rate", 0.0, true), num("spread", 360.0, true), num("size", 1.0, true), num("weight", 1.0, true), num("pull", 0.0, true), num("pull_radius", 0.4, true), num("bump", 0.0, true), num("spike", 0.0, true), num("push", 0.0, true), num("deflect", 0.0, true), num("deflect_radius", 0.3, true)],
     // The card puts shape and colour pickers after the first slider.
-    card: &[slider("rate", "amount", 0.0, 1000.0), slider("spread", "spread", 0.0, 360.0), slider("weight", "particle weight", 0.0, 5.0), slider("pull", "Pull", -3.0, 5.0), slider("pull_radius", "pull reach", 0.05, 1.5)],
+    card: &[slider("rate", "amount", 0.0, 1000.0), slider("spread", "spread", 0.0, 360.0), slider("weight", "particle weight", 0.0, 5.0), slider("pull", "Pull", -3.0, 5.0), slider("pull_radius", "pull reach", 0.05, 1.5), slider("bump", "Hill in the grid under it", 0.0, 0.5), slider("spike", "How tall the spike is", 0.0, 1.5), slider("push", "How hard it pushes the grid", 0.0, 1.0), slider("deflect", "How strongly white holes deflect passing matter", 0.0, 2.0), slider("deflect_radius", "How far the deflection reaches", 0.05, 1.0)],
     add_yaml: "rate: 60\n  spread: 360\n  speed: [0.1, 0.3]\n  life: [3.0, 6.0]\n  size: 2.0\n  color: { hue: 0.1, sat: 0.6, value: 1.0, intensity: 1.0 }\n",
 };
 
@@ -153,6 +153,11 @@ impl Entity for Emitter {
             "weight" => &self.weight,
             "pull" => &self.pull,
             "pull_radius" => &self.pull_radius,
+            "bump" => &self.bump,
+            "spike" => &self.spike,
+            "push" => &self.push,
+            "deflect" => &self.deflect,
+            "deflect_radius" => &self.deflect_radius,
             _ => return None,
         })
     }
@@ -164,6 +169,11 @@ impl Entity for Emitter {
             "weight" => &mut self.weight,
             "pull" => &mut self.pull,
             "pull_radius" => &mut self.pull_radius,
+            "bump" => &mut self.bump,
+            "spike" => &mut self.spike,
+            "push" => &mut self.push,
+            "deflect" => &mut self.deflect,
+            "deflect_radius" => &mut self.deflect_radius,
             _ => return None,
         })
     }

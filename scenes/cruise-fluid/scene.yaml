@@ -1,0 +1,699 @@
+# Cruise (fluid): the cruise ship gliding over its sheet of space, but the
+# gravity wells are made of flowing matter instead of drawn rims and discs.
+# Uses only generic signals, so it runs on any track.
+#   tempo  -> cruising speed: the grid slides one line per beat; the matter
+#             drifts towards the ship at the same speed, each well takes
+#             8 bars to pass
+#   bass   -> bass hits drop gravity wells ahead (spawner `wells`); the hit's
+#             strength sets how deep each well dents the grid, how hard it
+#             drinks the matter and how fast it swirls it round
+#   drums  -> the trail kicks out a burst, the grid flashes and part of the
+#             hot matter flares into light on every hit
+#   other  -> each synth hit: the improbability drive throws out a faint figure
+#   vocals -> a swirl opens up and stirs the matter around it
+#   mix    -> how much dust drifts in, grid sway and brightness
+#
+# Geometry: the grid lies in the z = 0 plane. The camera looks along it from
+# -y, so +y is "ahead" (top of the screen) and things coming towards the
+# ship move to -y (down the screen).
+#
+# How the matter works: a 2D fluid lies on the grid's plane (`fluid:`). The
+# flow drifts towards the ship with the grid, every well drains it and spins
+# it round itself, and each grain of matter rides that flow. `fluid.dent`
+# lets the matter sink into each well's dent exactly as the grid does, so
+# it lies in the funnel, just above the lines: that is what makes it 3D.
+
+camera:
+  projection: perspective
+  # Home: front-facing. The camera sits behind the ship (-y) and a little
+  # above the grid's plane (on the side the wells dent away from, so they
+  # read as holes), looking ahead along it like the song's start, but
+  # lifted so the grid fills the frame and recedes into the fog.
+  #
+  # A slow tour, one step every 4 bars (8 s at 120 bpm), each change a
+  # smooth glide of 8 s. The three lists below line up entry by entry
+  # (14 entries = 56 bars, then it starts again; 14 so that a song of
+  # ~200 bars gets whole tours, with as many left as right turns):
+  #   entry:      1  2  3  4  5  6  7  8  9 10 11 12 13 14
+  #   turn:       .  .  L  L  .  .  .  .  R  R  .  .  .  .
+  #   pull-back:  .  .  .  .  .  W  W  .  .  .  .  .  .  .
+  #   height:    28 28 22 22 30 55 48 28 20 20 10 28 70 28
+  # So the front view is home for 10 of every 14 steps; once per tour the
+  # camera turns 45 degrees to look across the world to one side, later
+  # the other side, and once it rises and pulls back to ~2x the distance
+  # for a wide view of the grid, the holes and the galaxies.
+  # Calm passages turn less (down to 65 % of the turn, see `energy`).
+  # Elevation 0 would be exactly edge-on.
+  #
+  # Roam: the ship stays put (the world scrolls past it, the nurseries
+  # sit round it), so instead the camera and the point it looks at sweep
+  # slowly sideways together, up to 2 units either way, one step every
+  # 8 bars with a 14 s glide (6 entries = 48 bars, so roaming and turns
+  # fall differently on each tour). Different strips of the landscape then pass
+  # under the camera. (The grid's bend follows the camera, so it is fine.)
+  #
+  # All three (turns, pull-backs, roaming) fade out as the finale starts
+  # (`wander` below), so the fall goes straight into the hole ahead.
+  # In the finale the ship falls into the supermassive black hole: the
+  # distance shrinks slowly, then faster and faster (curve 3). Its dark ball
+  # fills the whole screen before the camera crosses its rim (finale
+  # ~0.85), and the picture is black by then (see render.exposure).
+  pos:
+    around: [{ mul: [{ steps: [0, 1.6, 2.0, 0, -2.0, -1.6], on: bar, every: 8, glide: 14 }, { from: wander }] }, 0.3, 0]
+    radius:
+      mul:
+        - { from: finale, curve: 3, range: [4.0, 0.0] }   # 4.0: the home distance
+        # The opening (the mirror of the finale): we start at the big bang's
+        # centre and are spat out backwards, slowly at first, then thrown,
+        # landing at the home distance (see `spat` in signals).
+        - { from: spat, range: [0.06, 1] }
+        # pull-back: 1 = home distance, 1.9 = nearly twice as far
+        - sum: [1, { mul: [{ steps: [0, 0, 0, 0, 0, 0.9, 0.9, 0, 0, 0, 0, 0, 0, 0], on: bar, every: 4, glide: 8 }, { from: wander }] }]
+    # -90 = behind the ship, looking ahead (+y); +45 / -45 look across to one side or the other
+    angle:
+      sum:
+        - -90
+        - mul:
+            - { steps: [0, 0, 45, 45, 0, 0, 0, 0, -45, -45, 0, 0, 0, 0], on: bar, every: 4, glide: 8 }
+            - { from: wander }
+            - { from: energy, smooth: 4, clamp: [0, 1], range: [0.65, 1] }   # calmer when quiet
+    elevation:
+      sum:
+        - { steps: [28, 28, 22, 22, 30, 55, 48, 28, 20, 20, 10, 28, 70, 28], on: bar, every: 4, glide: 8 }
+        # The opening: at first we look almost straight down into the big
+        # bang (28 + 55 = 83 degrees), and tip up to the front view as we fly out.
+        - { from: spat, invert: true, scale: 55 }
+  target: [{ mul: [{ steps: [0, 1.6, 2.0, 0, -2.0, -1.6], on: bar, every: 8, glide: 14 }, { from: wander }] }, 0.3, 0]
+  fov: 70                         # a wide lens: more of the landscape at once
+  # The grid's height is z, so z is "up" on screen. WHY: with the default
+  # (y up) the picture would roll over as soon as the camera turns to look
+  # sideways. Looking straight ahead it makes no difference.
+  up: [0, 0, 1]
+  roll: { from: bass, smooth: 0.6, range: [0, 2] }
+  # Stereo leaning (relative to the last 4 s): bank gently towards that
+  # side, then come home. No full rolls, no sideways picture: just a slow
+  # lean of at most 14 degrees either way, and home most of the time.
+  moves:
+    steer_by: stereo
+    views: [top_down, banked]   # "top_down" is just the name of the home view (the front view above)
+    every: 1bar          # changes start on a bar line
+    turn_time: 5          # a slow swing round, settling within a few bars
+    tilt: 8
+    swing: 11
+    roll: 14             # at most 14 degrees left or right
+    flat: 0.75           # 75 % of the time at home
+    calmness: 0.8        # calm passages only tilt gently
+  # Drift gently towards wells as they form; kept mild so it never feels seasick.
+  follow:
+    amount: { from: moves.side, scale: 0.35 }   # home view stays dead still
+    zoom: [0.75, 1.0]
+    smooth: 2.5
+
+depth:
+  fog: { density: 0.11, color: "#000000" }   # light (lower since the camera sits further back): far wells still emerge from the dark, but the grid reaches the top
+  size_attenuation: true
+
+# The whole world lies on a very big, very gentle saddle: flat-looking up
+# close, the grid ahead lifting a little and the sides falling away towards
+# the horizon. Centred on the camera, so it looks the same wherever we go;
+# drawing only (the matter and the wells move exactly as on the flat grid).
+world:
+  bend: 1               # the full curvature of bend_radius
+  bend_radius: 120      # scene units: the camera is ~4 from the ship
+  bend_angle: 0         # bends up along the way we travel (+y)
+
+# The soft haze the world is held inside (engine `container:`, Background
+# haze card). Two tones from the scene's own colours (the grid's deep blue,
+# a dim hint of the wells' amber) chase each other round the horizon: a
+# faint yin-yang seen edge-on from inside. It builds with the song (almost
+# nothing at the start, readable by the finale), flashes a little on big
+# bass hits, and breathes and drifts with the overall loudness. Keep it
+# faint: the matter and the holes are the stars.
+container:
+  strength: { from: level, range: [0.04, 0.12] }
+  tones: 2
+  colors: ["#4a78d0", "#6a4a30"]
+  wrap: horizon
+  scale: 1.2
+  drift: { from: level, range: [0.15, 1.0] }
+  softness: 0.7
+  grid_fade: 0.9
+  presence: build
+  # (plus a white-out while we are inside the big bang at the start)
+  flash: { sum: [{ from: bass, curve: 3, range: [0, 0.5] }, { from: opening, curve: 2, scale: 3 }] }
+
+signals:
+  level: { from: mix.rms, smooth: 0.25 }
+  bass:  { from: bass.rms, envelope: [0.03, 0.4] }
+  # How much is playing.
+  energy:   { sum: [{ from: bass.rms }, { from: drums.rms }, { from: vocals.rms }, { from: other.rms }], scale: 0.4, curve: 1.5, smooth: 0.8 }
+  # The finale: 0 for most of the song, rising to ~0.87 exactly at the end.
+  # It follows the LAST section, but never starts before 85 % of the song
+  # (a long last section would start it too early) and always by 95 %
+  # (a very short one would leave too little time):
+  #   0.867 * max( ramp 95%..100%, min( last-section progress, ramp 85%..100% ) )
+  # Everything past 0.85 happens inside the hole, where the picture is
+  # black, so the whole thing is scaled by 0.867: the camera crosses the rim
+  # (0.85) at ~99.7 % of the song (about 1 s before the end), instead of at
+  # 97.75 %, which left 7-8 s of music over a black screen on a 5.5 min track.
+  finale:
+    mul:
+      - 0.867
+      - max:
+          - { from: song.progress, range: [-19, 1], clamp: [0, 1] }          # 0 at 95 %, 1 at the end
+          - min:
+              - { mul: [section.last, section.progress] }                   # 0..1 through the last section
+              - { from: song.progress, range: [-5.667, 1], clamp: [0, 1] }  # 0 at 85 %, 1 at the end
+  # The camera's tour (turns, pull-backs, roaming): 1 for the whole song,
+  # easing to 0 over the first part of the finale, so the fall into the
+  # hole is the plain front view again.
+  # (It is also 0 while we are spat out of the big bang at the start.)
+  wander: { mul: [{ from: finale, scale: 8, clamp: [0, 1], invert: true }, { from: opening, invert: true }], smooth: 3 }
+
+  # THE BIG BANG at the start of the song: one huge white hole right
+  # where the ship is, holding a store of matter that it pours out.
+  # How much of its store is used up (0 at the start, 1 = empty): a
+  # running total of how hard it drains, counted in bars. Quiet music
+  # drains it at 0.6 a second, loud at up to 1.2 (mix.rms 0.3 .. 0.9), so
+  # it is empty after 16 bars when the intro is quiet (a slow birth) and
+  # after 8 bars when it is loud (a blast). The scale is tempo / (4 x 9.6): `tempo` is in
+  # beats a second, 4 beats make a bar, 9.6 is the size of the store.
+  bang_used: { accumulate: { sum: [0.3, { from: mix.rms }], clamp: [0.6, 1.2] }, scale: { from: tempo, scale: 0.026 } }
+  # What is left in the store: 1 at the first sound, 0 once it is empty.
+  bigbang: { from: bang_used, invert: true, clamp: [0, 1] }
+  # The opening: the mirror of `finale`. 1 at the start (we are at the
+  # big bang's centre), down to 0 once 40 % of the store is gone (we
+  # have landed in the usual front view).
+  opening: { from: bigbang, offset: -0.6, scale: 2.5, clamp: [0, 1] }
+  # How far out we have been thrown (0 = at the centre, 1 = home): slow
+  # at first, faster and faster (curve 2), softened at the landing.
+  spat: { from: opening, invert: true, curve: 2, smooth: 1.0 }
+  # The nurseries wake up as the big bang empties (30 % at first).
+  nursery_in: { from: bigbang, invert: true, range: [0.3, 1] }
+
+# The flowing matter lives on the grid's plane: 9 wide, 7.5 deep, from
+# behind the ship (y = -2.5) to well past where the wells appear (y = 5).
+fluid:
+  facing: front                 # the x-y plane: the grid's plane
+  centre: [0, 1.25, 0]
+  size: [9.0, 7.5]
+  carry: 1
+  # The flow settles towards this breeze: towards the ship, one grid line
+  # (0.12 units) per beat, so the matter keeps pace with the grid.
+  wind: [0, { from: tempo, scale: -0.12 }]
+  calm: 0.4
+  curl: 0.3
+  gusts: 0.05                   # a hint of the scene's flow noise
+  # The pull: each hole drinks the flow, so the dust streams in from all
+  # sides, slowly far out (~0.06 units a second at 1-2 units away) and
+  # faster and faster near the hole (~0.1 at half a unit, ~0.2 at the
+  # rim). Was 0.5: the dust hardly fell in at all, it only circled.
+  wells: 3.5                    # how hard wells drink the flow
+  spin: { from: bass, range: [0.4, 0.55] }   # how hard wells swirl it round them (was 0.9-1.2: lower, so the fall wins against the swirl and the dust spirals in instead of only circling)
+  swirls: 0.6                   # the vocal swirls
+  push: 0
+  dent: 2.5                     # = lattice.wells: matter lies in the grid's dents (was 1.5)
+  hover: 0.04                   # a thin layer just above the lines
+  # How the matter is shaded (colour and brightness only):
+  doppler: 0.7                  # coming towards the camera: icy blue-white and brighter; going away: amber and dimmer; deep in a well: redder and fading
+  doppler_speed: 0.6            # this speed (against the drifting flow) gives the full shift
+  horizon_fade: 0.75            # far-away matter fades, so the far streams stay calm
+  horizon_start: 5
+  horizon_end: 9.5
+  settle: 0                     # off: all matter is born on the grid now, so nothing has to glide down onto it
+  glow_cap: 0.8                 # piled-up dust is held back, so clumps don't glow like orbs
+  # Galaxies: inside a strong black hole's disc the matter keeps
+  # some of its sideways speed and spirals in instead of falling straight in, and a
+  # slow two-armed spiral pattern (one turn in 40 s) herds it into arms.
+  keep_swirl: 0.3               # share of the inward fall it loses near the hole (was 0.9: the disc then held its matter out and nothing fell in)
+  swirl_size: 3.0               # disc radius: 3 x hole radius x sqrt(strength) (was 4; the holes are wider now)
+  arms: 2
+  arm_strength: 1.5             # units per second x hole strength (0.2-0.7 here): herds the disc into arms
+  arm_wind: 2.5                 # how tightly the arms wind
+  arm_speed: 1.5                # turns per minute
+
+matter:
+  states:
+    - id: dust              # faint cold grains drifting in with the grid
+      color: "#8aa0d0"
+      glow: { from: level, range: [0.7, 1.2] }
+      soft: 0
+      size: 1.5
+      stretch: 0            # round grains
+      gather: 0             # stays an even carpet (gather pulls it into lumps)
+      churn: 0.05           # slow small eddies of its own: fuzzy edges
+      churn_size: 0.25
+      wander: 0.06          # spreads the grains into an even carpet
+      drag: 1.5
+    - id: disc              # caught by a well: warmer, brighter, a thick swirling cloud
+      color: "#ffb070"
+      glow: { from: bass.rms, smooth: 0.3, range: [1.1, 1.7] }
+      soft: 0.3             # soft grains that blur into a cloud, not hard dots
+      size: 3.5             # big: a few grains already read as a mass
+      stretch: 0            # round grains: no thin ribbons along the orbit
+      gather: 0.1           # only a faint pull (more makes hot lumps that orbit as blobs instead of a disc)
+      churn: 0.2            # its own slow eddies tear the orbit into a cloud...
+      churn_size: 0.2
+      wander: 0.06          # ...and spread it out into a thick, fuzzy band
+      carry: 0.9
+      drag: 3.0             # mostly rides the flow: it circles with the swirl
+    - id: light             # right at the centre, or a drum flare: a flash, then gone
+      color: "#e8f0ff"
+      glow: 1.5
+      soft: 0
+      size: 0.8
+      stretch: 0
+      life: 0.6
+    # The big bang's matter goes light -> plasma -> ember -> dust.
+    - id: radiance          # first just light: big soft white glow that fills the screen
+      color: "#ffffff"
+      glow: 3.0
+      soft: 1.0
+      size: 6
+      stretch: 0
+      churn: 0.3
+      churn_size: 0.3
+      drag: 0.3             # light drag: it flies far out before it cools
+    - id: plasma            # then plasma: blinding blue-white to violet, soft, churning fast
+      color: "#b8b4ff"
+      glow: 3.0
+      soft: 0.6
+      size: 2.5
+      stretch: 0
+      churn: 0.6
+      churn_size: 0.15
+      wander: 0.1
+      drag: 0.6
+    - id: ember             # synth hits: a warm puff that cools into dust
+      color: "#ff9050"
+      glow: 1.2
+      soft: 0
+      size: 1.2
+      stretch: 0
+      churn: 0.1
+      churn_size: 0.2
+      drag: 2
+  changes:
+    # Near a well dust warms up into disc matter; drifted away it cools again.
+    - { from: dust, to: disc, when: well, below: 1.1, chance: 1.0 }   # caught from further out: a bigger cloud
+    - { from: ember, to: disc, when: well, below: 0.45, chance: 1.5 }
+    - { from: disc, to: dust, when: well, above: 1.5, chance: 0.4 }
+    - { from: ember, to: dust, when: age, above: 2.5, chance: 0.6 }
+    # The big bang's matter cools: light -> plasma -> ember (-> dust, above).
+    - { from: radiance, to: plasma, when: age, above: 1.2, chance: 1.5 }
+    - { from: plasma, to: ember, when: age, above: 2.5, chance: 1.0 }
+    - { from: plasma, to: disc, when: well, below: 0.45, chance: 1.5 }
+    # Right at the centre it flashes and is gone: the hole is where matter never stays.
+    - { from: disc, to: light, when: well, below: 0.1 }
+    - { from: dust, to: light, when: well, below: 0.05 }
+    # The drums: each hit lets a little of the disc flare up.
+    - { from: disc, to: light, when: always, chance: { hits: drums, envelope: [0.0, 0.15], range: [0, 0.15] } }
+
+emitters:
+  # No ship trail: we ARE the ship (the camera).
+  # Galaxy nurseries: nine faint dust sources in a big ring all round the
+  # ship, ON the grid (z = 0), out at the edge of the fog: ahead, ahead
+  # to both sides, both sides, behind to both sides, and straight behind.
+  # Matter only ever comes from places on the grid, never from above or
+  # below it. Each one throws its dust inwards along the grid, towards the
+  # lanes the black holes travel in; once the dust reaches the flowing
+  # plane, the flow carries it on to the holes and their discs.
+  # Together: 3760..7520 dust grains a second (with the loudness; trimmed,
+  # and their dust lives 10..14 s, was 16..22, so the generous white holes fit under
+  # the particle cap), the
+  # most from the ones ahead (that is where the holes come from); less
+  # from behind, as most of that ends up under the camera.
+  # So every hole travels inside a cloud of matter and has something to
+  # swirl into a galaxy (the white holes add bright sprays on top).
+  - id: nursery-ahead     # far ahead
+    pos: [0, 6.5, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { mul: [{ from: level, range: [720, 1440] }, { from: nursery_in }] }   # the most: right in the holes' lanes
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-ahead-l   # ahead, to the left
+    pos: [-3.5, 6.0, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { mul: [{ from: level, range: [520, 1040] }, { from: nursery_in }] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-ahead-r   # ahead, to the right
+    pos: [3.5, 6.0, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { mul: [{ from: level, range: [520, 1040] }, { from: nursery_in }] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-left      # off the left edge
+    pos: [-5.5, 3.0, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { mul: [{ from: level, range: [480, 960] }, { from: nursery_in }] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-right     # off the right edge
+    pos: [5.5, 3.0, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { mul: [{ from: level, range: [480, 960] }, { from: nursery_in }] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-side-bl   # left, a little behind the ship
+    pos: [-5.0, -1.5, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { mul: [{ from: level, range: [280, 560] }, { from: nursery_in }] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-side-br   # right, a little behind the ship
+    pos: [5.0, -1.5, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { mul: [{ from: level, range: [280, 560] }, { from: nursery_in }] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-back-l    # behind, to the left
+    pos: [-3.0, -4.5, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { mul: [{ from: level, range: [240, 480] }, { from: nursery_in }] }   # less: much of it ends up under the camera
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+  - id: nursery-back-r    # behind, to the right
+    pos: [3.0, -4.5, 0]
+    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+    rate: { mul: [{ from: level, range: [240, 480] }, { from: nursery_in }] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
+
+# THE BIG BANG: one huge white hole where the ship is, open from the
+# first sound (see `bigbang` in signals). It pours out loads of matter,
+# hardest in the first bars, less and less as its store empties, then it
+# closes and the usual white holes and nurseries take over. Its matter is
+# born as pure light and cools to plasma, ember and finally the cold dust
+# that feeds the first black holes. Its spike is the tallest of all.
+  - id: big-bang
+    pos: [0, 0.3, { from: bigbang, curve: 0.7, range: [0, 1.2] }]   # at the tip of its spike
+    matter: radiance
+    rate: { mul: [{ from: bigbang, curve: 0.7 }, { from: level, range: [0.6, 1] }, 12000] }
+    spread: 360
+    speed: [2.0, 6.0]
+    life: [7, 10]
+    color: "#ffffff"
+    size: 1.0
+    spike: { from: bigbang, curve: 0.7, range: [0, 1.2] }
+    push: { from: bigbang, curve: 0.7, range: [0, 1.0] }
+    deflect: { from: bigbang, curve: 0.7, range: [0, 1.2] }
+    deflect_radius: 0.6
+
+# The finale: a supermassive black hole ahead of the ship. It does not
+# exist (no pull, no size) until `finale` starts, then grows over the last
+# section: the grid falls into its funnel, the other wells are drawn in
+# and swallowed, and the matter pours in. The picture fades to black at
+# the very end.
+sinks:
+  - id: supermassive
+    # Ahead of the ship, centre of the view. Its dark ball sits at the
+    # bottom of the grid's funnel (the grid dents 0.9 x radius deep), so
+    # the matter pouring down the funnel swirls round it.
+    pos: [0, 0.4, { from: finale, range: [-0.27, -2.16] }]
+    strength: { from: finale, curve: 1.5, scale: 14 }   # exactly 0 before the finale
+    radius: { from: finale, range: [0.3, 2.4] }         # how far it reaches (and how wide the grid funnel is)
+    merge: true
+    body:
+      shape: blob
+      size: { from: finale, curve: 1.5, scale: 1.3 }    # 0 = no rim: nothing can merge with it yet
+      # No drawn rim (intensity 0): the body only sets how near other
+      # wells must come to merge; the dark ball is `lattice.core`.
+      color: { hue: 0.08, sat: 0.4, value: 1.0, intensity: 0 }
+      sphere: false              # its dark ball is now the grid's black-hole core (lattice.core)
+      line_width: 0.05
+      wobble: 0.04
+      wobble_speed: 0.15
+
+spawners:
+  - id: wells
+    on: bass                      # bass events
+    threshold: 0.3                # ignore soft ones
+    cooldown: 1beat               # at most one new well per beat
+    max: 4                        # few holes, so matter has room to orbit (engine limit: 8 sinks)
+    min_gap: 1.6                  # a new hole keeps this much room from other holes (black and white)
+    lead: 7bars                   # appear 7 bars early...
+    life: 9bars                   # long enough to glide off the bottom of the frame
+    when_full: skip               # never cut short a well that's already on its way
+    # Dying away: when its life ends a black hole shrinks over 5 s (pull,
+    # funnel, core, ring, squeeze and radiation all together) with a slow
+    # ringdown: a few fading wobbles, about two per bar at 120 bpm; strong
+    # holes wobble more, weak ones just fade.
+    fade_out: 5
+    ringdown: 0.45
+    ring_freq: 0.9
+    # Swallowing: when two holes' dark cores touch, the bigger one draws
+    # the smaller into its centre over 1.5 s (it shrinks away on the way)
+    # and grows by it, ringing like a struck bell (`ringdown`).
+    swallow: 1.5
+    make: sink
+    template:
+      # x: a random lane per well. Speed: 3.36 units per 7 bars, matching the grid.
+      # ...and reach the ship (y = -0.35) exactly on the bass note (`arrival` = 1).
+      pos: [{ from: seed, range: [-1.6, 1.6] }, { from: arrival, scale: -3.36, offset: 3.01 }, 0]
+      # No body, no disc: the well is only a dent in the grid plus the
+      # matter it drinks and swirls. Wells drift slowly towards each other
+      # and merge; in the finale they fall into `supermassive`.
+      attract: { sum: [0.001, { from: finale, scale: 0.08 }] }
+      merge: true
+      # Pull: the hit's strength (curve 2: most wells small, strong hits
+      # big). The grains also feel this pull directly, but most of the
+      # infall comes from the flow drinking into the hole (`fluid.wells`),
+      # so the dust spirals in rather than draining straight. Grows in over the
+      # first tenth of its life; at the end it dies away (`fade_out`).
+      strength: { mul: [{ from: strength, curve: 2, range: [0.1, 1.2] }, { from: age, range: [0, 10], clamp: [0, 1] }] }
+      # Reach (and the grid dent's width and depth) also grows with the hit.
+      # 0.45-0.9 (was 0.3-0.7): wider, deeper dents, so the landscape shows
+      # the pull, and the pull reaches further out.
+      radius: { from: strength, curve: 3, range: [0.45, 0.9] }
+
+  # Synths / everything else: the improbability drive. The camera is the
+  # ship; each synth hit throws a faint figure out of the lens, a little
+  # off the middle. It can make anything: things of space (a ringed
+  # planet, a moon, a galaxy, a comet, a star), life (a cell, DNA, a leaf,
+  # a tree, a flower, a jellyfish, a fish, a bird, a whale, a hand, a
+  # person, an eye), things (a key, a chair, a teacup, a clock, a lamp, an
+  # umbrella) and impossible figures (a Moebius strip, a knot, an
+  # impossible triangle or cube, a Klein bottle). Ghostly, like the haze
+  # behind it, but each outline clear enough to name. It flies ahead and down towards the grid holding its form for
+  # a beat, then falls apart into ordinary dust that drifts to the wells.
+  # The shape is picked at random per hit; a strong hit makes it bigger,
+  # brighter and denser.
+  - id: drive
+    on: other
+    threshold: 0.2
+    max: 8
+    when_full: replace
+    life: 2bars
+    formation:
+      shapes: [all]    # groups: cosmos, life, things, impossible, all; or single shapes
+      edge: 0.72       # share of specks on the outline (the rest a soft fill inside)
+      fuzz: 0.6        # a faint halo just past the outline (0 = a clean line)
+      hold: 3          # beats it takes to melt into dust
+      size: 0.6        # on screen, at full strength (1 = picture height)
+      count: 700       # specks at full strength (more than before: some go to the fill)
+      faint: 0.8       # 0 = full template brightness, 1 = invisible
+      off_centre: 0.5  # how far from the middle figures start
+      speed: 0.8       # scene units per second, away from the lens
+      scatter: 0.12    # how fast the specks drift apart while it melts
+      spread: 35       # degrees off straight ahead it may leave in
+      charge: 1        # each synth hit adds this x its strength...
+      leak: 0.5        # ...the store leaks this much per second...
+      release: 35      # ...and at this much one shape leaves (store empties)
+    make: emitter
+    template:
+      pos: [0, 0, 0]   # unused: figures start at the camera
+      rate: 0          # the figure is the only matter it makes
+      color: "#fff0d8"  # warm white: blends into the blue dust through grey, never mauve
+      size: 0.6
+      matter: dust
+      life: [4, 6]
+
+  # White holes: the far ends of black holes in other universes. Nothing
+  # goes in; everything those holes swallowed pours out here, so they give
+  # generously and forcefully, never a trickle. These are the smaller
+  # ones that turn up from time to time (failed experiments over there):
+  # frequent, generous bursts, but with a modest spike and reach, clearly
+  # smaller than the one huge white hole meant to open a song. They open
+  # readily: one opens on any stretch where the bright high end of the
+  # track is even a little up, holding a store of dust. It sprays that dust
+  # from the tip of its spike all the time (harder when the track is
+  # loud), and on every sudden high-pitched hit (hats, shimmer, bright
+  # transients) it throws a big puff on top. The hole wanders slowly on
+  # its own smooth path while it empties, its spike shrinking with its
+  # store, then closes. The wells drink what they spray: white holes give,
+  # black holes take.
+  - id: white-holes
+    # Black holes answer to the bass (taking); white holes to the bright
+    # high end of the mix (giving). A low trigger: a 2 s average of
+    # mix.band.high over 0.04 opens one (the signal is normalised per
+    # track, so most music sits near 0.05: almost any hats or air will do;
+    # was 0.15, which only the brightest stretches reached).
+    on: mix.band.high
+    threshold: 0.04
+    cooldown: 2bars               # a new one at most every 2 bars (was 3)...
+    max: 3                        # ...and never more than 3 at once (was 2)
+    min_gap: 1.6                  # keeps its room from the black holes (and the other white holes)
+    when_full: skip
+    life: 64bars                  # a cap only: the store runs out first
+    store: 20                     # seconds of emptying at drain 1
+    drain: { sum: [0.3, { from: mix.rms, scale: 2.5, clamp: [0, 1.2] }] }   # loud = empties faster
+    wander: 0.1                   # units per second along its path
+    reach: 1.3                    # how far it strays from where it opened
+    make: emitter
+    template:
+      # Sprays from the tip of its spike (z = the spike's height).
+      pos: [{ from: seed, range: [-3.8, 3.8] }, { from: seed2, range: [-1.2, 4.6] }, { mul: [{ from: store, curve: 0.7, range: [0, 0.7] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }]
+      matter: dust
+      # How hard it sprays = (steady spray + burst puffs), times: fades as
+      # the store empties (square root: it keeps going until near the end,
+      # then closes), and starts up over its first half second.
+      #  - steady spray: harder when the track is fuller (6000..20000 a second);
+      #  - burst puffs, "how sudden the highs are": the high band minus its
+      #    own half-second average, so only a high sound that jumps up counts
+      #    (a steady hiss or a long cymbal wash does not). Every jump snaps a
+      #    puff on (up to 40000 a second more) that dies away over a quarter
+      #    of a second (envelope); curve 1.5 keeps the small jumps quiet.
+      rate: { mul: [{ from: store, curve: 0.5 }, { from: age_s, range: [0, 0.5], clamp: [0, 1] }, { sum: [{ from: level, curve: 1.2, range: [6000, 20000] }, { sum: [{ from: mix.band.high }, { from: mix.band.high, smooth: 0.5, scale: -1 }], envelope: [0.0, 0.25], scale: 1.5, clamp: [0, 1], curve: 1.5, range: [0, 40000] }] }] }
+      spread: 360
+      speed: [0.5, 2.0]           # forceful: it shoots out (was 0.3..1.4)
+      life: [4.5, 6.5]            # short-lived (was 18..24): lots of it, but each grain fades soon, so it stays under the particle cap
+      # The mirror of a well: the grid rises into a sharp upward spike
+      # under it, growing as it opens (over 3 s) and sinking back as the
+      # store drains, and its lines are pushed outward (cells wider near
+      # the tip). No orb: the spray itself is the glow at the tip.
+      spike: { mul: [{ from: store, curve: 0.7, range: [0, 0.7] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }
+      push: { mul: [{ from: store, curve: 0.7, range: [0, 0.9] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }
+      # Nothing gets in: passing dust from the black holes curves round the
+      # spike (its inward motion turns sideways, same speed), while the
+      # hole's own spray (outward) streams out untouched.
+      deflect: { mul: [{ from: store, curve: 0.7, range: [0, 1.2] }, { from: age_s, scale: 0.333, clamp: [0, 1] }] }
+      deflect_radius: 0.45
+
+  # Vocals (rare): a slow swirl opens up, stirring the matter around it.
+  - id: voice-swirls
+    on: vocals
+    threshold: 0.2
+    max: 3
+    when_full: replace
+    life: 4bars
+    make: vortex
+    template:
+      pos: [{ from: seed, range: [-0.6, 0.6] }, { from: age, range: [2.0, -0.5] }, 0]
+      strength: { from: age, invert: true, range: [0, 1.2] }
+      radius: 0.6
+
+fields:
+  # No flow noise on the particles: matter is moved by the fluid alone (the
+  # noise pushes matter off the sheet, which bunched it into lanes).
+  flow: { scale: 2.0, speed: 0.1, strength: 0 }
+  drag: 0.3
+
+lattice:
+  spacing: 0.12
+  color: "#4a78d0"
+  intensity: { sum: [{ from: level, range: [0.2, 0.5] }, { hits: drums, envelope: [0.005, 0.15], range: [0, 0.4] }] }   # flashes on drum hits
+  # Slides one line towards the ship per beat, so the grid seems endless.
+  # The grid is the grid: it stays put; scrolls one line per beat
+  # towards the ship, so the cruising speed follows the tempo.
+  pos: [0, 0, 0]
+  scroll: [0, -1]
+  size: [30, 40]                 # reaches the top edge in landscape AND portrait (portrait sees ~17 units ahead)
+  # Far away the lines crowd together on screen and add up to a bright
+  # band; fade each line as its gap to the next shrinks below this
+  # (a fraction of the screen height), so the grid dissolves into the dark.
+  thin: 0.009
+  # Judge the fade by the cell, not the line: the lines towards the
+  # horizon fade where the lines across do, so far squares fade as one.
+  thin_even: true
+  # Every black hole gets a solid black core at the bottom of its funnel
+  # (radius = this share of the funnel's depth, so it grows with the hole,
+  # the finale's supermassive one included): grid, funnel lines, dust and
+  # white-hole spikes inside or behind it are hidden from every angle;
+  # a thin warm photon ring marks its edge.
+  # ring off (at 0.35 it read as a flat grey circle); instead a feeding hole's
+  # edge glows amber-gold, brighter where its swirl comes towards us, as bright
+  # as it is swallowing (a starving hole stays black); funnel lines fade into it.
+  core: { size: 0.4, ring: 0, glow: 0.8, lopsided: 0.5, width: 0.15, fade_grid: 0.3 }
+  # Colour near the holes, from the particles' own palette: down a black
+  # hole's funnel the lines warm towards the disc dust's amber (redshift),
+  # up a white hole's spike they cool to the flash's icy white (blueshift).
+  hole_tint: 0.75
+  well_color: "#ffb070"
+  spike_color: "#e8f0ff"
+  wave:
+    amplitude: { from: level, range: [0, 0.03] }
+    speed: { from: level, range: [0.2, 0.6] }   # a very slow ripple
+    wavelength: 8
+  wells: 2.5                     # keep equal to fluid.dent. How deep the dents are: 2.5 x strength x radius, at most 0.9 x radius (was 1.5: now most holes reach the full depth)
+  # The holes squeeze spacetime: round every well the grid's own lines are
+  # pulled in towards the core (bunched up, so the grid looks finer there);
+  # while a hole feeds it tightens and the lines slide in, once it stops it
+  # slowly lets go. A hungry (deep) well squeezes harder than a quiet one.
+  # (`wide` instead: cells split in waves that travel out over the whole
+  # grid, then all of it relaxes back.) Each fed well also slowly sends faint dust
+  # grains back out, so matter circulates.
+  feed:
+    rate: 2.0           # fed per second per unit of pull (1 = halves, 2 = quarters)
+    radius: 1.2         # widest reach of the finer mesh
+    spread: 0.25        # units per second it spreads outward
+    fade: 6             # seconds to fade back once feeding stops
+    bright: 0.8         # fresh lines glow this much extra (with wide: the travelling front's edge)
+    radiate: 400        # most grains per second a hole sends back out...
+    give_back: 0.1      # ...but only this share of the matter it has actually swallowed (none before)
+    matter: dust
+    wide: 0             # 0.6 = the division travels out from feeding wells over the whole grid in waves (off: inflow instead)
+    inflow: 0.6         # how hard holes squeeze the grid: 4 x 0.6 = 2.4 halvings at a hungry hole's core (cells ~1/5 as wide)
+    letgo: 8            # seconds a hole takes to let the grid go once it stops feeding
+    relax: 20           # seconds the whole grid takes to relax back to normal (all of it at once)
+
+palette:
+  default: ["#02040a", "#1a3a6a", "#d0e4ff"]
+
+render:
+  # Fades to black as the ship falls in (finale 0.7 -> 0.85): black by the
+  # time the camera crosses the rim, so nothing shows from inside the hole.
+  # And the mirror at the start: very bright while we are inside the big
+  # bang (the screen starts white), fading to normal as we are spat out.
+  exposure: { mul: [{ from: mix.rms, smooth: 0.3, range: [0.8, 1.3] }, { from: finale, range: [5.67, -1.0], clamp: [0, 1] }, { from: opening, curve: 1.5, range: [1, 6] }] }
+  bloom: { intensity: 0.8, threshold: 1.0 }
+
+post:
+  vignette: 0.35
+  grain: 0.04

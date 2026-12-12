@@ -19,6 +19,10 @@ use super::parse_value::{parse_hex, parse_period};
 // Structural edits (add / copy / remove a whole thing) live in lists.rs.
 mod lists;
 pub use lists::{ListEdit, save_scene_text};
+// Reset to the scene's original, as text.
+mod restore;
+pub use restore::restore_text;
+pub(crate) use restore::split_item;
 
 /// A new value, ready to be written as YAML text.
 #[derive(Debug, Clone, PartialEq)]
@@ -244,6 +248,7 @@ pub fn source_name(s: &Source) -> Option<String> {
         Source::SectionIndex => "section.index".into(),
         Source::SectionLast => "section.last".into(),
         Source::SongProgress => "song.progress".into(),
+        Source::Tempo => "tempo".into(),
         Source::Section => "section".into(),
         Source::Velocity => "velocity".into(),
         Source::Orientation => "orientation".into(),
@@ -457,6 +462,26 @@ fn terrain_y(t: &Terrain, values: &HashMap<String, Y>, path: &str) -> Option<Y> 
     }
 }
 
+/// `container:` as a whole block: every bindable key, then the choices
+/// (colours only when set; empty = from the palette).
+fn container_y(c: &Container, values: &HashMap<String, Y>) -> Y {
+    let mut keys: Vec<(String, Y)> =
+        Container::VALUES.iter().filter_map(|k| Some((k.to_string(), values.get(&format!("container.{k}"))?.clone()))).collect();
+    keys.push(("wrap".into(), Y::Str(c.wrap.name().into())));
+    keys.push(("presence".into(), Y::Str(c.presence.name().into())));
+    keys.push(("rainbow".into(), Y::Bool(c.rainbow)));
+    if !c.colors.is_empty() {
+        keys.push(("colors".into(), Y::Seq(c.colors.iter().map(hex).collect())));
+    }
+    Y::Map(keys)
+}
+
+/// Top-level blocks that are added whole when a key of theirs is saved
+/// into a file that has none yet.
+fn top_block(path: &str) -> Option<&'static str> {
+    ["world", "container"].into_iter().find(|t| path.starts_with(&format!("{t}.")))
+}
+
 /// The new YAML for an edited field, looked up by its index path.
 fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y> {
     if let Some(y) = values.get(path) {
@@ -468,9 +493,42 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
         "camera.up" => Y::Seq(scene.camera.up.iter().map(|&x| Y::Num(x)).collect()),
         "depth.size_attenuation" => Y::Bool(scene.depth.size_attenuation),
         "depth.fog_color" => hex(&scene.depth.fog_color),
+        // The whole `world:` block, written when the file has none yet.
+        "world" => Y::Map(["bend", "bend_radius", "bend_angle"].iter().filter_map(|k| Some((k.to_string(), values.get(&format!("world.{k}"))?.clone()))).collect()),
+        // The whole `container:` block, written when the file has none yet
+        // (or the card has just turned the haze on).
+        "container" => container_y(&scene.container, values),
+        "container.wrap" => Y::Str(scene.container.wrap.name().into()),
+        "container.presence" => Y::Str(scene.container.presence.name().into()),
+        "container.rainbow" => Y::Bool(scene.container.rainbow),
+        "container.colors" => Y::Seq(scene.container.colors.iter().map(hex).collect()),
         "render.background" => hex(&scene.render.background),
         "lattice.color" => hex(&scene.lattice.as_ref()?.color),
+        "lattice.core" => {
+            let l = scene.lattice.as_ref()?;
+            let mut m = vec![("size".to_string(), Y::Num(l.core_size)), ("ring".to_string(), Y::Num(l.core_ring))];
+            // The glow keys only once used (older scenes save as before).
+            if l.core_glow > 0.0 {
+                m.push(("glow".to_string(), Y::Num(l.core_glow)));
+                m.push(("lopsided".to_string(), Y::Num(l.core_lopsided)));
+                m.push(("width".to_string(), Y::Num(l.core_width)));
+            }
+            if l.core_fade_grid > 0.0 {
+                m.push(("fade_grid".to_string(), Y::Num(l.core_fade_grid)));
+            }
+            Y::Map(m)
+        }
+        "lattice.thin_even" => Y::Bool(scene.lattice.as_ref()?.thin_even),
+        "lattice.hole_tint" => Y::Num(scene.lattice.as_ref()?.hole_tint),
+        "lattice.well_color" => hex(&scene.lattice.as_ref()?.well_color),
+        "lattice.spike_color" => hex(&scene.lattice.as_ref()?.spike_color),
         _ if path.starts_with("camera.moves") => moves_y(scene.camera.moves.as_ref()?, path)?,
+        "lattice.feed.wide" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.wide),
+        "lattice.feed.relax" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.relax),
+        "lattice.feed.inflow" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.inflow),
+        "lattice.feed.letgo" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.letgo),
+        "lattice.feed.radiate" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.radiate),
+        "lattice.feed.give_back" => Y::Num(scene.lattice.as_ref()?.feed.as_ref()?.give_back),
         _ if path.starts_with("lattice.terrain") => terrain_y(scene.lattice.as_ref()?.terrain.as_ref()?, values, path)?,
         _ if path.starts_with("palette.") => {
             let (name, i, _) = split_entity(path.strip_prefix("palette.")?)?;
@@ -488,7 +546,7 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
                 ("sinks", "body.shape") => body(&scene.sinks.get(i)?.body)?,
                 ("vortices", "body.shape") => body(&scene.vortices.get(i)?.body)?,
                 ("spawners", "on") => Y::Str(match &scene.spawners.get(i)?.on {
-                    SpawnOn::Voice(v) => v.clone(),
+                    SpawnOn::Voice(v) | SpawnOn::Signal(v) => v.clone(),
                     SpawnOn::Beat => "beat".into(),
                     SpawnOn::Bar => "bar".into(),
                     SpawnOn::Section => "section".into(),
@@ -498,6 +556,28 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
                 ("spawners", "cooldown") => period_y(&scene.spawners.get(i)?.cooldown?),
                 ("spawners", "life") => period_y(&scene.spawners.get(i)?.life),
                 ("spawners", "lead") => period_y(&scene.spawners.get(i)?.lead),
+                ("spawners", "store") => Y::Num(scene.spawners.get(i)?.store),
+                ("spawners", "wander") => Y::Num(scene.spawners.get(i)?.wander),
+                ("spawners", "reach") => Y::Num(scene.spawners.get(i)?.reach),
+                ("spawners", "fade_out") => Y::Num(scene.spawners.get(i)?.fade_out),
+                ("spawners", "ringdown") => Y::Num(scene.spawners.get(i)?.ringdown),
+                ("spawners", "ring_freq") => Y::Num(scene.spawners.get(i)?.ring_freq),
+                ("spawners", "swallow") => Y::Num(scene.spawners.get(i)?.swallow),
+                ("spawners", "min_gap") => Y::Num(scene.spawners.get(i)?.min_gap),
+                ("spawners", "formation.shapes") => Y::Seq(scene.spawners.get(i)?.formation.as_ref()?.shapes.iter().map(|s| Y::Str(s.clone())).collect()),
+                ("spawners", "formation.edge") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.edge),
+                ("spawners", "formation.fuzz") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.fuzz),
+                ("spawners", "formation.hold") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.hold),
+                ("spawners", "formation.size") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.size),
+                ("spawners", "formation.count") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.count),
+                ("spawners", "formation.faint") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.faint),
+                ("spawners", "formation.off_centre") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.off_centre),
+                ("spawners", "formation.speed") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.speed),
+                ("spawners", "formation.scatter") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.scatter),
+                ("spawners", "formation.charge") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.charge),
+                ("spawners", "formation.leak") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.leak),
+                ("spawners", "formation.release") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.release),
+                ("spawners", "formation.spread") => Y::Num(scene.spawners.get(i)?.formation.as_ref()?.spread),
                 _ => return None,
             }
         }
@@ -549,6 +629,22 @@ pub fn save_edits<'a>(text: &str, scene: &Scene, edits: impl Iterator<Item = &'a
                     }
                 }
                 None if in_new_block(&e.yaml_path) => {}
+                // A `world:` key in a file with no `world:` block: add the block.
+                // (Likewise a `container:` key with no `container:` block.)
+                None if top_block(&e.yaml_path).is_some_and(|t| find(&root, t).is_none()) => {
+                    let top = top_block(&e.yaml_path).unwrap_or("world");
+                    // Still at the defaults: nothing to write.
+                    let before = original.get_or_insert_with(|| super::parse::parse_scene(text, "scene.yaml").ok().map(|(s, _)| value_map(&s)));
+                    let unchanged = before.as_ref().is_some_and(|m| m.get(&e.yaml_path) == values.get(&e.yaml_path));
+                    if unchanged {
+                        continue;
+                    }
+                    if let Some((at, new_line, key)) = insert_missing(&root, &chars, &values, scene, top)
+                        && inserted.insert(key.clone())
+                    {
+                        patches.push((at, at, new_line, key));
+                    }
+                }
                 None => skipped.push(format!("{}: not written in the file (uses its default) - add it by hand", e.yaml_path)),
             },
         }
@@ -629,6 +725,10 @@ fn insert_missing(root: &SNode, chars: &[char], values: &HashMap<String, Y>, sce
 /// save that produced broken YAML must never reach the disk.
 pub fn write_checked(path: &Path, text: &str) -> Result<(), String> {
     let name = path.file_name().map_or("scene.yaml".into(), |n| n.to_string_lossy().to_string());
+    // The pristine copy Reset goes back to is never written by saving.
+    if crate::scene_file::reset::is_original(path) {
+        return Err(format!("{name} is the scene's original (what Reset goes back to); it is never saved over"));
+    }
     super::parse::parse_scene(text, &name).map_err(|e| format!("not saved - the result would not load:\n{e}"))?;
     // Same directory, so the rename can't cross disks (that would not be atomic).
     let tmp = path.with_file_name(format!(".{name}.saving"));

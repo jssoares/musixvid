@@ -131,6 +131,7 @@ The scene's camera is only the starting point: you can fly it yourself, like a V
 | right-drag, arrow keys | pan |
 | middle-drag, Shift + right-drag | orbit around the current target |
 | `Home`, double-click on empty space | give the camera back to the scene (eases back over ~1 s) |
+| timeline strip (bottom of the window) | click or drag to jump in the track; Play/Pause plays/pauses; shows song sections (repeated labels share a tint), faint bar ticks, a loudness line and faint event marks (amber = drive releases, blue = wells; the Marks button hides them). Hidden with the rest of the UI by TAB; never in --snapshot/--video |
 
 While you steer, your camera wins and `camera.follow` has no effect; a small "manual camera"
 hint shows in the bottom-right corner (hidden with the rest of the UI by TAB). Left click stays
@@ -165,6 +166,26 @@ Beat and Bar. Saving writes the binding in flow style on the field's one line (c
 a field the file left out is added as a new line in its block. A binding the cards didn't
 make shows as "custom" and is edited in the Advanced inspector.
 
+**Reset** (back to how this scene came). Every card has a **Reset** button next to *Close*, and
+the toolbar has **Reset all**. A reset is like any card change: you see it at once, and **Save**
+writes it (the restored part is put back exactly as the original wrote it, comments included).
+Particles, held matter and live wells keep going; only settings go back.
+
+| card | its Reset puts back |
+|---|---|
+| Scene | `render`, `post`, `palette`, and the grid brightness (`lattice.intensity`) |
+| Camera | `camera` (position, aim, lens, up, camera moves) |
+| Grid | `lattice` (all of it, the Land's mountains included) |
+| Land | `lattice.terrain` |
+| a well / emitter / swirl / spawner | that one thing (by id); one added later has no original |
+| Reset all | the whole file |
+
+"How this scene came" is `scene.original.yaml` next to `scene.yaml`: the first Save from the
+cards copies `scene.yaml` there before writing, and nothing ever writes it again (until then,
+`scene.yaml` itself is the original). It is never loaded as a scene, and git ignores it. To make
+your current look the new starting point, delete `scene.original.yaml`. (The mapping lives in
+`engine/src/cards/reset.rs`.)
+
 ### Sources
 
 | source | meaning |
@@ -181,7 +202,7 @@ make shows as "custom" and is edited in the Advanced inspector.
 | `section` | the current section label, only useful with `map` |
 | `orientation` | `portrait` or `landscape` (square counts as landscape), only useful with `map` |
 | `aspect` | output width / height (1.78 for 16:9, 0.5625 for 9:16) |
-| `age` / `age_s` / `arrival` / `to_event` / `strength` / `seed` / `seed2` | per-instance values, **only inside `spawners[].template`** (see [Spawners](#spawners)); elsewhere they are an error |
+| `age` / `age_s` / `arrival` / `to_event` / `strength` / `seed` / `seed2` / `store` | per-instance values, **only inside `spawners[].template`** (see [Spawners](#spawners)); elsewhere they are an error |
 | `from: focus.x` / `focus.y` / `focus.z` | where the action is: the weighted average of all entity positions, fixed and spawned. Weights: sinks and vortices by \|strength\|, emitters by rate / 500 plus recent bursts (count / 100, fading with a 0.6 s half-life), bodies by intensity; the origin always counts a little (0.05), so an empty scene focuses on 0,0,0 |
 | `from: focus.spread` | weighted radius (scene units) of the action around that centre |
 | `from: focus.activity` | 0..1, how much is happening overall: total weight over its recent peak (the peak relaxes over ~20 s), smoothed over 0.4 s |
@@ -301,6 +322,19 @@ emitters:
     weight: 1.0                           # mass each particle adds to a sink holding it (default 1; read at spawn, 0..255)
     pull: 0.8                             # also pulls like a well of this strength (default 0 = none; negative pushes)
     pull_radius: 0.4                      # how far that pull reaches (default 0.4)
+    bump: 0.0                             # a gentle round hill in the grid under it, this high (default 0 = none; at most 4 drawn; for white holes)
+    spike: 0.0                            # white hole: the grid rises into a sharp upward spike under it, this high (the mirror of a well's dent:
+                                          # height (1 - r/base)^3, base = 0.35 + 0.6 x height; default 0 = none; at most 4 with `push`).
+                                          # Matter lying in the dents (`fluid.dent`) rides up it and slides down its slopes, outward
+    push: 0.0                             # white hole: how hard it pushes the grid lines outward, 0..1 (the reverse of `inflow`'s squeeze:
+                                          # cells near the tip up to 2.3x wider, eased off to nothing at 1.3 x the spike's base; never folds).
+                                          # Emitters with `bump`, `spike` or `push` are left out of `focus.*` (the camera follows the wells)
+    deflect: 0.0                          # white hole: steers passing matter round it like water round a post (default 0 = none; Emitter
+                                          # card "How strongly white holes deflect passing matter", 0..2). The part of a particle's motion
+                                          # heading into the hole turns sideways, same speed (share = deflect x exp(-(r/deflect_radius)^2),
+                                          # capped at 1), and the fluid's flow turns the same way; outward motion (its own spray) is untouched.
+                                          # Not a push: nothing is flung away. Only in x-y (the grid plane); the grid itself is not changed. At most 4.
+    deflect_radius: 0.3                   # how far the deflection reaches ("How far the deflection reaches"; gone by about 2x this)
     grounded: false                       # true: wells, swirls and the wind leave its particles alone, only
                                           # `fields` gravity + drag move them (things painted on the land:
                                           # rivers, moss). Card: "Stays on the land".
@@ -359,7 +393,8 @@ All three are opt-in per sink and also work in `spawners[].template`.
   so authored motion (e.g. spawned wells gliding down their lanes) still works. It starts
   from zero when a spawned well appears and after a backwards seek.
 - **`merge: true`**: event horizons never overlap. The horizon is the visible rim, i.e. the
-  `body` size (a sink without a body has no horizon and never merges). When two rims touch
+  `body` size (a sink without a body has no horizon and never merges, unless its spawner
+  has `swallow`: then its dark core is the horizon, see "Black holes swallowing smaller ones"). When two rims touch
   and either well has `merge`:
   - a **spawned** well is swallowed: the bigger rim (then the larger mass) survives and takes
     the smaller one's held particles and mass (summed); the swallowed instance ends early. An
@@ -377,6 +412,42 @@ All three are opt-in per sink and also work in `spawners[].template`.
   of caught particles that become antiparticles: inverted hue, spinning the other way. On
   `release` disc particles spiral outward with their orbital speed; on a merge they glide
   over to the survivor's disc. They still leave after `hold` seconds.
+
+### Galaxies round black holes (`fluid.keep_swirl`, `fluid.arms`)
+
+Stylised, no N-body physics; all keys sit in the `fluid:` block, default off (0), and act on
+the free particles round every well with a positive `strength` (an `absorb` disc is separate,
+see `disc` above):
+
+```yaml
+fluid:
+  keep_swirl: 0.7     # "How much matter keeps swirling round a black hole" (0..1)
+  swirl_size: 2.5     # "How wide a black hole's swirling disc is": radius = this x well radius x sqrt(strength)
+  arms: 2             # "How many spiral arms" (0 = off, rounded, up to 8)
+  arm_strength: 0.12  # "How strong the spiral arms are" (units per second of herding)
+  arm_wind: 2.5       # "How tightly the arms wind" (0 = straight spokes)
+  arm_speed: 1.5      # "How fast the arms turn (turns per minute)"
+```
+
+- **`keep_swirl`**: inside the disc (a soft circle of radius `swirl_size` x radius x
+  sqrt(strength), so strong wells get big discs and weak ones almost none) particles lose
+  this share of their inward motion, measured from the moving well, and keep their sideways
+  speed: matter circles in a flat disc and spirals in slowly instead of falling straight in.
+- **`arms`**: a log-spiral pattern, `cos(arms x (angle - pattern) + arm_wind x ln(r / disc))`,
+  turning at `arm_speed` (keep it a plain number: the pattern angle is speed x time, so
+  seeking stays exact). Matter in the disc is nudged towards the nearest crest at up to
+  `arm_strength` units per second (scaled by the well's strength, capped at 1.5, and faded
+  out at the very centre), so it bunches into trailing arms (for wells that spin
+  counter-clockwise, i.e. positive `fluid.spin`). Small values (0.05-0.2) keep it calm.
+
+### Room between holes (`spawners[].min_gap`)
+
+`min_gap` (scene units, default 0 = off) on a spawner: a new instance is not made when it
+would appear closer than this to a live instance of any spawner that also has a `min_gap`
+(e.g. black-hole wells and white holes keep apart; card: "How much room holes keep between
+them"). The distance is from where the new one appears (its template `pos` plus `wander`) to
+where the others are now (plus their drift). A skipped trigger does not start the
+`cooldown`. The timeline's birth marks ignore the gap.
 
 Emitter `direction` accepts `{ towards: <entity|point> }`, an angle (in the z = 0 plane), or a vector `[x, y, z]`.
 
@@ -406,7 +477,7 @@ appear with the music rather than on a loop.
 ```yaml
 spawners:
   - id: bass-wells
-    on: bass            # a voice's events (like `hits:`), or `beat`, `bar`, `section`
+    on: bass            # a voice's events (like `hits:`), or `beat`, `bar`, `section`, or a signal (below)
     threshold: 0.3      # ignore events weaker than this (strength 0..1; default 0)
     cooldown: 1beat     # min time between spawns (period syntax; default none)
     max: 4              # most alive at once (1..32, default 4)
@@ -432,6 +503,7 @@ Inside a template, besides every normal source and operator:
 | `strength` | strength of the event that spawned it, frozen at spawn (`beat`/`bar`/`section` events have strength 1) |
 | `seed`, `seed2` | two independent random numbers 0..1, fixed per instance |
 | `mass` | a spawned sink's held weight / `absorb_scale` (see [Mass](#mass-weight-mass-absorb_scale-hold)) |
+| `store` | share of the spawner's `store` still held, 1 full .. 0 empty (1 without a store; see [White holes](#white-holes-store-drain-wander-reach)) |
 
 ### Arriving on the hit (`lead`)
 
@@ -489,6 +561,182 @@ Behaviour:
   instances.
 - The inspector does not show or save spawners yet; edit them in the YAML.
 
+### White holes (`store`, `drain`, `wander`, `reach`)
+
+The time-reverse of a well: a spawner whose instances hold a **store** of matter,
+empty it, then close. All four keys are optional and off by default (0), and work
+with any `make`, though they are meant for emitters. "+ Add > White hole" makes one.
+
+```yaml
+  - id: white-holes
+    on: other
+    cooldown: 4bars
+    max: 3
+    life: 64bars                 # a cap only: the store runs out first
+    store: 14                    # how much it holds: seconds of emptying at drain 1 (0 = off)
+    drain: { sum: [0.3, { from: mix.rms, scale: 2.5 }] }   # how fast it empties, per second (default 1)
+    wander: 0.1                  # how fast it wanders (scene units per second; 0 = stays put)
+    reach: 1.3                   # how far it strays from its `pos` (scene units)
+    make: emitter
+    template:
+      pos: [{ from: seed, range: [-3.8, 3.8] }, { from: seed2, range: [-1.2, 4.6] }, { from: store, curve: 0.7, range: [0, 0.7] }]   # z: spray from the spike's tip
+      rate: { mul: [{ from: store, curve: 0.5 }, { from: level, range: [6000, 20000] }] }
+      spike: { from: store, curve: 0.7, range: [0, 0.7] }
+      push: { from: store, curve: 0.7, range: [0, 0.9] }
+```
+
+- `from: store` (template only): the share still held, 1 full .. 0 empty (always 1
+  without a `store`). Tie the rate, `spike` and `push` to it so the hole
+  sinks back and stops pushing as it empties, with no pop.
+- The instance retires once the store is empty (or at the end of `life`, whichever
+  comes first), which frees its place under `max`.
+- `drain` follows the same rules as `accumulate` (worked out once from the
+  analysis, so seeking gives the same result): only analysis-known inputs
+  (`mix.rms`, `hits`, `lfo`, ...), not scene `signals`.
+- `wander`/`reach`: each instance follows its own smooth, never-repeating path
+  (three slow sines per axis from its seed), starting at its `pos`. Also works on
+  spawned wells and swirls.
+- On the spawner card: "How much matter it holds", "How fast it wanders",
+  "How far it wanders"; the emitter's hill is "Hill in the grid under it".
+
+### Spawning from a signal (`on: mix.band.high`)
+
+`on:` may also name an analysis signal (any dotted name, e.g. `mix.band.high`,
+`vocals.rms`). The signal is averaged over the last 2 s and checked every 0.1 s;
+while that average is at or above `threshold`, the spawner may fire (strength 1),
+paced by `cooldown` and `max` as usual. So it follows passages, not single hits:
+nothing opens while the signal stays low. Computed from the analysis up front, so
+seeks, `--snapshot` and `--video` agree. Spawners only (not `steps`).
+
+```yaml
+  - id: white-holes
+    on: mix.band.high   # the bright high end of the mix
+    threshold: 0.12     # signals are normalised per track: most music sits low
+    cooldown: 3bars
+    max: 3
+```
+
+On a white-hole spawner (one with a `store`) the card's picker reads "What music
+opens a white hole": the high end of the mix, a voice (vocals, drums, other...),
+or "Bar (a timer)". `MUSIXVID_LOG_BIRTHS=1` prints every spawner's spawn times at load.
+
+### Black holes swallowing smaller ones (`swallow`)
+
+Spawned wells with `merge: true` normally merge only where their `body` rims
+touch, and vanish at once. With `swallow` (seconds, default 0 = off) on the
+spawner, black holes swallow smaller ones they touch, smoothly:
+
+```yaml
+spawners:
+  - id: wells
+    swallow: 1.5     # seconds a swallow takes (card: "How long a black hole takes to swallow a smaller one it touches")
+    make: sink
+    template: { merge: true, attract: 0.001, ... }
+```
+
+- Horizon: a well without a body uses its visible dark core (`lattice.core`:
+  `core.size` x clamp(`lattice.wells` x strength, 0, 0.9) x radius) as its rim.
+  When rims touch, the bigger rim survives (as for `merge`).
+- The swallowed hole is drawn from its own path into the survivor's centre
+  over `swallow` seconds (smoothstep), its pull (funnel, core, squeeze)
+  falling to nothing and its reach to 30 %; then it is gone and its matter and
+  mass are handed over. It takes no further part in pulls or merges.
+- A spawned survivor grows over the same time by the swallowed hole's pull
+  (added) and reach (areas added: sqrt(r1^2 + r2^2)), and rings like a struck
+  bell: pull x (1 + 0.6 w), reach x (1 + 0.25 w), w = `ringdown` x sin(2 pi
+  `ring_freq` t) x exp(-1.5 t / `swallow`) (`ringdown` 0: a gentle 0.3 at 1 /s).
+  An authored survivor does not grow this way (its `mass` still does).
+- Merge times are printed with `MUSIXVID_LOG_SWALLOW=1`.
+
+### Black holes dying away (`fade_out`, `ringdown`, `ring_freq`)
+
+Spawned wells (`make: sink`) normally vanish when their `life` ends. With
+`fade_out` they linger that many extra seconds and die away instead:
+
+```yaml
+spawners:
+  - id: wells
+    life: 9bars
+    fade_out: 5      # seconds it takes to die away (0 = off: it just ends)
+    ringdown: 0.45   # how much it wobbles as it dies (0..1)
+    ring_freq: 0.9   # wobbles per second
+    make: sink
+```
+
+- Its pull (so the funnel's depth, the `lattice.core` ball and its photon
+  ring) falls smoothly to nothing (flat at both ends); its reach shrinks to
+  70%. The `lattice.feed` squeeze (`inflow`/`letgo`) and the grains it sends
+  back out (`radiate`) follow it down, so nothing springs back when it is gone.
+- `ringdown`: decaying wobbles of size and depth on the way down, starting
+  from zero; scaled by the hole's strength (pull 1 or more = full wobble), so
+  strong holes are bouncier and weak ones just fade.
+- A pure function of the playhead (seek-safe). A dying hole still counts
+  towards `max`. Don't also ease the template's `strength` out with `age`.
+- On the spawner card: "How long a black hole takes to die away", "How much
+  it wobbles as it dies", "How fast it wobbles".
+
+### Formations (`formation:`)
+
+An emitter spawner with a `formation:` block throws out a faint figure of
+particles on each event: an improbable shape, picked at random per hit. The
+figure starts just in front of the camera lens (a little off the middle, big
+on screen), flies away and gently down (straight ahead, or in a seeded
+direction within `spread` degrees of it), and over `hold` beats melts into
+ordinary matter: each speck drifts off along its own direction, ever faster,
+so the shape is soft from the start and diffuses with no moment of breaking.
+While held it has its own (template) colour, turning into its matter's look
+as it melts, and it gets no doppler shift (a blue grain half-turned amber
+reads mauve). Off when absent.
+
+With `charge` above 0 the drive builds up instead of firing on every hit:
+each hit at or above `threshold` adds `charge` x its strength to a store,
+the store leaks `leak` per second, and when it reaches `release` one shape
+leaves (sized and brightened by how far the store overshot) and the store
+empties. Worked out from the event list, so live, `--snapshot` and `--video`
+release at the same times. `MUSIXVID_RELEASES=1` prints the release times.
+
+```yaml
+spawners:
+  - id: drive
+    on: other
+    threshold: 0.2
+    max: 8
+    life: 2bars
+    formation:
+      shapes: [mobius, trefoil, penrose, klein, impossible_cube, key, chair, teacup]   # default: all
+      hold: 1          # beats it holds together (default 1)
+      size: 0.5        # on screen at full strength, 1 = picture height (default 0.5)
+      count: 800       # particles at full strength (default 800)
+      faint: 0.6       # 0 = the template's full brightness .. 1 = invisible (default 0.6)
+      off_centre: 0.5  # how far from the middle it starts, 0 centre .. 1 edge (default 0.5)
+      speed: 1.0       # forward speed, scene units per second (default 1)
+      scatter: 0.08    # how fast specks drift apart while it melts (default 0.08)
+      spread: 0        # cone half-angle (degrees, up to 80) of flight directions (default 0)
+      charge: 0        # build-up per hit x strength; 0 = every hit throws a shape (default 0)
+      leak: 0.1        # build-up lost per second (default 0.1)
+      release: 3       # build-up that releases one shape (default 3)
+    make: emitter
+    template:
+      pos: [0, 0, 0]   # unused
+      rate: 0          # the figure is all the matter it makes
+      matter: dust     # its particles' look, colour, size, life, weight come from here
+```
+
+- The hit's strength sets the size (60-100 %), the count (35-100 %) and the
+  brightness (40-100 %). Everything is seeded by the hit, so `--snapshot` and
+  `--video` renders show the same figures every time.
+- The CPU writes the figure straight into the particle buffer (with a slight
+  per-speck blur); a held particle ignores every force but its own drift.
+- Needs `make: emitter`. Only the template's colour, size, life, shape,
+  weight, `grounded` and `matter` are used.
+- On the spawner card: "How long a shape holds together (beats)", "How big
+  shapes are on screen", "How many specks make a shape", "How faint the shapes
+  are", "How far off-centre shapes leave", "How fast shapes fly away", "How fast
+  shapes melt into dust", "How much each synth hit builds up (0 = every hit
+  makes a shape)", "How much synth builds up before the drive releases a
+  shape", "How fast the build-up leaks away (per second)", "How widely shapes
+  scatter in direction (degrees)". Saved on Save; Reset restores the spawner.
+
 ## Fields (global motion)
 
 ```yaml
@@ -535,6 +783,62 @@ depth:
 The cards and inspector show a mixed colour as "a mix of two colours" (edit the colours in
 the file; the inspector still edits `by`).
 
+### Matter shading (`fluid:` keys, colour and brightness only)
+
+All default off, so scenes without them look exactly as before. Plain numbers or bindings.
+Scene card (shown when the scene has a `fluid:`), saved on Save, reset with the Scene card.
+
+| key | default | what it does | card label |
+|---|---|---|---|
+| `doppler` | 0 (off) | 0..1. Matter coming towards the camera (measured against the drifting flow) turns icy blue-white (`#e8f0ff`) and a little brighter; going away, red-orange (`#ff9050`) and dimmer. Deep in a well's dent it reddens and fades more (gravitational redshift); up a white hole's spike it cools a little. Hue shifts keep brightness (no violet in between). | *How much the dust's colour follows its motion* |
+| `doppler_speed` | 1 | speed (units/s) that gives the full shift | *How fast it must move for the full colour change* |
+| `horizon_fade` | 0 (off) | 0..1: how much matter fades between `horizon_start` and `horizon_end` (distance from the camera, default 5 and 12) | *How much far-away dust fades out*, *How far away the fade starts*, *How far away the fade is complete* |
+| `glow_cap` | 0 (off) | 0..1: a soft knee on piled-up matter (each grain dimmed by how crowded it is; the soft mass by its brightness), so dense clumps stop glowing like orbs. Higher = a lower, harder knee. | *How much bright clumps of dust are held back* |
+
+### The world's shape (`world:`)
+
+The whole world can be drawn on a very big, very gentle saddle: flat up close, the bend
+showing only at scale, towards the horizon. Height is offset by
+`bend * (a^2 - b^2) / (2 * bend_radius)`, where (a, b) is a point's offset from the camera's
+ground position along / across the `bend_angle` axis: up (towards the camera side, +z) along
+it, down across it. Centred on the camera, it looks the same wherever the camera travels.
+It applies to everything drawn in the world (grid lines, wells and spikes, matter, particles,
+bodies) at the final drawing step only: the simulation and all motion stay flat. Default off.
+Plain numbers or bindings; Scene card, saved on Save, reset with the Scene card.
+
+| key | default | what it does | card label |
+|---|---|---|---|
+| `bend` | 0 (flat) | 0..1: how much of the curvature of `bend_radius` is used | *How much the world bends* |
+| `bend_radius` | 100 | radius of curvature in scene units: bigger is gentler | *How big the bend is (bigger is gentler)* |
+| `bend_angle` | 0 | the axis that bends up, in degrees from +y (ahead), turning towards +x. A fixed world direction, so the saddle does not swing round when the camera turns. | *Which way the world bends up (degrees from ahead)* |
+
+### Background haze (`container:`)
+
+A soft, dark haze behind everything, so the world feels held inside
+something instead of floating in a void. It is computed per pixel from the
+viewing direction (fbm noise, no sprites) and drawn first. Off unless
+`strength` > 0 (scenes without it render exactly as before). On the
+"Background haze" card (toolbar 🌫 Haze). Every number can follow the music.
+
+```yaml
+container:
+  strength: { from: level, range: [0.04, 0.12] }  # brightness at full presence (keep it small)
+  tones: 2               # how many tones (swirls) wrap round the camera (1-8)
+  colors: ["#4a78d0", "#6a4a30"]  # optional; default: the palette from mid to highlight
+  rainbow: false         # true: every hue wraps continuously round the camera
+  wrap: horizon          # horizon | above_below (light above, S-shaped border) | sphere (spirals to two poles)
+  scale: 1.0             # pattern size: bigger = more, smaller swirls
+  drift: 0.3             # turns per minute (integrated: a music-driven speed never jumps)
+  softness: 0.6          # how fuzzy the borders between tones are, 0..1
+  grid_fade: 0.0         # how much the far grid fades into the haze, 0..1
+  presence: always       # always | build (0.04 at the start -> 1 at the end of the song) | flash (only `flash`)
+  flash: 0               # presence added on top, e.g. { from: bass, curve: 3, range: [0, 0.5] }
+```
+
+With two tones and `horizon` it is a faint allusion to a yin-yang seen
+edge-on from inside (never a drawn symbol). Example: `scenes/haze-rainbow`
+(rainbow, `sphere`); `scenes/cruise-fluid` (two tones, builds up).
+
 ## Lattice (background grid)
 
 An optional faint grid of vertical and horizontal lines behind everything. No `lattice:`
@@ -574,7 +878,106 @@ lattice:
   way), following the beat grid. It wraps after one line spacing, so it looks endless (no need
   for an `lfo: saw` on `pos`). Bindable, e.g. `scroll: [{ from: mix.rms, range: [0, 1] }, 0]`
   scrolls faster when it's loud. Pauses with playback.
+- **Fade far lines evenly** (`thin_even: true`, default false; Grid card *Fade far lines evenly
+  in both directions*): with `thin`, each line normally fades by its own on-screen gap to the
+  next parallel line, so the lines across the view fade long before the lines towards the
+  horizon. `thin_even` fades both by the cell's smaller on-screen side, so the far grid fades
+  out as whole squares.
+- **Black-hole cores** (`core: { size, ring }`, plain numbers; default off; Grid card *How big a
+  black hole's dark core is* and *How bright the ring at its edge is*): every sink that pulls
+  (a black hole, with `wells` > 0) gets a solid black sphere resting in its funnel, its
+  radius `size` x the funnel's depth (`wells` x strength, at most 0.9, x radius), so it grows
+  and shrinks with the hole. It hides everything inside and behind it from every angle (grid
+  and funnel lines, white-hole spikes, dust, soft matter, spray); what is in front still draws
+  over it. `ring` (default 0.5, 0 = none) is a thin warm-white photon ring just outside its
+  edge. At most 8 cores. E.g. `core: { size: 0.4, ring: 0.35 }`. Bodies (`body:`) are not
+  hidden by a core.
+  - **Glow of a feeding hole** (`core: { glow, lopsided, width, fade_grid }`, plain numbers;
+    Grid card *How brightly a feeding black hole's edge glows*, *How lopsided the glow is
+    (brighter where matter comes towards us)*, *How wide the glow is*, *Fade the grid lines into
+    the dark core*). `glow` (default 0 = off): a soft halo just outside the core in the disc
+    matter's colour (`well_color`), warm white at the very edge, fading outwards over `width`
+    (default 0.08) of the radius. It is as bright as the hole is swallowing right now: its
+    smoothed eaten rate from the GPU (needs `feed.radiate` and `feed.give_back` > 0, which give
+    the holes an eating core); without those counts (`--deterministic`, or no eating core) its
+    `feed` level (0..1, grows while it feeds) x its pull. A starving hole stays black.
+    `lopsided` (default 0.6, 0 = even): Doppler beaming - brighter on the side where the matter
+    swirling round the hole (the sense `fluid.spin` turns it) comes towards the camera, dimmer
+    where it goes away; seen from straight above it is even. `fade_grid` (default 0 = off): grid
+    lines fade out over that share of the radius as they near a core. E.g.
+    `core: { size: 0.4, ring: 0, glow: 0.6, lopsided: 0.5, width: 0.08, fade_grid: 0.3 }`.
+- **Colour near holes** (`hole_tint: 0..1`, default 0 = off; plain number): down a well's
+  dent the lines warm towards `well_color` (default `"#ffb070"`, the warm dust: a redshift),
+  up a white hole's spike (`emitters[].spike`) they cool towards `spike_color` (default
+  `"#e8f0ff"`, icy white: a blueshift) and brighten a little. Mixed in Oklab; the redshift
+  goes blue -> a desaturated warm -> `well_color` (never through violet/lilac), turns sharply
+  part way down the funnel and is fully warm below (hole_tint ~0.75 already reaches it), and
+  keeps most of the line's brightness. Colour only: the shape doesn't change.
+  Grid card: *How much the lines change colour near holes*, *Colour deep in a black hole*,
+  *Colour at a white hole's tip*.
 - Lines are 1 pixel wide. See `scenes/lattice-demo/` for a full scene.
+
+### The grid grows from swallowed matter (`lattice.feed`)
+
+Off unless present. Every well that pulls (strength > 0) "feeds" the grid round itself; the
+pull stands in for the matter it swallows. With more feeding, extra lines appear between the
+old ones: first every cell splits in two (fed 1), then in four (fed 2). The finer patch
+spreads outward, its new lines start bright and settle, and once the well stops feeding (or is
+gone) the patch glides on with the grid and fades back. Fine lines that would sit closer than
+a few pixels on screen fade out (no shimmer). At most 8 patches. Plain numbers, not bindable.
+
+```yaml
+lattice:
+  feed:
+    rate: 0.3      # fed per second per unit of pull (default 0.3)
+    radius: 1.0    # widest reach of the finer mesh, scene units (default 1.0)
+    spread: 0.3    # how fast it spreads outward, units per second (default 0.3)
+    fade: 6        # seconds to fade back once feeding stops (default 6)
+    bright: 1.0    # extra brightness of fresh lines (default 1.0)
+    radiate: 0     # most grains per second a well sends back out (default 0 = none)
+    give_back: 0.1 # share (0..1) of the matter a well swallowed that it may send back (default 0.1)
+    matter: dust   # matter state of those grains; looks like the first emitter of that matter
+    wide: 0        # units/s a front of finer grid spreads over the WHOLE grid (default 0 = patches only)
+    relax: 30      # with `wide`: seconds the whole grid takes to relax back to normal
+    inflow: 0      # how hard holes squeeze the grid: 4 x this many halvings at a hungry hole's core (default 0 = off)
+    letgo: 8       # with `inflow`: seconds a hole takes to let the grid go once it stops feeding (default 8)
+```
+
+`radiate` (Hawking-like): a black hole never starts matter, it only gives back part of what it
+has swallowed. With `radiate` > 0, each pulling well swallows the free particles that reach its
+core (the inner 15 % of its radius): they vanish, and the GPU counts their weight per well
+(read back a frame late). `give_back` of that goes into the well's store, which starts at
+zero. While the store holds something, the well is a slow, faint emitter circling just outside
+it, sending tiny grains outward (at most `radiate` a second, emptying the store over about a
+second); each grain sent is taken from the store, so a well never sends back more than
+`give_back` of what it ate. When a well dies or is swallowed (finale), its store goes with it.
+It needs an emitter with the same `matter` to copy its look from. Scene card (grid):
+"How much dust black holes send back out" (`radiate`) and "How much a black hole gives back
+of what it swallowed" (`give_back`).
+
+`wide` (> 0) makes the finer grid spread over the whole of spacetime instead of a patch: from
+each feeding well a front moves outward at `wide` units per second (and keeps moving, like a
+ripple, after the well stops), half lines leading and quarter lines a few units behind, each
+fading in smoothly. While any well feeds, the whole grid also slowly grows finer (as fast as a
+front would cross ~15 units), so with enough feeding it covers the entire plane. Once feeding
+stops, everything relaxes back to the normal spacing over `relax` seconds. `radius`, `spread`
+and `fade` are not used then. The extra lines are fainter than the normal ones and dissolve into
+the distance with `thin`.
+
+`inflow` (> 0) makes every pulling well squeeze spacetime. There is one grid and nothing extra
+is drawn: round each well (out to 2.5 x its `radius`) the grid's own lines are pulled in towards
+the core, so they bunch up there and the grid looks finer near the hole. A point at distance rho
+from the well moves to rho x 2^(-a^2 u), where a eases from 1 (inside 0.15 x the reach) to 0 at
+the reach with zero slope: the core is squeezed evenly by u halvings, the far grid is untouched,
+there is no edge, and lines never cross. u follows the well's feeding: while its dent
+(`lattice.wells` x strength) is at least half deep it tightens towards 4 x `inflow` halvings
+(a shallower one less) over about 2.5 s, so the lines visibly slide in; once it stops it lets go
+over `letgo` seconds. Lines fade where the squeeze brings them closer on screen than `thin` (or a
+small default with `thin` off), so the core never turns into a solid blob. The dents, white-hole
+bumps, `thin` and `wide` all still work on the squeezed grid. With `inflow` and no `wide`, the
+square patches of finer grid are not drawn. The old key `finer` (from the earlier endless-zoom
+inflow) is still accepted and ignored. In the Grid card: "How hard holes squeeze the grid" and
+"How slowly it lets go".
 
 ### Terrain: mountains and a winding valley (`lattice.terrain`)
 

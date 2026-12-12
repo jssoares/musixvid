@@ -12,6 +12,7 @@ use crate::camera::{Camera, DepthParams, Projection, ViewUniform};
 use crate::gpu::HDR_FORMAT;
 use crate::particles::uniform_entry;
 use crate::scene_file::{LatticeState, SinkState};
+use crate::haze::Haze;
 use crate::shaders::{self, Shaders};
 
 /// Straight pieces per line; enough for smooth bends around the wells.
@@ -21,6 +22,12 @@ pub const SEGMENTS: u32 = 96;
 pub const MAX_LINES_PER_SIDE: u32 = 150;
 /// The shader has room for this many sinks.
 pub const MAX_SINKS: usize = 8;
+/// ... and this many patches of finer grid round fed wells (`lattice.feed`).
+pub const MAX_SPOTS: usize = 8;
+/// Fine lines either side of a patch's centre, at most (quarter spacing).
+pub const FINE_LINES: u32 = 64;
+/// Straight pieces per fine line (they are short).
+pub const FINE_SEGMENTS: u32 = 32;
 
 /// One sink as the shader sees it. Must match `LatticeSink` in lattice.wgsl.
 #[repr(C)]
@@ -49,7 +56,7 @@ pub struct LatticeParams {
     pub terrain: [f32; 4],
     /// x = bend every, y = seed, z = snow line, w = 1 if terrain is on.
     pub terrain2: [f32; 4],
-    /// xy = how far the land has scrolled (scene units).
+    /// xy = how far the land has scrolled (scene units), z = `thin` (0 = off).
     pub land_offset: [f32; 4],
     /// rgb = low land / high land / snow colour * intensity.
     pub low: [f32; 4],
@@ -60,13 +67,52 @@ pub struct LatticeParams {
     pub segments: u32,
     pub sink_count: u32,
     pub sinks: [LatticeSink; MAX_SINKS],
+    /// `lattice.feed`: x = spots, y = fine lines either side of a spot,
+    /// z = segments per fine line, w unused. All 0 = no fine lines.
+    /// `feed.wide` instead: x = 0, y = fronts, z = 0, w = finer lines drawn
+    /// per normal cell over the whole plane (1 = halves, 3 = halves and
+    /// quarters, 0 = none); the plane-wide level rides in `land_offset.w`.
+    pub fine: [u32; 4],
+    /// Two per spot: [xyz = centre, w = fed], [x = reach, y = glow, 0, 0].
+    pub spots: [[f32; 4]; 2 * MAX_SPOTS],
+    /// `lattice.feed.inflow`: x = wells that squeeze the grid (0 = off),
+    /// y = 1 for `lattice.thin_even`, z, w unused. Per well, `sinks[i].radius` carries
+    /// [radius, squeeze (halvings at the core), 0, reach].
+    pub flow: [u32; 4],
+    /// White holes: hills in the grid, [x, y, height, 0] (height 0 = unused).
+    pub bumps: [[f32; 4]; MAX_BUMPS],
+    /// White holes: spikes in the grid, [x, y, height, push] (both 0 = unused).
+    pub spikes: [[f32; 4]; MAX_BUMPS],
+    /// `lattice.hole_tint`: rgb = colour down a well (x intensity), w = how
+    /// much (0 = off, the shader skips it).
+    pub tint_well: [f32; 4],
+    /// rgb = colour at a spike's tip (x intensity), w = how much.
+    pub tint_spike: [f32; 4],
+    /// `container.grid_fade`: x = how much the far grid fades into the
+    /// haze (0 = off, the shader skips it); yzw unused.
+    pub haze: [f32; 4],
 }
+
+/// The shader has room for this many hills (`emitters[].bump`).
+pub const MAX_BUMPS: usize = 4;
+
+/// `inflow`: a well squeezes the grid out to this many times its radius
+/// (the dent is all but flat there).
+pub const FLOW_REACH: f32 = 2.5;
+/// `inflow`: the squeezed lines bend round the wells, so every line gets
+/// this many times more segments.
+const SQUEEZE_SEGMENTS: u32 = 3;
 
 impl LatticeParams {
     /// Vertices to draw: two per segment, `SEGMENTS` per line.
     pub fn vertex_count(&self) -> u32 {
         let lines = (2 * self.lines_x + 1) + (2 * self.lines_y + 1);
-        lines * self.segments * 2
+        // Fine lines round fed wells: per spot, (2n + 1) each way.
+        let [spots, n, fine_segments, _] = self.fine;
+        let fine = spots * 2 * (2 * n + 1) * fine_segments * 2;
+        // `feed.wide`: finer lines over the whole plane, like the normal ones.
+        let plane = self.fine[3] * lines * self.segments * 2;
+        lines * self.segments * 2 + fine + plane
     }
 }
 
@@ -105,9 +151,62 @@ pub fn pack(l: &LatticeState, sinks: &[SinkState], camera: &Camera, aspect: f32,
         params.high = rgb(t.high);
         params.snow = rgb(t.snow);
     }
+    for (slot, b) in params.bumps.iter_mut().zip(&l.bumps) {
+        *slot = *b;
+    }
+    for (slot, b) in params.spikes.iter_mut().zip(&l.spikes) {
+        *slot = *b;
+    }
+    // `lattice.hole_tint`: the colour shift down wells and up spikes.
+    if l.hole_tint > 0.0 {
+        let [r, g, b] = l.well_color;
+        params.tint_well = [r, g, b, l.hole_tint];
+        let [r, g, b] = l.spike_color;
+        params.tint_spike = [r, g, b, l.hole_tint];
+    }
+    params.haze[0] = l.haze_fade;
+    // `lattice.thin` rides in the spare z (0 = off: the shader skips it).
+    params.land_offset[2] = l.thin;
     for (slot, s) in params.sinks.iter_mut().zip(sinks) {
         slot.pos_strength = [s.pos.x, s.pos.y, s.pos.z, s.strength];
         slot.radius = [s.radius, 0.0, 0.0, 0.0];
+    }
+    // `inflow`: each well squeezes the grid's own lines in towards its
+    // core (see lattice.wgsl); nothing extra is drawn.
+    if !l.inflow.is_empty() {
+        params.flow = [sinks.len().min(MAX_SINKS) as u32, 0, 0, 0];
+        params.segments *= SQUEEZE_SEGMENTS;
+        for (slot, (s, &u)) in params.sinks.iter_mut().zip(sinks.iter().zip(&l.inflow)) {
+            slot.radius = [s.radius, u, 0.0, s.radius * FLOW_REACH];
+        }
+    }
+    // `lattice.thin_even`: fade by the cell's smaller on-screen side.
+    params.flow[1] = l.thin_even as u32;
+    // Fine lines round fed wells: every patch is as big as the widest
+    // reach, in quarter spacings (at least one line, at most FINE_LINES).
+    let spots = &l.feed[..l.feed.len().min(MAX_SPOTS)];
+    if let Some(level) = l.feed_plane {
+        // `feed.wide`: one set of finer lines over the whole grid; each
+        // spot is a front. Only draw them while something is fed, and the
+        // quarter lines only once something is fed past halves.
+        let most = spots.iter().map(|s| s.fed).fold(level, f32::max);
+        let per_cell = if most > 1.0 { 3 } else if most > 0.0 { 1 } else { 0 };
+        params.fine = [0, spots.len() as u32, 0, per_cell];
+        params.land_offset[3] = level;
+        for (i, s) in spots.iter().enumerate() {
+            params.spots[2 * i] = [s.pos.x, s.pos.y, s.pos.z, s.fed];
+            params.spots[2 * i + 1] = [s.radius, s.glow, crate::scene_file::FEED_FRONT, 0.0];
+        }
+    } else if !spots.is_empty() && l.inflow.is_empty() {
+        // (With `inflow` and no `wide`, the squeezed lines are the finer
+        // grid: no square patches on top of it.)
+        let reach = spots.iter().map(|s| s.radius).fold(0.0, f32::max);
+        let n = ((reach / (spacing * 0.25)).ceil() as u32).clamp(1, FINE_LINES);
+        params.fine = [spots.len() as u32, n, FINE_SEGMENTS, 0];
+        for (i, s) in spots.iter().enumerate() {
+            params.spots[2 * i] = [s.pos.x, s.pos.y, s.pos.z, s.fed];
+            params.spots[2 * i + 1] = [s.radius, s.glow, 0.0, 0.0];
+        }
     }
     params
 }
@@ -151,6 +250,8 @@ pub struct Lattice {
     pipeline: wgpu::RenderPipeline,
     /// 0 when the scene has no lattice (nothing is drawn).
     vertices: u32,
+    /// `container:`: the background haze (drawn first, see `particles`).
+    pub haze: Haze,
 }
 
 impl Lattice {
@@ -170,7 +271,7 @@ impl Lattice {
             label: Some("lattice layout"),
             entries: &[
                 uniform_entry(0, wgpu::ShaderStages::VERTEX, std::mem::size_of::<LatticeParams>() as u64),
-                uniform_entry(1, wgpu::ShaderStages::VERTEX, std::mem::size_of::<ViewUniform>() as u64),
+                uniform_entry(1, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT, std::mem::size_of::<ViewUniform>() as u64),
             ],
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -182,14 +283,14 @@ impl Lattice {
             ],
         });
         let pipeline = shaders::build_at_startup("lattice.wgsl", shaders, |s| build_pipeline(device, s, &layout));
-        Lattice { params, view, layout, group, pipeline, vertices: 0 }
+        Lattice { params, view, layout, group, pipeline, vertices: 0, haze: Haze::new(device, shaders) }
     }
 
     /// Rebuild the pipeline from the (edited) shader on disk. On any error
     /// the old pipeline stays in use and the error is returned for logging.
     pub fn reload(&mut self, device: &wgpu::Device, shaders: &Shaders) -> Result<(), String> {
         self.pipeline = build_pipeline(device, shaders, &self.layout)?;
-        Ok(())
+        self.haze.reload(device, shaders)
     }
 
     /// Upload this frame's lattice; `None` (no `lattice:` in the scene)
@@ -285,7 +386,66 @@ pub(crate) fn lattice_params_fields() -> Vec<(&'static str, usize)> {
         ("segments", offset_of!(LatticeParams, segments)),
         ("sink_count", offset_of!(LatticeParams, sink_count)),
         ("sinks", offset_of!(LatticeParams, sinks)),
+        ("fine", offset_of!(LatticeParams, fine)),
+        ("spots", offset_of!(LatticeParams, spots)),
+        ("flow", offset_of!(LatticeParams, flow)),
+        ("tint_well", offset_of!(LatticeParams, tint_well)),
+        ("tint_spike", offset_of!(LatticeParams, tint_spike)),
+        ("haze", offset_of!(LatticeParams, haze)),
     ]
+}
+
+/// `lattice.core`: one solid black sphere per black hole (a sink that pulls
+/// and dents the grid), centred on the bottom of its funnel, its radius
+/// `core.size` x the funnel's depth, so it grows and shrinks with the hole.
+/// The funnel bottom is the same dent the shader works out (every sink's
+/// pull, at this sink's centre). Nothing is added when `core.size` is 0.
+pub fn add_cores(view: &mut ViewUniform, l: Option<&LatticeState>, sinks: &[SinkState]) {
+    let Some(l) = l else { return };
+    if l.core_size <= 0.0 || l.wells == 0.0 {
+        return;
+    }
+    let sinks = &sinks[..sinks.len().min(MAX_SINKS)];
+    let pull = |s: &SinkState| (l.wells * s.strength).clamp(-0.9, 0.9);
+    // Photon ring: a warm white, towards amber.
+    let ring = [1.0, 0.78, 0.5].map(|c| c * l.core_ring);
+    view.bend[3] = l.core_fade_grid;
+    for s in sinks.iter().filter(|s| pull(s) > 0.0) {
+        let (p, r) = (pull(s), s.radius.max(1e-3));
+        let radius = l.core_size * p * r;
+        // The ball rests in the funnel like a marble in a cone: its centre
+        // sits where the funnel wall is as wide as the ball. A grid point at
+        // distance q from the centre is pulled in to q (1 - p g) and down by
+        // p r g (g = exp(-q^2 / r^2)); that only grows with q, so bisect.
+        // (Not the very tip: the lines fade out before they reach it, so a
+        // ball there would sit below the funnel you can see.)
+        let (mut lo, mut hi) = (0.0f32, 3.0 * r);
+        for _ in 0..30 {
+            let q = 0.5 * (lo + hi);
+            if q * (1.0 - p * (-(q * q) / (r * r)).exp()) < radius {
+                lo = q;
+            } else {
+                hi = q;
+            }
+        }
+        let mut z = l.pos.z - p * r * (-(lo * lo) / (r * r)).exp();
+        // The other wells' dents there.
+        for o in sinks.iter().filter(|o| !std::ptr::eq(*o, s)) {
+            let rr = o.radius.max(1e-3);
+            let d = o.pos.truncate() - s.pos.truncate();
+            z -= pull(o) * (-d.length_squared() / (rr * rr)).exp() * rr;
+        }
+        // `core.glow`: the disc matter's colour, as bright as the hole is
+        // fed now (a starving hole: no glow at all).
+        let glow = if l.core_glow > 0.0 {
+            let fed = l.core_fed.iter().find(|(k, _)| *k == s.key).map_or(0.0, |(_, f)| *f);
+            let [r, g, b] = l.core_glow_color.map(|c| c * l.core_glow * fed);
+            [r, g, b, l.core_spin * l.core_lopsided, l.core_width.max(1e-3)]
+        } else {
+            [0.0; 5]
+        };
+        view.add_core(glam::Vec3::new(s.pos.x, s.pos.y, z), radius, ring, glow);
+    }
 }
 
 #[cfg(test)]

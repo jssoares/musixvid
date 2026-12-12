@@ -62,13 +62,15 @@ impl Engine {
         let (sw, sh) = scene_size(base_w, base_h, quality.render_scale);
         let scene = SceneTarget::new(&gpu.device, sw, sh);
         let bloom = Bloom::new(&gpu.device, &shaders, &scene, quality.bloom_levels);
-        let particles = Particles::new(&gpu.device, &shaders, quality.particle_count);
+        let particles = Particles::new(&gpu.device, &shaders, quality.particle_count, quality.fluid_cells);
         let mass = MassReadback::new(&gpu.device);
+        let eaten = MassReadback::summing(&gpu.device);
         let lattice = Lattice::new(&gpu.device, &shaders);
         let bodies = Bodies::new(&gpu.device, &shaders);
 
         let output = OutputWindow::new(&gpu, &shaders, window, surface, &scene.view, bloom.output());
-        let overlay = Overlay::new(&gpu.device, &output.window, output.format());
+        let mut overlay = Overlay::new(&gpu.device, &output.window, output.format());
+        overlay.timeline = crate::timeline::Timeline::new(&analysis);
 
         // Play straight away (benchmarks always play) unless asked to start paused.
         if options.bench_secs.is_some() || !options.paused {
@@ -110,6 +112,7 @@ impl Engine {
             deterministic: options.deterministic,
             last_state,
             mass,
+            eaten,
             last_ctx: FrameContext::default(),
             preset: options.preset,
             output_size: options.output_size,

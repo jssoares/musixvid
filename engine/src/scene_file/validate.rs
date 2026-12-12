@@ -126,6 +126,7 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
                 Source::Hits(s) | Source::Pitch(s) | Source::Note(s) if !names.has_voice(s) => Some(format!("unknown voice \"{s}\"")),
                 Source::Steps(st) => match &st.on {
                     SpawnOn::Voice(s) if !names.has_voice(s) => Some(format!("steps: unknown voice \"{s}\" in `on`")),
+                    SpawnOn::Signal(s) => Some(format!("steps: `on: {s}` (a signal) only works on spawners")),
                     _ if st.values.is_empty() => Some("steps: needs at least one value".into()),
                     _ => None,
                 },
@@ -165,6 +166,11 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
             && !names.has_voice(voice)
         {
             err(&mut errs, sp.line, &format!("{path}.on"), format!("unknown voice \"{voice}\""));
+        }
+        if let SpawnOn::Signal(s) = &sp.on
+            && !names.has_signal(s)
+        {
+            err(&mut errs, sp.line, &format!("{path}.on"), format!("unknown signal \"{s}\""));
         }
         if let Template::Emitter(e) = &sp.template
             && let Some(b) = &e.bursts
@@ -441,6 +447,14 @@ fn for_each_value(s: &Scene, f: &mut dyn FnMut(&Value, bool)) {
             t.values_mut().iter().for_each(|(_, v)| f(v, false));
         }
     }
+    s.container.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
+    // `values_mut` wants `&mut`; this runs once per load.
+    if let Some(fl) = &s.fluid {
+        fl.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
+    }
+    s.matter.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
+    // A white hole's `drain` (an `accumulate`, so its input is checked too).
+    s.spawners.iter().filter_map(|sp| sp.drain.as_ref()).for_each(|v| f(v, false));
 }
 
 fn pos_line(p: &Position) -> usize {

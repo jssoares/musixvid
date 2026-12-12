@@ -130,6 +130,13 @@ impl Grid {
         }
     }
 
+    /// Beats per second at `t` (the `tempo` source): how far the beat grid
+    /// moves over half a second around `t`. Follows tempo changes; a fixed
+    /// 120 bpm gives 2.0.
+    pub fn beats_per_second(&self, t: f64) -> f32 {
+        ((self.beat_pos(t + 0.25) - self.beat_pos(t - 0.25)) / 0.5) as f32
+    }
+
     /// 0..1 through the whole track (0 if the length is unknown).
     pub fn song_progress(&self, t: f64) -> f32 {
         if self.duration <= 0.0 {

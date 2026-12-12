@@ -33,7 +33,7 @@ pub struct GpuEmitter {
     /// frame's whole budget (burst + continuous).
     pub burst: [f32; 4],
     /// x = particle weight (mass it adds to a sink), y = first ring slot of
-    /// this step's spawns, zw spare.
+    /// this step's spawns, z = 1 grounded, w = starting matter state + 1.
     pub extra: [f32; 4],
 }
 
@@ -52,7 +52,7 @@ pub struct GpuSink {
     /// ball (body `sphere: true`) that hides particles behind it, 0 = none.
     pub disc: [f32; 4],
     /// xyz = how fast the sink moves (scene units per second), so its disc
-    /// can travel with it; w spare.
+    /// can travel with it; w = radius of its eating core (0 = eats nothing).
     pub vel: [f32; 4],
 }
 
@@ -108,6 +108,11 @@ impl Default for SimParams {
     }
 }
 
+/// A matter state id -> its slot + 1 as the GPU wants it (0 = none).
+fn matter_slot(ids: &[String], id: &str) -> f32 {
+    ids.iter().position(|s| s == id).map_or(0.0, |i| (i + 1) as f32)
+}
+
 /// Per-emitter spawn count for this step. Each emitter gets a contiguous
 /// range of particle slots (see `ScenePacker::pack`), so which slot gets which
 /// spawn is decided on the CPU, not by the GPU's thread order.
@@ -130,6 +135,9 @@ pub struct ScenePacker {
     slot_keys: std::sync::Arc<[String]>,
     /// Where the sink in each GPU slot was last frame (for `GpuSink::vel`).
     slot_pos: [Vec3; MAX_SINKS],
+    /// `formation:` figures packed this step: (first ring slot, particles),
+    /// for `Particles::write_formations` to copy into the buffer.
+    pub formations: Vec<(u32, Vec<crate::formation::GpuParticle>)>,
 }
 
 impl ScenePacker {
@@ -181,6 +189,15 @@ impl ScenePacker {
             }
         }
 
+        // `formation:` figures take the next ring slots, written by the CPU.
+        self.formations.clear();
+        for b in &state.formations {
+            let parts = crate::formation::build(b, &state.camera, aspect, matter_slot(&state.matter.ids, &b.matter));
+            let n = (parts.len() as u32).min(count);
+            let first = take_slots(&mut self.ring, n, count);
+            self.formations.push((first, parts.into_iter().take(n as usize).collect()));
+        }
+
         let mut budget = [0i32; MAX_EMITTERS];
         let emitters = state.emitters.iter().take(MAX_EMITTERS);
         p.emitter_count = emitters.len() as u32;
@@ -209,7 +226,8 @@ impl ScenePacker {
                 // A plain f32 holds every whole number below 2^24 (16.7 M)
                 // exactly, far above our particle counts.
                 // z: 1 = grounded (wells, swirls and wind leave it alone).
-                extra: [e.weight, first_slot as f32, if e.grounded { 1.0 } else { 0.0 }, 0.0],
+                // w: starting matter state + 1 (0 = none).
+                extra: [e.weight, first_slot as f32, if e.grounded { 1.0 } else { 0.0 }, matter_slot(&state.matter.ids, &e.matter)],
             };
         }
         // Emitters beyond those in the scene keep their carry at zero.
@@ -265,7 +283,8 @@ impl ScenePacker {
                 // w: the solid ball's radius, so the particle shader can hide
                 // what is behind it.
                 disc: [disc_r, spin, anti, s.ball],
-                vel: [vel.x, vel.y, vel.z, 0.0],
+                // w: the eating core's radius (`lattice.feed.give_back`), 0 = none.
+                vel: [vel.x, vel.y, vel.z, if s.strength > 0.0 { state.eat_core * s.radius } else { 0.0 }],
             };
         }
 
@@ -317,6 +336,9 @@ pub fn depth_from_state(state: &SceneState) -> DepthParams {
         fog_density: state.depth.fog_density.max(0.0),
         fog_color: state.depth.fog_color,
         size_attenuation: state.depth.size_attenuation,
+        bend: state.depth.bend,
+        bend_radius: state.depth.bend_radius,
+        bend_angle: state.depth.bend_angle,
     }
 }
 

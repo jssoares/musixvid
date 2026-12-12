@@ -39,16 +39,18 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
     p.check_keys(
         root,
         "",
-        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale"],
+        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale", "fluid", "matter", "world", "container"],
     );
     let signals = match get(root, "signals") {
         Some(n) => p.entries(n, "signals").iter().map(|(k, v)| (k.clone(), p.value(v, &join("signals", k)))).collect(),
         None => Vec::new(),
     };
-    Scene {
+    let scene = Scene {
         file: p.file.clone(),
         camera: camera(p, get(root, "camera")),
         depth: depth(p, get(root, "depth")),
+        world: world(p, get(root, "world")),
+        container: container(p, get(root, "container")),
         signals,
         emitters: list(p, root, "emitters", crate::scene::MAX_EMITTERS, emitter),
         sinks: list(p, root, "sinks", 8, sink),
@@ -61,6 +63,29 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
         spawners: list(p, root, "spawners", 16, spawner),
         // At least 1, so dividing by it is always safe.
         absorb_scale: get(root, "absorb_scale").map_or(2000.0, |n| p.number(n, "absorb_scale")).max(1.0),
+        fluid: get(root, "fluid").map(|n| super::matter::parse_fluid(p, n)),
+        matter: get(root, "matter").map(|n| super::matter::parse_matter(p, n)).unwrap_or_default(),
+    };
+    check_emitter_matter(p, root, &scene);
+    scene
+}
+
+/// An emitter's `matter:` must name a state from `matter.states`; otherwise
+/// its particles would quietly have no state at all.
+fn check_emitter_matter(p: &mut Parser, root: &Node, scene: &Scene) {
+    let Some(Kind::Seq(items)) = get(root, "emitters").map(|n| &n.kind) else { return };
+    for (i, (node, e)) in items.iter().zip(&scene.emitters).enumerate() {
+        if e.matter.is_empty() || scene.matter.index(&e.matter).is_some() {
+            continue;
+        }
+        let at = get(node, "matter").unwrap_or(node);
+        let known: Vec<&str> = scene.matter.states.iter().map(|s| s.id.as_str()).collect();
+        let msg = if known.is_empty() {
+            format!("emitter matter `{}`: there is no `matter:` block with states", e.matter)
+        } else {
+            format!("emitter matter `{}` is not a state; the states are: {}", e.matter, known.join(", "))
+        };
+        p.error(at, &format!("emitters[{i}].matter"), msg);
     }
 }
 
@@ -68,13 +93,10 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
 /// without an `id` (instances are named after the spawner).
 fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
     p.entries(node, path);
-    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "lead", "make", "template"]);
+    p.check_keys(node, path, &["id", "on", "threshold", "cooldown", "max", "when_full", "life", "lead", "make", "template", "store", "drain", "wander", "reach", "formation", "fade_out", "ringdown", "ring_freq", "swallow", "min_gap"]);
     let id = id(p, node, path);
     let on = match get(node, "on").map(|n| p.text(n, &join(path, "on"))) {
-        Some(s) if s == "beat" => SpawnOn::Beat,
-        Some(s) if s == "bar" => SpawnOn::Bar,
-        Some(s) if s == "section" => SpawnOn::Section,
-        Some(s) => SpawnOn::Voice(s),
+        Some(s) => crate::scene_file::parse_value::on_from_word(&s),
         None => {
             p.error(node, path, "missing `on` (a voice, beat, bar or section)");
             SpawnOn::Beat
@@ -131,7 +153,60 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
             Template::Vortex(Vortex { id: id.clone(), ..vortex(p, tnode, &tp) })
         }
     };
-    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, line: node.line }
+    // White holes (all optional, 0 = off): a store that drains, then retires.
+    let num0 = |p: &mut Parser, k: &str| get(node, k).map_or(0.0, |n| p.number(n, &join(path, k)).max(0.0));
+    let store = num0(p, "store");
+    let wander = num0(p, "wander");
+    let reach = num0(p, "reach");
+    // Black holes dying away (all optional, 0 = off).
+    let fade_out = num0(p, "fade_out");
+    let ringdown = num0(p, "ringdown").min(1.0);
+    let ring_freq = num0(p, "ring_freq");
+    let swallow = num0(p, "swallow");
+    let min_gap = num0(p, "min_gap");
+    let drain = get(node, "drain").map(|n| {
+        let dp = join(path, "drain");
+        let input = p.value(n, &dp);
+        Value {
+            source: Source::Accumulate(Box::new(Accumulate { input, decay: 0.0, table: Vec::new(), built_from: None })),
+            line: n.line,
+            path: dp,
+            ..Value::constant(0.0)
+        }
+    });
+    let formation = get(node, "formation").map(|n| {
+        let fp = join(path, "formation");
+        p.check_keys(n, &fp, &["shapes", "edge", "fuzz", "hold", "size", "count", "faint", "off_centre", "speed", "scatter", "charge", "leak", "release", "spread"]);
+        if !matches!(template, Template::Emitter(_)) {
+            p.error(n, &fp, "`formation` needs `make: emitter`");
+        }
+        let d = crate::scene_file::model::Formation::default();
+        let mut num = |k: &str, def: f32, lo: f32, hi: f32| get(n, k).map_or(def, |v| p.number(v, &join(&fp, k)).clamp(lo, hi));
+        let (hold, size, count) = (num("hold", d.hold, 0.0, 16.0), num("size", d.size, 0.01, 4.0), num("count", d.count, 1.0, 5000.0));
+        let (faint, off_centre) = (num("faint", d.faint, 0.0, 1.0), num("off_centre", d.off_centre, 0.0, 1.0));
+        let (speed, scatter) = (num("speed", d.speed, 0.0, 10.0), num("scatter", d.scatter, 0.0, 2.0));
+        let (charge, leak) = (num("charge", d.charge, 0.0, 100.0), num("leak", d.leak, 0.0, 100.0));
+        let (release, spread) = (num("release", d.release, 0.01, 1000.0), num("spread", d.spread, 0.0, 80.0));
+        let (edge, fuzz) = (num("edge", d.edge, 0.0, 1.0), num("fuzz", d.fuzz, 0.0, 1.0));
+        let mut shapes = Vec::new();
+        if let Some(sn) = get(n, "shapes") {
+            if let Kind::Seq(items) = &sn.kind {
+                for it in items {
+                    let name = p.text(it, &join(&fp, "shapes"));
+                    if crate::formation::known_name(&name) {
+                        shapes.push(name);
+                    } else {
+                        let groups: Vec<&str> = crate::formation::GROUPS.iter().map(|(g, _)| *g).collect();
+                        p.error(it, &join(&fp, "shapes"), format!("unknown shape `{name}`; expected a group ({}, all) or one of {}", groups.join(", "), crate::formation::SHAPES.join(", ")));
+                    }
+                }
+            } else {
+                p.error(sn, &join(&fp, "shapes"), "expected a list of shape names");
+            }
+        }
+        crate::scene_file::model::Formation { shapes, edge, fuzz, hold, size, count, faint, off_centre, speed, scatter, charge, leak, release, spread }
+    });
+    Spawner { id, on, threshold, cooldown, max: max as usize, replace_oldest, life, lead, template, store, drain, wander, reach, formation, fade_out, ringdown, ring_freq, swallow, min_gap, line: node.line }
 }
 
 /// Parse a list of entities (`emitters:` etc.) with a size limit.
@@ -282,10 +357,16 @@ fn emitter(p: &mut Parser, node: &Node, path: &str) -> Emitter {
         weight: Value::constant(0.0),
         pull: Value::constant(0.0),
         pull_radius: Value::constant(0.0),
+        bump: Value::constant(0.0),
+        spike: Value::constant(0.0),
+        push: Value::constant(0.0),
+        deflect: Value::constant(0.0),
+        deflect_radius: Value::constant(0.0),
         color,
         shape: particle_shape(p, node, path),
         body: body(p, node, path),
         grounded: get(node, "grounded").map(|n| p.boolean(n, &join(path, "grounded"))).unwrap_or(false),
+        matter: get(node, "matter").map(|n| p.text(n, &join(path, "matter"))).unwrap_or_default(),
     };
     numbers(p, node, path, &mut e);
     e
@@ -654,6 +735,53 @@ fn follow(p: &mut Parser, node: &Node) -> Follow {
     Follow { amount: val(p, node, "amount", path, 0.7), zoom, smooth: val(p, node, "smooth", path, 1.5) }
 }
 
+/// `container:`; every key is optional (see `Container::default`).
+fn container(p: &mut Parser, node: Option<&Node>) -> Container {
+    let mut c = Container::default();
+    let Some(node) = node else { return c };
+    p.entries(node, "container");
+    p.check_keys(node, "container", &["strength", "tones", "colors", "rainbow", "wrap", "scale", "drift", "softness", "grid_fade", "presence", "flash"]);
+    for (key, dst) in c.values_mut() {
+        if let Some(n) = get(node, key) {
+            *dst = p.value(n, &join("container", key));
+        }
+    }
+    if let Some(n) = get(node, "colors") {
+        match &n.kind {
+            Kind::Seq(items) => c.colors = items.iter().map(|i| p.color(i, "container.colors")).collect(),
+            _ => p.error(n, "container.colors", "expected a list of colours like [\"#1a3a6a\", \"#593d27\"]"),
+        }
+    }
+    if let Some(n) = get(node, "rainbow") {
+        c.rainbow = p.boolean(n, "container.rainbow");
+    }
+    if let Some(n) = get(node, "wrap") {
+        match n.as_str().and_then(ContainerWrap::from_name) {
+            Some(w) => c.wrap = w,
+            None => p.error(n, "container.wrap", "expected horizon, above_below or sphere"),
+        }
+    }
+    if let Some(n) = get(node, "presence") {
+        match n.as_str().and_then(ContainerPresence::from_name) {
+            Some(w) => c.presence = w,
+            None => p.error(n, "container.presence", "expected always, build or flash"),
+        }
+    }
+    c
+}
+
+fn world(p: &mut Parser, node: Option<&Node>) -> World {
+    let mut w = World::default();
+    let Some(node) = node else { return w };
+    p.check_keys(node, "world", &["bend", "bend_radius", "bend_angle"]);
+    for (key, dst) in [("bend", &mut w.bend), ("bend_radius", &mut w.bend_radius), ("bend_angle", &mut w.bend_angle)] {
+        if let Some(n) = get(node, key) {
+            *dst = p.value(n, &join("world", key));
+        }
+    }
+    w
+}
+
 fn depth(p: &mut Parser, node: Option<&Node>) -> Depth {
     let mut d = Depth { fog_density: Value::constant(0.0), fog_color: [0.0; 3], fog_mix: None, size_attenuation: false };
     let Some(node) = node else { return d };
@@ -760,7 +888,7 @@ fn post(p: &mut Parser, node: Option<&Node>) -> Post {
 fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     let path = "lattice";
     p.entries(node, path);
-    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain"]);
+    p.check_keys(node, path, &["spacing", "color", "intensity", "pos", "size", "wave", "wells", "scroll", "terrain", "feed", "thin", "thin_even", "core", "hole_tint", "well_color", "spike_color"]);
     let empty = Node { kind: Kind::Map(Vec::new()), line: 0 };
     let wave = get(node, "wave").unwrap_or(&empty);
     p.check_keys(wave, "lattice.wave", &["amplitude", "speed", "wavelength"]);
@@ -776,7 +904,27 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
     {
         p.error(n, "lattice.spacing", "must be greater than 0");
     }
+    let core = get(node, "core");
+    if let Some(c) = core {
+        p.check_keys(c, "lattice.core", &["size", "ring", "glow", "lopsided", "width", "fade_grid"]);
+    }
+    let core_num = |p: &mut Parser, key: &str, default: f32| match core.and_then(|c| get(c, key)) {
+        Some(n) => p.number(n, &join("lattice.core", key)).max(0.0),
+        None => default,
+    };
+    let core_size = core_num(p, "size", 0.0);
+    let core_ring = core_num(p, "ring", 0.5);
+    let core_glow = core_num(p, "glow", 0.0);
+    let core_lopsided = core_num(p, "lopsided", 0.6);
+    let core_width = core_num(p, "width", 0.08);
+    let core_fade_grid = core_num(p, "fade_grid", 0.0);
     Lattice {
+        core_size,
+        core_ring,
+        core_glow,
+        core_lopsided,
+        core_width,
+        core_fade_grid,
         spacing,
         // A cool, dim blue: faint by default, it is a background.
         color: get(node, "color").map(|n| p.color(n, "lattice.color")).unwrap_or([0.25, 0.4, 0.8]),
@@ -789,7 +937,47 @@ fn lattice(p: &mut Parser, node: &Node) -> Lattice {
         wells: val(p, node, "wells", path, 0.0),
         scroll: min_max(p, node, "scroll", path, [0.0, 0.0]),
         terrain: get(node, "terrain").map(|n| terrain(p, n)),
+        feed: get(node, "feed").map(|n| feed(p, n)),
+        thin: get(node, "thin").map(|n| p.number(n, "lattice.thin").max(0.0)).unwrap_or(0.0),
+        thin_even: get(node, "thin_even").map(|n| p.boolean(n, "lattice.thin_even")).unwrap_or(false),
+        hole_tint: get(node, "hole_tint").map(|n| p.number(n, "lattice.hole_tint").clamp(0.0, 1.0)).unwrap_or(0.0),
+        // From the particles' own palette: the warm disc dust, the white flash.
+        well_color: get(node, "well_color").map(|n| p.color(n, "lattice.well_color")).unwrap_or_else(|| hex_default("#ffb070")),
+        spike_color: get(node, "spike_color").map(|n| p.color(n, "lattice.spike_color")).unwrap_or_else(|| hex_default("#e8f0ff")),
     }
+}
+
+/// A built-in default colour, written as hex like in a scene file.
+fn hex_default(hex: &str) -> [f32; 3] {
+    super::parse_value::parse_hex(hex).expect("valid built-in colour")
+}
+
+/// `lattice.feed`: plain numbers, each with a default.
+fn feed(p: &mut Parser, node: &Node) -> Feed {
+    let path = "lattice.feed";
+    p.entries(node, path);
+    p.check_keys(node, path, &["rate", "radius", "spread", "fade", "bright", "radiate", "matter", "wide", "relax", "inflow", "letgo", "finer", "give_back"]);
+    // A number if the key is there, else the default.
+    let mut num = |key: &str, default: f32| match get(node, key) {
+        Some(n) => p.number(n, &join(path, key)),
+        None => default,
+    };
+    let rate = num("rate", 0.3);
+    let radius = num("radius", 1.0).max(0.0);
+    let spread = num("spread", 0.3).max(0.0);
+    let fade = num("fade", 6.0).max(0.0);
+    let bright = num("bright", 1.0).max(0.0);
+    let radiate = num("radiate", 0.0).max(0.0);
+    let wide = num("wide", 0.0).max(0.0);
+    let relax = num("relax", 30.0).max(0.0);
+    let inflow = num("inflow", 0.0).max(0.0);
+    // `letgo`: seconds a squeezed grid takes to let go. (`finer`, from the
+    // old endless-zoom inflow, is still accepted and ignored.)
+    let letgo = num("letgo", 8.0).max(0.0);
+    let _ = num("finer", 0.0);
+    let give_back = num("give_back", 0.1).clamp(0.0, 1.0);
+    let matter = get(node, "matter").map(|n| p.text(n, &join(path, "matter"))).unwrap_or_default();
+    Feed { rate, radius, spread, fade, bright, radiate, matter, wide, relax, inflow, letgo, give_back }
 }
 
 fn terrain(p: &mut Parser, node: &Node) -> Terrain {

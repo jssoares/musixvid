@@ -204,6 +204,8 @@ struct Renderer {
     packer: ScenePacker,
     particles: Particles,
     mass: MassReadback,
+    /// What each sink ate since the last copy (`lattice.feed.give_back`).
+    eaten: MassReadback,
     lattice: Lattice,
     bodies: Bodies,
     scene: SceneTarget,
@@ -238,7 +240,7 @@ impl Renderer {
         let scale = quality.render_scale;
         let scene = SceneTarget::new(device, ((w as f32 * scale).round() as u32).max(16), ((h as f32 * scale).round() as u32).max(16));
         let bloom = Bloom::new(device, &shaders, &scene, quality.bloom_levels);
-        let particles = Particles::new(device, &shaders, quality.particle_count);
+        let particles = Particles::new(device, &shaders, quality.particle_count, quality.fluid_cells);
         let tonemap = Tonemap::new(device, &shaders, FORMAT, &scene.view, bloom.output());
         println!(
             "render: {} on {} at {w}x{h} ({}, {} particles)",
@@ -258,6 +260,7 @@ impl Renderer {
             frames: FrameBuilder::default(),
             packer: ScenePacker::default(),
             mass: MassReadback::new(device),
+            eaten: MassReadback::summing(device),
             lattice: Lattice::new(device, &shaders),
             bodies: Bodies::new(device, &shaders),
             target: Target::new(device, w, h),
@@ -289,21 +292,30 @@ impl Renderer {
             params.gravity[3] = 0.05 * REFERENCE_PARTICLES / self.particles.count as f32;
             params.resolution = [self.scene.width as f32, self.scene.height as f32];
             self.particles.write_params(queue, &params);
+            self.particles.write_formations(queue, &self.packer.formations);
+            let fluid = crate::fluid::pack(&state, self.particles.fluid_cells(), self.particles.count);
+            self.particles.write_fluid(queue, fluid);
             self.particles.reset_counters(queue);
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("step") });
             self.particles.encode_update(&mut encoder);
             let frame_end = self.step.is_multiple_of(per_frame) || self.step == to;
             if frame_end {
                 self.particles.copy_mass(&mut encoder, &mut self.mass, self.packer.slot_keys());
+                self.particles.copy_eaten(&mut encoder, &mut self.eaten, self.packer.slot_keys());
             }
             queue.submit([encoder.finish()]);
             if frame_end {
                 self.mass.after_submit();
+                self.eaten.after_submit();
                 let _ = device.poll(wgpu::PollType::wait_indefinitely());
                 if let Some(weights) = self.mass.poll(device) {
                     self.runtime.set_sink_weights(&weights);
                 }
-                let view = ViewUniform::new(&camera_from_state(&state), &depth_from_state(&state), self.aspect);
+                if let Some(eaten) = self.eaten.poll(device) {
+                    self.runtime.add_sink_eaten(&eaten);
+                }
+                let mut view = ViewUniform::new(&camera_from_state(&state), &depth_from_state(&state), self.aspect);
+                lattice::add_cores(&mut view, state.lattice.as_ref(), &state.sinks);
                 self.bodies.write(queue, &state.bodies, &view, self.aspect, t as f32);
             }
             self.ctx = ctx;
@@ -317,10 +329,12 @@ impl Renderer {
         let state = &self.state;
         let t = self.ctx.t as f32;
         let camera = camera_from_state(state);
-        let view = ViewUniform::new(&camera, &depth_from_state(state), self.aspect);
+        let mut view = ViewUniform::new(&camera, &depth_from_state(state), self.aspect);
+        lattice::add_cores(&mut view, state.lattice.as_ref(), &state.sinks);
         self.particles.write_view(queue, &view);
         let packed = state.lattice.as_ref().map(|l| lattice::pack(l, &state.sinks, &camera, self.aspect, t));
         self.lattice.write(queue, packed.as_ref(), &view);
+        self.lattice.haze.write(queue, crate::haze::pack(state.container.as_ref(), &camera, self.aspect).as_ref());
         self.bloom.set_threshold(queue, state.render.bloom_threshold);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("offline frame") });
         self.particles.encode_draw(&mut encoder, &self.scene.view, state.render.background, &self.lattice, &self.bodies);

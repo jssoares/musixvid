@@ -91,7 +91,10 @@ impl Focus {
         let mut points: Vec<(Vec3, f32)> = Vec::new();
         points.extend(sinks.iter().map(|s| (s.pos, s.strength.abs())));
         points.extend(vortices.iter().map(|v| (v.pos, v.strength.abs())));
-        points.extend(emitters.iter().map(|e| (e.pos, e.rate.max(0.0) / RATE_UNIT)));
+        // White holes (emitters that raise the grid) don't count: the
+        // camera follows the wells, not where the matter comes from.
+        let white = |e: &&EmitterState| e.bump > 0.0 || e.spike > 0.0 || e.push > 0.0;
+        points.extend(emitters.iter().filter(|e| !white(e)).map(|e| (e.pos, e.rate.max(0.0) / RATE_UNIT)));
         // Colour is already multiplied by intensity, so its brightest channel
         // stands in for the body's intensity.
         points.extend(bodies.iter().map(|b| (b.pos, b.color.iter().cloned().fold(0.0, f32::max))));

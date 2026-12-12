@@ -370,3 +370,385 @@ fn grounded_checkbox_saves_and_loads() {
     let (again, _) = save_edits(&out, &back, [edit("emitters[0].grounded")].iter()).unwrap();
     assert_eq!(again, "emitters:\n  - id: river\n    pos: [0, 0, 0]   # here\n    grounded: false\n");
 }
+
+/// `lattice.hole_tint` and its two colours (Grid card) are added on save
+/// and load back as set; default off with palette colours.
+#[test]
+fn hole_tint_saves_and_loads() {
+    let text = "lattice:\n  spacing: 0.2\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let l = scene.lattice.as_mut().unwrap();
+    assert_eq!(l.hole_tint, 0.0);
+    assert_eq!(hex(&l.well_color), Y::Str("#ffb070".into()));
+    assert_eq!(hex(&l.spike_color), Y::Str("#e8f0ff".into()));
+    l.hole_tint = 0.5;
+    l.well_color = crate::scene_file::parse_value::parse_hex("#ff9050").unwrap();
+    let edits = [edit("lattice.hole_tint"), edit("lattice.well_color")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(out, "lattice:\n  spacing: 0.2\n  well_color: \"#ff9050\"\n  hole_tint: 0.5\n");
+    let (back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.lattice.unwrap().hole_tint, 0.5);
+}
+
+/// The matter shading keys (Scene card) are added on save and load back as
+/// set; default off. And each one's Reset puts the original back.
+#[test]
+fn matter_shading_saves_and_loads() {
+    let text = "fluid:\n  carry: 1\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let f = scene.fluid.as_ref().unwrap();
+    assert_eq!(f.doppler.source, Source::Const(0.0));
+    assert_eq!(f.glow_cap.source, Source::Const(0.0));
+    assert_eq!(f.horizon_fade.source, Source::Const(0.0));
+    let mut edits = Vec::new();
+    for (key, x) in [("doppler", 0.6), ("doppler_speed", 0.8), ("horizon_fade", 0.7), ("horizon_end", 9.0), ("glow_cap", 0.5)] {
+        let path = format!("fluid.{key}");
+        let p = crate::scene_file::with_value(&mut scene, &path, |v| {
+            v.source = Source::Const(x);
+            v.path.clone()
+        })
+        .unwrap();
+        assert_eq!(p, path);
+        edits.push(edit(&path));
+    }
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let f = back.fluid.as_ref().unwrap();
+    assert_eq!(f.doppler.source, Source::Const(0.6));
+    assert_eq!(f.doppler_speed.source, Source::Const(0.8));
+    assert_eq!(f.horizon_fade.source, Source::Const(0.7));
+    assert_eq!(f.horizon_end.source, Source::Const(9.0));
+    assert_eq!(f.glow_cap.source, Source::Const(0.5));
+    // Reset (Scene card): back to the original's (off).
+    let (orig, _) = parse_scene(text, "scene.yaml").unwrap();
+    for key in crate::scene_file::reset::SHADE_KEYS {
+        crate::scene_file::reset::restore_scene(&mut back, &orig, key).unwrap();
+    }
+    assert_eq!(back.fluid.unwrap().doppler.source, Source::Const(0.0));
+}
+
+/// The `world:` saddle keys (Scene card) are added on save and load back as
+/// set; default flat. Reset ("world") puts the original back.
+#[test]
+fn world_bend_saves_and_loads() {
+    let text = "depth:\n  size_attenuation: true\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    assert_eq!(scene.world.bend.source, Source::Const(0.0));
+    let mut edits = Vec::new();
+    for (key, x) in [("bend", 0.8), ("bend_radius", 120.0), ("bend_angle", 30.0)] {
+        let path = format!("world.{key}");
+        let p = crate::scene_file::with_value(&mut scene, &path, |v| {
+            v.source = Source::Const(x);
+            v.path.clone()
+        })
+        .unwrap();
+        assert_eq!(p, path);
+        edits.push(edit(&path));
+    }
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.world.bend.source, Source::Const(0.8));
+    assert_eq!(back.world.bend_radius.source, Source::Const(120.0));
+    assert_eq!(back.world.bend_angle.source, Source::Const(30.0));
+    let (orig, _) = parse_scene(text, "scene.yaml").unwrap();
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "world").unwrap();
+    assert_eq!(back.world.bend.source, Source::Const(0.0));
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "").unwrap();
+    assert_eq!(back.world, orig.world);
+}
+
+/// `container:` (Background haze card): turned on in a file without the
+/// block, it is added whole; a later choice edit lands in the block.
+#[test]
+fn container_saves_and_loads() {
+    let text = "depth:\n  size_attenuation: true\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    assert_eq!(scene.container, Container::default());
+    scene.container.strength.source = Source::Const(0.05);
+    scene.container.wrap = ContainerWrap::AboveBelow;
+    scene.container.colors = vec![[0.0, 0.0, 1.0]];
+    let (out, skipped) = save_edits(text, &scene, [edit("container")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.container.strength.source, Source::Const(0.05));
+    assert_eq!(back.container.wrap, ContainerWrap::AboveBelow);
+    assert_eq!(back.container.colors.len(), 1);
+    back.container.presence = ContainerPresence::Build;
+    back.container.rainbow = true;
+    let (out2, skipped) = save_edits(&out, &back, [edit("container.presence"), edit("container.rainbow")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (again, _) = parse_scene(&out2, "scene.yaml").unwrap();
+    assert_eq!(again.container.presence, ContainerPresence::Build);
+    assert!(again.container.rainbow);
+    // A plain value edit into a file with no block adds the block.
+    let (mut s2, _) = parse_scene(text, "scene.yaml").unwrap();
+    s2.container.drift.source = Source::Const(1.5);
+    let (out3, skipped) = save_edits(text, &s2, [edit("container.drift")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(parse_scene(&out3, "scene.yaml").unwrap().0.container.drift.source, Source::Const(1.5));
+}
+
+#[test]
+fn feed_give_back_saves_and_loads() {
+    let text = "lattice:\n  spacing: 0.1\n  feed:\n    radiate: 0\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    assert_eq!(scene.lattice.as_ref().unwrap().feed.as_ref().unwrap().give_back, 0.1);
+    let f = scene.lattice.as_mut().unwrap().feed.as_mut().unwrap();
+    f.give_back = 0.25;
+    f.radiate = 400.0;
+    let edits = [edit("lattice.feed.give_back"), edit("lattice.feed.radiate")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let f = back.lattice.as_ref().unwrap().feed.as_ref().unwrap();
+    assert_eq!((f.give_back, f.radiate), (0.25, 400.0), "{out}");
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "lattice").unwrap();
+    assert_eq!(back.lattice, orig.lattice);
+}
+
+/// `formation:` settings edited on a spawner's card are saved; a scene
+/// without one gets no `formation` lines.
+#[test]
+fn formation_saves_and_loads() {
+    let text = "spawners:\n  - id: drive\n    on: other\n    life: 2bars\n    formation:\n      shapes: [trefoil, key]\n      hold: 1   # beats\n      faint: 0.6\n    make: emitter\n    template:\n      pos: [0, 0, 0]\n      rate: 0\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let f = scene.spawners[0].formation.as_mut().unwrap();
+    assert_eq!(f.shapes, ["trefoil", "key"]);
+    f.hold = 1.5;
+    f.faint = 0.8;
+    let dirty: Vec<EditOrigin> = ["spawners[0].formation.hold", "spawners[0].formation.faint"].map(edit).to_vec();
+    let (out, skipped) = save_scene_text(text, &scene, &dirty, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out.contains("hold: 1.5   # beats") && out.contains("shapes: [trefoil, key]"), "{out}");
+    let (again, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let g = again.spawners[0].formation.as_ref().unwrap();
+    assert_eq!((g.hold, g.faint, g.size), (1.5, 0.8, 0.5));
+    assert_eq!((g.charge, g.leak, g.release, g.spread), (0.0, 0.1, 3.0, 0.0));
+    // The build-up and direction keys: added on Save, read back.
+    let mut scene = again;
+    let f = scene.spawners[0].formation.as_mut().unwrap();
+    (f.charge, f.leak, f.release, f.spread) = (1.0, 0.5, 35.0, 40.0);
+    let keys = ["charge", "leak", "release", "spread"].map(|k| format!("spawners[0].formation.{k}"));
+    let dirty: Vec<EditOrigin> = keys.iter().map(|k| edit(k.as_str())).collect();
+    let (out2, skipped) = save_scene_text(&out, &scene, &dirty, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (again, _) = parse_scene(&out2, "scene.yaml").unwrap();
+    let g = again.spawners[0].formation.as_ref().unwrap();
+    assert_eq!((g.charge, g.leak, g.release, g.spread, g.hold), (1.0, 0.5, 35.0, 40.0, 1.5));
+    // The shape list (groups allowed) and the look keys: added on Save, read back.
+    assert_eq!((g.edge, g.fuzz), (1.0, 0.0));
+    let mut scene = again;
+    let f = scene.spawners[0].formation.as_mut().unwrap();
+    (f.shapes, f.edge, f.fuzz) = (vec!["cosmos".into(), "whale".into()], 0.7, 0.4);
+    let keys = ["shapes", "edge", "fuzz"].map(|k| format!("spawners[0].formation.{k}"));
+    let dirty: Vec<EditOrigin> = keys.iter().map(|k| edit(k.as_str())).collect();
+    let (out3, skipped) = save_scene_text(&out2, &scene, &dirty, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out3.contains("shapes: [cosmos, whale]"), "{out3}");
+    let (again, _) = parse_scene(&out3, "scene.yaml").unwrap();
+    let g = again.spawners[0].formation.as_ref().unwrap();
+    assert_eq!((g.shapes.clone(), g.edge, g.fuzz), (vec!["cosmos".to_string(), "whale".to_string()], 0.7, 0.4));
+    let plain = "spawners:\n  - id: s\n    on: beat\n    life: 1bar\n    make: vortex\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n";
+    let (scene, _) = parse_scene(plain, "scene.yaml").unwrap();
+    assert!(scene.spawners[0].formation.is_none());
+    let (out, _) = save_scene_text(plain, &scene, &[], &[]).unwrap();
+    assert_eq!(out, plain);
+}
+
+/// `lattice.thin_even` (Grid card) is off by default, is added on save and
+/// loads back as set.
+#[test]
+fn thin_even_saves_and_loads() {
+    let text = "lattice:\n  spacing: 0.2\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let l = scene.lattice.as_mut().unwrap();
+    assert!(!l.thin_even);
+    l.thin_even = true;
+    let edits = [edit("lattice.thin_even")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(out, "lattice:\n  spacing: 0.2\n  thin_even: true\n");
+    let (back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert!(back.lattice.unwrap().thin_even);
+}
+
+/// `lattice.core` (Grid card) is off by default, is added on save as one
+/// map and loads back as set.
+#[test]
+fn core_saves_and_loads() {
+    let text = "lattice:\n  spacing: 0.2\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let l = scene.lattice.as_mut().unwrap();
+    assert_eq!(l.core_size, 0.0);
+    l.core_size = 0.4;
+    l.core_ring = 0.7;
+    let edits = [edit("lattice.core")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let b = back.lattice.unwrap();
+    assert_eq!((b.core_size, b.core_ring), (0.4, 0.7), "{out}");
+    // Changing it again rewrites the same map.
+    let (mut scene2, _) = parse_scene(&out, "scene.yaml").unwrap();
+    scene2.lattice.as_mut().unwrap().core_ring = 0.0;
+    let (out2, _) = save_edits(&out, &scene2, edits.iter()).unwrap();
+    let (back2, _) = parse_scene(&out2, "scene.yaml").unwrap();
+    assert_eq!(back2.lattice.unwrap().core_ring, 0.0, "{out2}");
+    assert!(!out2.contains("glow") && !out2.contains("fade_grid"), "{out2}");
+}
+
+/// `lattice.core.glow` and friends save into the same map and load back.
+#[test]
+fn core_glow_saves_and_loads() {
+    let text = "lattice:\n  spacing: 0.2\n  core: { size: 0.4, ring: 0 }\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let l = scene.lattice.as_mut().unwrap();
+    assert_eq!((l.core_glow, l.core_lopsided, l.core_width, l.core_fade_grid), (0.0, 0.6, 0.08, 0.0));
+    l.core_glow = 0.8;
+    l.core_lopsided = 0.5;
+    l.core_width = 0.1;
+    l.core_fade_grid = 0.3;
+    let edits = [edit("lattice.core")];
+    let (out, skipped) = save_edits(text, &scene, edits.iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let b = parse_scene(&out, "scene.yaml").unwrap().0.lattice.unwrap();
+    assert_eq!((b.core_size, b.core_ring, b.core_glow, b.core_lopsided, b.core_width, b.core_fade_grid), (0.4, 0.0, 0.8, 0.5, 0.1, 0.3), "{out}");
+}
+
+/// A white hole's `deflect` and `deflect_radius` (emitter card) are added
+/// on save and load back as set; default off.
+#[test]
+fn deflect_saves_and_loads() {
+    let text = "emitters:\n  - id: hole\n    pos: [0, 0, 0]\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    assert_eq!(scene.emitters[0].deflect, Value::constant(0.0));
+    scene.emitters[0].deflect = Value::constant(0.8);
+    scene.emitters[0].deflect_radius = Value::constant(0.5);
+    let (out, skipped) = save_edits(text, &scene, [edit("emitters[0].deflect"), edit("emitters[0].deflect_radius")].iter()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out.contains("    deflect: 0.8\n") && out.contains("    deflect_radius: 0.5\n"), "{out}");
+    let (back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let src = |v: &Value| format!("{:?}", v.source);
+    assert_eq!((src(&back.emitters[0].deflect), src(&back.emitters[0].deflect_radius)), (src(&Value::constant(0.8)), src(&Value::constant(0.5))));
+}
+
+/// A black hole's dying away (`fade_out`, `ringdown`, `ring_freq`) edited
+/// on the spawner card is saved and Reset brings it back; a spawner without
+/// them gets no lines.
+#[test]
+fn fade_out_saves_and_loads() {
+    let text = "spawners:\n  - id: wells\n    on: bass\n    life: 2bars\n    make: sink\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    let sp = &scene.spawners[0];
+    assert_eq!((sp.fade_out, sp.ringdown, sp.ring_freq), (0.0, 0.0, 0.0));
+    let (same, _) = save_scene_text(text, &scene, &[], &[]).unwrap();
+    assert_eq!(same, text);
+    assert!(!same.contains("fade_out"), "{same}");
+    let sp = &mut scene.spawners[0];
+    (sp.fade_out, sp.ringdown, sp.ring_freq) = (4.0, 0.5, 1.25);
+    let edits = [edit("spawners[0].fade_out"), edit("spawners[0].ringdown"), edit("spawners[0].ring_freq")];
+    let (out, skipped) = save_scene_text(text, &scene, &edits, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    let sp = &back.spawners[0];
+    assert_eq!((sp.fade_out, sp.ringdown, sp.ring_freq), (4.0, 0.5, 1.25), "{out}");
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[wells]").unwrap();
+    assert_eq!(back.spawners, orig.spawners);
+}
+
+/// Black holes swallowing smaller ones (`swallow`) edited on the spawner
+/// card is saved and Reset brings it back; a spawner without it gets no line.
+#[test]
+fn swallow_saves_and_loads() {
+    let text = "spawners:\n  - id: wells\n    on: bass\n    life: 2bars\n    make: sink\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n      merge: true\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    assert_eq!(scene.spawners[0].swallow, 0.0);
+    let (same, _) = save_scene_text(text, &scene, &[], &[]).unwrap();
+    assert_eq!(same, text);
+    scene.spawners[0].swallow = 1.5;
+    let (out, skipped) = save_scene_text(text, &scene, &[edit("spawners[0].swallow")], &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.spawners[0].swallow, 1.5, "{out}");
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[wells]").unwrap();
+    assert_eq!(back.spawners, orig.spawners);
+}
+
+/// White holes opened by a signal: `on: mix.band.high` (a dotted name is a
+/// signal) saves, loads back as a signal, and Reset brings back the timer.
+#[test]
+fn spawner_on_signal_saves_and_loads() {
+    let text = "spawners:\n  - id: white-holes\n    on: bar   # timer\n    cooldown: 3bars\n    max: 3\n    life: 64bars\n    store: 20\n    make: emitter\n    template:\n      pos: [0, 0, 0]\n      rate: 100\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    assert_eq!(scene.spawners[0].on, SpawnOn::Bar);
+    scene.spawners[0].on = crate::scene_file::on_from_word("mix.band.high");
+    scene.spawners[0].threshold = 0.12;
+    let (out, skipped) = save_scene_text(text, &scene, &[edit("spawners[0].on"), edit("spawners[0].threshold")], &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(out.contains("on: mix.band.high   # timer"), "{out}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!((back.spawners[0].on.clone(), back.spawners[0].threshold), (SpawnOn::Signal("mix.band.high".into()), 0.12));
+    assert_eq!(crate::scene_file::on_from_word("vocals"), SpawnOn::Voice("vocals".into()));
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[white-holes]").unwrap();
+    assert_eq!(back.spawners, orig.spawners);
+}
+
+/// Galaxies: the spawner's `min_gap` and the fluid's swirl / spiral-arm
+/// keys are saved, load back as set (default off), and Reset restores them.
+#[test]
+fn galaxy_keys_save_and_load() {
+    let text = "fluid:\n  carry: 1\nspawners:\n  - id: wells\n    on: bass\n    life: 2bars\n    make: sink\n    template:\n      pos: [0, 0, 0]\n      strength: 1\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    assert_eq!(scene.spawners[0].min_gap, 0.0);
+    let f = scene.fluid.as_ref().unwrap();
+    assert_eq!((f.keep_swirl.source.clone(), f.arms.source.clone(), f.arm_strength.source.clone()), (Source::Const(0.0), Source::Const(0.0), Source::Const(0.0)));
+    let (same, _) = save_scene_text(text, &scene, &[], &[]).unwrap();
+    assert_eq!(same, text);
+    scene.spawners[0].min_gap = 1.6;
+    let mut edits = vec![edit("spawners[0].min_gap")];
+    let keys = [("keep_swirl", 0.7), ("swirl_size", 3.0), ("arms", 2.0), ("arm_strength", 0.12), ("arm_wind", 2.5), ("arm_speed", 1.5)];
+    for (key, x) in keys {
+        let path = format!("fluid.{key}");
+        crate::scene_file::with_value(&mut scene, &path, |v| v.source = Source::Const(x)).unwrap();
+        edits.push(edit(&path));
+    }
+    let (out, skipped) = save_scene_text(text, &scene, &edits, &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.spawners[0].min_gap, 1.6, "{out}");
+    for (key, x) in keys {
+        let got = crate::scene_file::with_value(&mut back, &format!("fluid.{key}"), |v| v.source.clone()).unwrap();
+        assert_eq!(got, Source::Const(x), "{key}: {out}");
+    }
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "spawners[wells]").unwrap();
+    assert_eq!(back.spawners, orig.spawners);
+    for key in crate::scene_file::reset::SHADE_KEYS {
+        crate::scene_file::reset::restore_scene(&mut back, &orig, key).unwrap();
+    }
+    assert_eq!(back.fluid.unwrap().arms.source, Source::Const(0.0));
+}
+
+/// `fluid.settle` (dust from high or low sources glides onto the sheet):
+/// default 0, saved, loads back, and Reset puts it back.
+#[test]
+fn fluid_settle_saves_and_loads() {
+    let text = "fluid:\n  carry: 1\n  dent: 1\n";
+    let (mut scene, _) = parse_scene(text, "scene.yaml").unwrap();
+    let orig = scene.clone();
+    assert_eq!(scene.fluid.as_ref().unwrap().settle.source, Source::Const(0.0));
+    crate::scene_file::with_value(&mut scene, "fluid.settle", |v| v.source = Source::Const(0.4)).unwrap();
+    let (out, skipped) = save_scene_text(text, &scene, &[edit("fluid.settle")], &[]).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let (mut back, _) = parse_scene(&out, "scene.yaml").unwrap();
+    assert_eq!(back.fluid.as_ref().unwrap().settle.source, Source::Const(0.4), "{out}");
+    crate::scene_file::reset::restore_scene(&mut back, &orig, "fluid.settle").unwrap();
+    assert_eq!(back.fluid.unwrap().settle.source, Source::Const(0.0));
+}

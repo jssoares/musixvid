@@ -17,6 +17,12 @@ impl Engine {
                 save_scene_text(&text, self.runtime.scene(), &dirty, &self.overlay.inspector.lists)
             })
             .and_then(|(out, skipped)| {
+                // The first save keeps the file as it was as the scene's
+                // original (what Reset goes back to); later saves leave it.
+                let before = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                if crate::scene_file::reset::keep_original(&path, &before).map_err(|e| format!("cannot keep the original: {e}"))? {
+                    println!("kept the original: {}", crate::scene_file::reset::original_path(&path).display());
+                }
                 // Tell the watcher first, so our own write isn't taken for a hand edit.
                 self.watcher.mark_saved(out.clone());
                 // Re-parses `out` first (refuses broken output), then writes

@@ -34,11 +34,28 @@ struct View {
     fog_density: f32,
     proj_scale: f32,
     size_ref_w: f32,
-    _pad: f32,
+    core_count: f32,  // `lattice.core`: cores in `cores`
+    bend: vec4f,  // world.bend: x = bend / (2 radius), yz = axis that bends up, w = lattice.core.fade_grid
+    cores: array<vec4f, 24>,  // `lattice.core`: per core [xyz centre (bent), w radius], [rgb ring, w glow width], [rgb glow, w spin x lopsided]
 }
 
 @group(0) @binding(0) var<uniform> P: BodyParams;
 @group(0) @binding(1) var<uniform> V: View;
+
+// `world.bend`: the whole world drawn on a very big saddle (the curved-world
+// trick). Up towards the camera side (+z) along the axis V.bend.yz, down
+// across it, centred on the camera's ground position so it looks the same
+// wherever it travels. Applied only at the world -> clip step: the
+// simulation stays flat. Off (x = 0): the point is untouched.
+fn bend(p: vec3f) -> vec3f {
+    if (V.bend.x == 0.0) {
+        return p;
+    }
+    let d = p.xy - V.cam_pos.xy;
+    let a = dot(d, V.bend.yz);
+    let b = dot(d, vec2f(V.bend.z, -V.bend.y));
+    return vec3f(p.xy, p.z + V.bend.x * (a * a - b * b));
+}
 
 const PI: f32 = 3.14159265;
 
@@ -82,7 +99,7 @@ fn vs_body(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     var out: VOut;
     out.local = local;
     out.index = ii;
-    let clip = V.view_proj * vec4f(b.pos_size.xyz, 1.0);
+    let clip = V.view_proj * vec4f(bend(b.pos_size.xyz), 1.0);
     if (clip.w <= 1e-4 || ii >= P.count) {
         // Behind the camera (or unused): park the vertex off screen.
         out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
@@ -422,4 +439,103 @@ fn fs_body(in: VOut) -> @location(0) vec4f {
         shade = inside * in.fog;
     }
     return vec4f(rgb, shade);
+}
+
+// `lattice.core`: a black hole's core, one instance per V.cores entry.
+// Drawn FIRST in the pass, as an exact sphere silhouette: the quad lies in
+// the plane of the circle where the camera's sight lines just graze the
+// sphere (centre S - n r^2/d, radius r sqrt(d^2 - r^2)/d), so `local`
+// length 1 is the true outline from any angle and perspective. Inside it is
+// opaque black (alpha 1 wipes the background); the passes drawn after test
+// themselves against the same sphere (core_hides) and skip what it hides.
+// Just outside the edge: a thin photon ring (V.cores[3k + 1].rgb), and/or
+// the glow of a feeding hole (V.cores[3k + 2], `core.glow`): a soft warm
+// halo, brighter where the swirling matter comes towards the camera.
+struct CoreOut {
+    @builtin(position) clip: vec4f,
+    @location(0) local: vec2f,
+    @location(1) @interpolate(flat) ring: vec3f,
+    // `core.glow`: rgb = colour x brightness x fed, w = width (radii).
+    @location(2) @interpolate(flat) glow: vec4f,
+    // How fast the matter at `local` direction (x, y) comes towards the
+    // camera (dot with the unit direction; spin sense and `lopsided` in).
+    @location(3) @interpolate(flat) beam: vec2f,
+}
+
+const CORE_REACH: f32 = 1.6; // quad half-size in silhouette radii (room for the ring)
+
+@vertex
+fn vs_core(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> CoreOut {
+    var corners = array<vec2f, 6>(
+        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+        vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0),
+    );
+    let k = min(ii, 7u);
+    let s = V.cores[3u * k];
+    var out: CoreOut;
+    out.local = corners[vi] * CORE_REACH;
+    out.ring = V.cores[3u * k + 1u].rgb;
+    let g = V.cores[3u * k + 2u];
+    out.glow = vec4f(g.rgb, V.cores[3u * k + 1u].w);
+    out.beam = vec2f(0.0);
+    let v = s.xyz - V.cam_pos.xyz;
+    let d = length(v);
+    if (d <= s.w * 1.001 || ii >= u32(V.core_count)) {
+        out.clip = vec4f(2.0, 2.0, 2.0, 1.0); // camera inside, or unused
+        return out;
+    }
+    let n = v / d;
+    let up = select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), abs(n.z) > 0.9);
+    let u = normalize(cross(n, up));
+    let w = cross(u, n);
+    let centre = s.xyz - n * (s.w * s.w / d);
+    let rho = s.w * sqrt(d * d - s.w * s.w) / d;
+    let world = centre + rho * (out.local.x * u + out.local.y * w);
+    out.clip = V.view_proj * vec4f(world, 1.0);
+    // Doppler: matter at the edge in direction e = x u + y w circles the
+    // well's z axis (velocity along z x e, w = spin sense x lopsided); its
+    // speed towards the camera is that along -n, linear in (x, y). From
+    // straight above the orbit is across the view: no lopsidedness.
+    let zx = vec3f(0.0, 0.0, 1.0);
+    out.beam = g.w * vec2f(dot(cross(zx, u), -n), dot(cross(zx, w), -n));
+    return out;
+}
+
+@fragment
+fn fs_core(in: CoreOut) -> @location(0) vec4f {
+    let l = length(in.local);
+    let aa = max(fwidth(l), 1e-4);
+    // Opaque black up to the outline (antialiased over about a pixel).
+    let inside = 1.0 - smoothstep(1.0 - aa, 1.0 + 0.5 * aa, l);
+    // Photon ring: a thin gaussian band just outside the outline, 3 % of the
+    // radius wide but never under ~a pixel (so it never flickers away) nor
+    // over ~3 pixels (a huge core still gets a hairline). When a pixel is
+    // wider than 3 %, the band dims by as much: a small (far) core gets a
+    // faint hairline, not a fat bright circle.
+    let rw = max(0.8 * aa, min(0.03, 3.0 * aa));
+    let x = (l - 1.0 - rw) / rw;
+    let ring = exp(-x * x) * min(1.0, 0.03 / rw) * (1.0 - smoothstep(CORE_REACH - 0.3, CORE_REACH, l));
+    var rgb = in.ring * ring * (1.0 - inside);
+    // `core.glow`: hot matter just outside the edge of a feeding hole. A
+    // soft halo fading outwards over `width` radii, with a brighter inner
+    // rim hugging the silhouette; amber-gold, warm white at the very edge;
+    // beamed: brighter where the matter comes towards us (a crescent).
+    if (in.glow.r + in.glow.g + in.glow.b > 0.0) {
+        let gw = max(in.glow.w, aa);
+        let o = max(l - 1.0, 0.0) / gw;
+        let rim = exp(-o * o * 16.0);
+        let halo = 0.7 * exp(-2.0 * o) + 0.3 * rim;
+        let dop = dot(in.local / max(l, 1e-4), in.beam);
+        let beam = pow(max(1.0 + 0.5 * dop, 0.0), 3.0);
+        let lum = max(in.glow.r, max(in.glow.g, in.glow.b));
+        // Only the inner rim on the bright side turns towards a warm white
+        // (a bit brighter than the amber, never a neutral grey).
+        let hot = clamp(0.4 * rim * min(beam, 1.5), 0.0, 1.0);
+        let col = mix(in.glow.rgb, vec3f(1.0, 0.86, 0.62) * lum * 1.3, hot);
+        // A small (far) core: a pixel is wider than the halo, so dim it by
+        // as much (a faint warm point, not a fat disc).
+        let far = min(1.0, in.glow.w / aa) * (1.0 - smoothstep(CORE_REACH - 0.3, CORE_REACH, l));
+        rgb += col * halo * beam * far * (1.0 - inside);
+    }
+    return vec4f(rgb, inside);
 }

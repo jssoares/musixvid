@@ -49,6 +49,8 @@ pub enum Source {
     SectionLast,
     /// 0..1 through the whole track.
     SongProgress,
+    /// Beats per second right now (the tempo / 60), from the beat grid.
+    Tempo,
     /// The section label; only meaningful followed by `map`.
     Section,
     /// The output's orientation label (`portrait`/`landscape`); only with `map`.
@@ -235,6 +237,20 @@ pub struct Emitter {
     /// swirls and the wind leave them alone; only `fields` gravity and drag
     /// move them. For things painted on the land (rivers, moss).
     pub grounded: bool,
+    /// The `matter:` state its particles start in (`matter:`, "" = none).
+    pub matter: String,
+    /// A gentle hill in the grid under the emitter (height; 0 = none).
+    pub bump: Value,
+    /// White hole: an upward spike in the grid under it (height; 0 = none).
+    pub spike: Value,
+    /// White hole: how hard it pushes the grid lines outward (0 = none, 1 = most).
+    pub push: Value,
+    /// White hole: steers passing matter round it (`deflect:`, 0 = none):
+    /// the inward part of a particle's motion turns sideways, so foreign
+    /// matter flows round the hole while its own spray (outward) is untouched.
+    pub deflect: Value,
+    /// How far the deflection reaches (`deflect_radius:`, default 0.3).
+    pub deflect_radius: Value,
 }
 
 /// The look of one particle. Fixed per scene (not bindable), because it is
@@ -473,6 +489,132 @@ pub struct Follow {
     pub smooth: Value,
 }
 
+/// `container:`: a soft procedural haze behind everything, so the world
+/// feels held inside something instead of floating in a void. Computed per
+/// pixel from the viewing direction (no sprites). Off by default
+/// (`strength: 0`): no draw at all, scenes without it render as before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Container {
+    /// How bright the haze is at full presence (0 = off). Keep it small.
+    pub strength: Value,
+    /// How many tones (swirls) wrap round the camera (rounded, 1..8).
+    pub tones: Value,
+    /// The tones' colours (linear RGB); empty = taken from the palette.
+    pub colors: Vec<[f32; 3]>,
+    /// A continuous hue wrap instead of the tone colours.
+    pub rainbow: bool,
+    pub wrap: ContainerWrap,
+    /// Pattern size: bigger = more, smaller swirls.
+    pub scale: Value,
+    /// How fast the pattern drifts (turns per minute, integrated over time).
+    pub drift: Value,
+    /// How fuzzy the borders between tones are, 0..1.
+    pub softness: Value,
+    /// How much the far grid fades into the haze, 0..1.
+    pub grid_fade: Value,
+    pub presence: ContainerPresence,
+    /// Presence added on top (e.g. on big moments); the only presence in
+    /// `presence: flash`.
+    pub flash: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerWrap {
+    /// Tones chase each other round the horizon.
+    Horizon,
+    /// Light above, dark below, with an S-shaped border.
+    AboveBelow,
+    /// Spirals towards two poles.
+    Sphere,
+}
+
+impl ContainerWrap {
+    pub const NAMES: [&str; 3] = ["horizon", "above_below", "sphere"];
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+    pub fn from_name(s: &str) -> Option<ContainerWrap> {
+        [ContainerWrap::Horizon, ContainerWrap::AboveBelow, ContainerWrap::Sphere].into_iter().find(|w| w.name() == s)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerPresence {
+    Always,
+    /// Rises with the song's progress (faint at the start, full at the end).
+    Build,
+    /// Only `flash`.
+    Flash,
+}
+
+impl ContainerPresence {
+    pub const NAMES: [&str; 3] = ["always", "build", "flash"];
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+    pub fn from_name(s: &str) -> Option<ContainerPresence> {
+        [ContainerPresence::Always, ContainerPresence::Build, ContainerPresence::Flash].into_iter().find(|w| w.name() == s)
+    }
+}
+
+impl Container {
+    /// The bindable keys, in file order.
+    pub const VALUES: [&str; 7] = ["strength", "tones", "scale", "drift", "softness", "grid_fade", "flash"];
+    pub fn values_mut(&mut self) -> [(&'static str, &mut Value); 7] {
+        [
+            ("strength", &mut self.strength),
+            ("tones", &mut self.tones),
+            ("scale", &mut self.scale),
+            ("drift", &mut self.drift),
+            ("softness", &mut self.softness),
+            ("grid_fade", &mut self.grid_fade),
+            ("flash", &mut self.flash),
+        ]
+    }
+}
+
+impl Default for Container {
+    fn default() -> Container {
+        let v = |k: &str, x: f32| Value { path: format!("container.{k}"), ..Value::constant(x) };
+        Container {
+            strength: v("strength", 0.0),
+            tones: v("tones", 2.0),
+            colors: Vec::new(),
+            rainbow: false,
+            wrap: ContainerWrap::Horizon,
+            scale: v("scale", 1.0),
+            drift: v("drift", 0.3),
+            softness: v("softness", 0.6),
+            grid_fade: v("grid_fade", 0.0),
+            presence: ContainerPresence::Always,
+            flash: v("flash", 0.0),
+        }
+    }
+}
+
+/// `world:`: the whole world's shape. Only drawing changes (the final
+/// world -> clip step); the simulation and all motion stay flat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct World {
+    /// How much the world bends into a saddle (0 = flat, off; 1 = the full
+    /// curvature of `bend_radius`). Height is offset by
+    /// bend * (a^2 - b^2) / (2 bend_radius), with (a, b) the offset from the
+    /// camera's ground position along / across `bend_angle`: up (towards the
+    /// camera side, +z) along that axis, down across it.
+    pub bend: Value,
+    /// The saddle's radius of curvature (scene units): the bigger, the gentler.
+    pub bend_radius: Value,
+    /// The axis that bends up, in degrees from +y (ahead), turning towards +x.
+    pub bend_angle: Value,
+}
+
+impl Default for World {
+    fn default() -> World {
+        let v = |k: &str, x: f32| Value { path: format!("world.{k}"), ..Value::constant(x) };
+        World { bend: v("bend", 0.0), bend_radius: v("bend_radius", 100.0), bend_angle: v("bend_angle", 0.0) }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Depth {
     pub fog_density: Value,
@@ -555,6 +697,91 @@ pub struct Lattice {
     pub scroll: [Value; 2],
     /// Mountains and a winding valley (`terrain:`); None = a flat grid.
     pub terrain: Option<Terrain>,
+    /// The grid grows finer around wells that swallow matter (`feed:`).
+    /// None = off (the grid never changes).
+    pub feed: Option<Feed>,
+    /// Fade the grid's lines where they crowd together on screen (`thin:`,
+    /// a gap as a fraction of the screen height; lines closer than that
+    /// dim, gone at 40 % of it). 0 = off. Hides the bright band the far
+    /// grid makes at a grazing angle.
+    pub thin: f32,
+    /// `thin_even: true`: fade both line directions by the cell's smaller
+    /// on-screen side, so the far grid fades out as whole squares (the
+    /// lines towards the horizon fade where the lines across do). Off by
+    /// default: each line fades by its own gap to the next parallel line.
+    pub thin_even: bool,
+    /// `core: { size, ring }`: every black hole (a well that pulls) gets a
+    /// solid black sphere at the bottom of its funnel that hides everything
+    /// inside and behind it. `size` = its radius as a share of the funnel's
+    /// depth (0 = off, the default); `ring` = brightness of the thin photon
+    /// ring at its edge (0 = none).
+    /// `glow` (0 = off, the default): instead of (or with) the ring, the
+    /// edge of a FEEDING hole glows: a soft amber-gold halo (`well_color`),
+    /// warm white at the very edge, brighter on the side where the swirling
+    /// matter comes towards the camera, as bright as the hole is currently
+    /// swallowing (a starving hole is pure black). `lopsided` = how much
+    /// brighter that side is (0 = even), `width` = how far the halo reaches
+    /// (share of the radius), `fade_grid` = grid lines fade out over that
+    /// share of the radius as they near the core (0 = off).
+    pub core_size: f32,
+    pub core_ring: f32,
+    pub core_glow: f32,
+    pub core_lopsided: f32,
+    pub core_width: f32,
+    pub core_fade_grid: f32,
+    /// Colour shift near holes (`hole_tint:`, 0..1, 0 = off): down a well's
+    /// dent the lines turn towards `well_color` (redshift), up a white
+    /// hole's spike towards `spike_color` (blueshift). Colour only.
+    pub hole_tint: f32,
+    /// Linear RGB at the bottom of a well (`well_color:`).
+    pub well_color: [f32; 3],
+    /// Linear RGB at the tip of a spike (`spike_color:`).
+    pub spike_color: [f32; 3],
+}
+
+/// `lattice.feed`: wells that swallow matter feed the grid around them.
+/// Extra lines appear between the old ones (half, then quarter spacing),
+/// spread outward, start bright, and fade back once feeding stops. The well
+/// also slowly sends faint grains back out (`radiate`).
+/// Plain numbers (not bindable): they describe how the world works.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Feed {
+    /// How fast a well feeds, per second, per unit of its pull. Fed 1 =
+    /// cells split in two, fed 2 = cells split in four.
+    pub rate: f32,
+    /// Largest reach of the finer mesh around a well, scene units.
+    pub radius: f32,
+    /// How fast the finer mesh spreads outward, scene units per second.
+    pub spread: f32,
+    /// Seconds to fade back to the normal grid once feeding stops.
+    pub fade: f32,
+    /// Extra brightness of freshly grown lines (0 = none).
+    pub bright: f32,
+    /// Grains per second sent back out by a fully fed well (0 = none).
+    pub radiate: f32,
+    /// Matter state of those grains (`matter.states` name; "" = default).
+    pub matter: String,
+    /// `wide`: how fast (scene units per second) a front of finer grid
+    /// spreads out from a feeding well over the WHOLE grid, like a slow
+    /// tide: half spacing first, quarter spacing behind it as feeding goes
+    /// on. 0 = off (finer grid only in a patch of `radius` round the well).
+    pub wide: f32,
+    /// With `wide`: seconds the whole grid takes to relax from quarter
+    /// spacing back to the normal grid once a wave has crossed it.
+    pub relax: f32,
+    /// `inflow`: how hard pulling wells squeeze the grid. Round each well
+    /// the grid's own lines are pulled in towards its core (bunched up, so
+    /// the grid looks finer there); a hungry well tightens to 4 x this many
+    /// halvings at its core (0.5 = cells a quarter as wide) over ~2.5 s,
+    /// a weak one less; 0 = off.
+    pub inflow: f32,
+    /// With `inflow`: seconds a well takes to let go of the grid once it
+    /// stops feeding.
+    pub letgo: f32,
+    /// `give_back`: share (0..1) of the matter a well has actually
+    /// swallowed that it may send back out as `radiate` grains. A well
+    /// that has eaten nothing sends nothing (default 0.1).
+    pub give_back: f32,
 }
 
 /// `lattice.terrain`: lifts the grid into mountains around a winding valley
@@ -754,6 +981,10 @@ pub struct Scene {
     pub file: String,
     pub camera: Camera,
     pub depth: Depth,
+    /// `world:` (the saddle bend); default flat.
+    pub world: World,
+    /// `container:` (the background haze); default off.
+    pub container: Container,
     /// Scene signals in the order written (the runtime sorts them).
     pub signals: Vec<(String, Value)>,
     pub emitters: Vec<Emitter>,
@@ -770,6 +1001,10 @@ pub struct Scene {
     pub spawners: Vec<Spawner>,
     /// Held particles that count as mass 1.0 (`absorb_scale:`, default 2000).
     pub absorb_scale: f32,
+    /// The flowing field particles ride in (`fluid:`); None = no fluid.
+    pub fluid: Option<super::matter::Fluid>,
+    /// States particles can be in and the changes between them (`matter:`).
+    pub matter: super::matter::Matter,
 }
 
 /// Per-instance sources, valid only inside `spawners[].template`. They are
@@ -784,7 +1019,7 @@ pub struct Scene {
 /// frame late, see `focus.rs`), `moves.*` from `camera.moves` (see `moves.rs`).
 pub const FOCUS_SOURCES: [&str; 7] = ["focus.x", "focus.y", "focus.z", "focus.spread", "focus.activity", "moves.lane", "moves.side"];
 
-pub const INSTANCE_SOURCES: [&str; 8] = ["age", "age_s", "strength", "seed", "seed2", "mass", "arrival", "to_event"];
+pub const INSTANCE_SOURCES: [&str; 9] = ["age", "age_s", "strength", "seed", "seed2", "mass", "arrival", "to_event", "store"];
 
 /// What makes a spawner fire.
 #[derive(Debug, Clone, PartialEq)]
@@ -794,7 +1029,17 @@ pub enum SpawnOn {
     Beat,
     Bar,
     Section,
+    /// An analysis signal (a dotted name, e.g. `mix.band.high`), spawners
+    /// only: it can fire while the signal, averaged over the last
+    /// `SIGNAL_WINDOW` seconds, is at or above the spawner's `threshold`
+    /// (checked every `SIGNAL_STEP` s; `cooldown` and `max` pace it).
+    Signal(String),
 }
+
+/// `SpawnOn::Signal`: how often the signal is checked, and how long it is
+/// averaged over (so one bright flicker does not open anything).
+pub const SIGNAL_STEP: f64 = 0.1;
+pub const SIGNAL_WINDOW: f64 = 2.0;
 
 /// The entity a spawner makes copies of.
 #[allow(clippy::large_enum_variant)]
@@ -825,5 +1070,88 @@ pub struct Spawner {
     /// and can let a thing travel in and arrive exactly on the hit.
     pub lead: Period,
     pub template: Template,
+    /// White holes: how much matter each instance holds, in seconds of
+    /// emptying at `drain` 1 (0 = off: instances live their `life`). The
+    /// instance retires once it is empty; `from: store` reads what's left.
+    pub store: f32,
+    /// How fast the store empties (per second; analysis-only inputs, like
+    /// `accumulate`). Kept as an `accumulate` of the input so the level
+    /// left is a pure function of time. None = 1 per second.
+    pub drain: Option<Value>,
+    /// Wandering: speed of each instance's own smooth noise path (scene
+    /// units per second, roughly); 0 = off.
+    pub wander: f32,
+    /// ...and how far it strays from its `pos` (scene units).
+    pub reach: f32,
+    /// `formation:` (emitter spawners only): each hit throws out a faint
+    /// rigid figure of particles from in front of the camera (None = off).
+    pub formation: Option<Formation>,
+    /// Black holes dying away (sink spawners; all 0 = off): after its
+    /// `life` an instance lingers `fade_out` more seconds while its pull,
+    /// funnel, core and squeeze shrink smoothly to nothing...
+    pub fade_out: f32,
+    /// ...with a ringdown: decaying wobbles of size and depth, this big
+    /// (0..1; scaled by the hole's strength, so weak holes just fade)...
+    pub ringdown: f32,
+    /// ...this many per second.
+    pub ring_freq: f32,
+    /// Black holes swallowing smaller ones (sink spawners with `merge`;
+    /// 0 = off): seconds a swallowed hole takes to be drawn into the
+    /// survivor while shrinking, and the survivor to grow. When on, a well
+    /// without a body uses its visible dark core (`lattice.core`) as its rim.
+    pub swallow: f32,
+    /// Room between holes (0 = off): a new instance is not made when it
+    /// would appear closer than this (scene units) to a live instance of
+    /// any spawner that also has a `min_gap`.
+    pub min_gap: f32,
     pub line: usize,
+}
+
+/// A spawner's `formation:` block. Each instance, on its first frame,
+/// throws one figure of particles (shape picked at random per hit) out of
+/// the camera lens. It flies forward holding its form for `hold` beats,
+/// then breaks up into ordinary particles of the emitter template (its
+/// colour, size, life, matter and weight; its `pos` and `rate` are unused).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Formation {
+    /// Shape or group names to pick from (see `crate::formation::SHAPES`
+    /// and `GROUPS`; `all` = every shape); empty = the old eight.
+    pub shapes: Vec<String>,
+    /// Share of a shape's specks on its outline (1 = all of them, the old
+    /// look); the rest make a sparse soft fill inside.
+    pub edge: f32,
+    /// How far outline specks may stray past the edge (0 = a clean line).
+    pub fuzz: f32,
+    /// Beats it holds together before falling apart.
+    pub hold: f32,
+    /// Size on screen (1 = as tall as the picture) at full hit strength.
+    pub size: f32,
+    /// Particles in a figure at full hit strength.
+    pub count: f32,
+    /// 0 = full template brightness .. 1 = invisible.
+    pub faint: f32,
+    /// How far from the middle of the picture figures start (0 = centre, 1 = edge).
+    pub off_centre: f32,
+    /// Forward speed (scene units per second).
+    pub speed: f32,
+    /// How fast its specks drift apart while it holds (it diffuses
+    /// into dust gradually, no sudden break).
+    pub scatter: f32,
+    /// Build-up per hit (times the hit's strength); 0 = every hit throws
+    /// a shape. Above 0, hits only fill a store, and one shape leaves
+    /// when the store reaches `release` (the store then empties).
+    pub charge: f32,
+    /// How much of the store leaks away per second.
+    pub leak: f32,
+    /// The store level that releases a shape.
+    pub release: f32,
+    /// Cone half-angle (degrees) of the directions shapes leave in
+    /// (0 = straight ahead and a little down).
+    pub spread: f32,
+}
+
+impl Default for Formation {
+    fn default() -> Self {
+        Formation { shapes: Vec::new(), edge: 1.0, fuzz: 0.0, hold: 1.0, size: 0.5, count: 800.0, faint: 0.6, off_centre: 0.5, speed: 1.0, scatter: 0.08, charge: 0.0, leak: 0.1, release: 3.0, spread: 0.0 }
+    }
 }

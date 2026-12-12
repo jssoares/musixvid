@@ -78,6 +78,11 @@ impl Engine {
         {
             self.runtime.set_sink_weights(&weights);
         }
+        if let Some(eaten) = self.eaten.poll(&self.gpu.device)
+            && !self.deterministic
+        {
+            self.runtime.add_sink_eaten(&eaten);
+        }
 
         // The inspector's copy of the scene (taken here, before the GPU
         // borrows below; its live numbers are at most one frame old).
@@ -96,16 +101,21 @@ impl Engine {
             params.gravity[3] = 0.05 * REFERENCE_PARTICLES / self.particles.count as f32;
             params.resolution = [self.scene.width as f32, self.scene.height as f32];
             self.particles.write_params(queue, &params);
+            self.particles.write_formations(queue, &self.packer.formations);
+            let fluid = crate::fluid::pack(&state, self.particles.fluid_cells(), self.particles.count);
+            self.particles.write_fluid(queue, fluid);
             self.particles.reset_counters(queue);
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("step") });
             self.particles.encode_update(&mut encoder);
             let last = i + 1 == steps.len();
             if last {
                 self.particles.copy_mass(&mut encoder, &mut self.mass, self.packer.slot_keys());
+                self.particles.copy_eaten(&mut encoder, &mut self.eaten, self.packer.slot_keys());
             }
             queue.submit([encoder.finish()]);
             if last {
                 self.mass.after_submit();
+                self.eaten.after_submit();
             }
             self.last_ctx = ctx;
             self.last_state = state;
@@ -117,11 +127,13 @@ impl Engine {
 
         // 3. record the drawing. A command encoder collects commands; nothing
         // runs on the GPU until the finished buffer is submitted to the queue.
-        let view = ViewUniform::new(&camera, &depth, aspect);
+        let mut view = ViewUniform::new(&camera, &depth, aspect);
+        lattice::add_cores(&mut view, state.lattice.as_ref(), &state.sinks);
         self.particles.write_view(queue, &view);
         let time = self.last_ctx.t as f32;
         let lattice = state.lattice.as_ref().map(|l| lattice::pack(l, &state.sinks, &camera, aspect, time));
         self.lattice.write(queue, lattice.as_ref(), &view);
+        self.lattice.haze.write(queue, crate::haze::pack(state.container.as_ref(), &camera, aspect).as_ref());
         self.bodies.write(queue, &state.bodies, &view, aspect, time);
         self.bloom.set_threshold(queue, state.render.bloom_threshold);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
@@ -133,6 +145,11 @@ impl Engine {
         let mut frames = Vec::new();
         let mut extra_buffers = Vec::new();
         let mut overlay_data = self.overlay_data();
+        // Timeline event marks follow the scene's spawners (rebuilt on edits).
+        if self.overlay.visible && self.overlay.timeline.marks_gen != Some(self.runtime.generation()) {
+            let marks = self.runtime.spawn_marks();
+            self.overlay.timeline.set_marks(self.runtime.generation(), marks);
+        }
         overlay_data.inspector = inspector;
         overlay_data.markers = self.markers(&state, &camera, aspect);
         overlay_data.manual_camera = self.fly.is_manual();
@@ -180,6 +197,15 @@ impl Engine {
         }
 
         // 5. apply anything changed in the overlay.
+        if let Some(t) = overlay_data.seek_to {
+            self.seek(t);
+        }
+        if overlay_data.toggle_play {
+            if self.playback.finished() {
+                self.seek(0.0);
+            }
+            self.playback.toggle();
+        }
         if (overlay_data.reload_scene || overlay_data.inspector.revert) && self.watcher.reload().is_some() {
             self.rebuild_runtime();
         } else if !overlay_data.inspector.changed
@@ -196,6 +222,9 @@ impl Engine {
                 Ok(()) => self.overlay.inspector.accept(),
                 Err(e) => self.overlay.inspector.reject(e.to_string()),
             }
+        }
+        if overlay_data.inspector.release_view {
+            self.fly.release();
         }
         if overlay_data.inspector.save {
             self.save_scene();
@@ -258,6 +287,8 @@ impl Engine {
             centre: [0.0; 3],
             manual_camera: false,
             track: self.track_panel(),
+            seek_to: None,
+            toggle_play: false,
         }
     }
 
@@ -313,6 +344,6 @@ impl Engine {
         signals.dedup();
         let mut voices: Vec<String> = names.voices.iter().cloned().collect();
         voices.sort();
-        InspectorData { scene: Some(scene), signals, voices, sounds: names.sounds.clone(), changed: false, revert: false, save: false }
+        InspectorData { scene: Some(scene), signals, voices, sounds: names.sounds.clone(), changed: false, revert: false, save: false, release_view: false, path: Some(self.watcher.path().to_path_buf()) }
     }
 }

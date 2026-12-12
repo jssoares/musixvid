@@ -17,10 +17,13 @@ pub enum ListEdit {
     Duplicate { list: String, from: String, id: String },
     /// Delete the item with this id (for `lattice`, the whole block).
     Remove { list: String, id: String },
+    /// Reset: put `section` back as the scene's original file writes it
+    /// (`original` is that file's whole text). See restore.rs.
+    Restore { section: String, original: String },
 }
 
 /// Leading spaces of a line.
-fn indent(line: &str) -> usize {
+pub(super) fn indent(line: &str) -> usize {
     line.len() - line.trim_start_matches(' ').len()
 }
 
@@ -30,7 +33,7 @@ fn line_of(text: &str, offset: usize) -> usize {
 }
 
 /// The parsed list item with this id.
-fn item_node<'a>(root: &'a SNode, list: &str, id: &str) -> Option<&'a SNode> {
+pub(super) fn item_node<'a>(root: &'a SNode, list: &str, id: &str) -> Option<&'a SNode> {
     let SKind::Seq(items) = &find(root, list)?.kind else { return None };
     items.iter().find(|it| id_node(it).is_some_and(|n| matches!(&n.kind, SKind::Str(s) if s == id)))
 }
@@ -45,7 +48,7 @@ fn id_node(item: &SNode) -> Option<&SNode> {
 /// WHY the parser's span and not indentation: an item may hold blank lines
 /// or odd indents; its own last value says where it really ends. We still
 /// use lines at the front, to take the `- ` / `lattice:` before the node.
-fn node_lines(text: &str, lines: &[&str], node: &SNode, lattice: bool) -> Option<(usize, usize)> {
+pub(super) fn node_lines(text: &str, lines: &[&str], node: &SNode, lattice: bool) -> Option<(usize, usize)> {
     let line = line_of(text, node.start);
     let start = if lattice {
         lines.iter().position(|l| l.starts_with("lattice:"))?
@@ -74,6 +77,7 @@ pub(super) fn apply_list_edit(text: &str, edit: &ListEdit) -> Result<String, Str
     let lines: Vec<&str> = text.lines().collect();
     let join = |parts: &[&str]| parts.iter().map(|l| format!("{l}\n")).collect::<String>();
     match edit {
+        ListEdit::Restore { section, original } => super::restore::restore_text(text, original, section),
         ListEdit::Remove { list, id } => {
             let root = read(text)?;
             let (start, end, _) = locate(text, &lines, &root, list, id).ok_or(format!("{list}: no `{id}` in the file"))?;
@@ -195,13 +199,32 @@ pub fn save_scene_text(text: &str, scene: &Scene, dirty: &[EditOrigin], lists: &
         want(&format!("vortices[{}].body.shape", v.id), None);
     }
     for sp in &scene.spawners {
-        for k in ["on", "threshold", "max", "cooldown", "life", "lead"] {
+        for k in ["on", "threshold", "max", "cooldown", "life", "lead", "store", "wander", "reach", "fade_out", "ringdown", "ring_freq", "swallow", "min_gap"] {
             let path = format!("spawners[{}].{k}", sp.id);
-            // WHY: a new spawner without a lead needn't get a `lead: 0` line.
-            if k == "lead" && sp.lead == crate::scene_file::model::Period::Seconds(0.0) && is_new(&path) {
+            // WHY: a new spawner without a lead needn't get a `lead: 0` line
+            // (nor `store`/`wander`/`reach: 0`: white-hole settings left off).
+            let off = match k {
+                "lead" => sp.lead == crate::scene_file::model::Period::Seconds(0.0),
+                "store" => sp.store == 0.0,
+                "wander" => sp.wander == 0.0,
+                "reach" => sp.reach == 0.0,
+                "fade_out" => sp.fade_out == 0.0,
+                "ringdown" => sp.ringdown == 0.0,
+                "ring_freq" => sp.ring_freq == 0.0,
+                "swallow" => sp.swallow == 0.0,
+                "min_gap" => sp.min_gap == 0.0,
+                _ => false,
+            };
+            if off && is_new(&path) {
                 continue;
             }
             want(&path, None);
+        }
+        // `formation:` (only when the spawner has one).
+        if sp.formation.is_some() {
+            for k in ["shapes", "edge", "fuzz", "hold", "size", "count", "faint", "off_centre", "speed", "scatter", "charge", "leak", "release", "spread"] {
+                want(&format!("spawners[{}].formation.{k}", sp.id), None);
+            }
         }
     }
     let is_list = |p: &str| ["emitters[", "sinks[", "vortices[", "spawners["].iter().any(|l| p.starts_with(l));
