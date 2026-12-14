@@ -1,0 +1,40 @@
+# A Mandelbrot dive into Seahorse Valley: the zoom follows the song's
+# progress, from the whole set at the start to ~2^14 deeper at the end
+# (about as deep as float32 allows before the picture turns blocky).
+
+camera:
+  projection: perspective
+  pos: [0, -3, 1]
+  target: [0, 0, 0]
+  fov: 55
+  up: [0, 0, 1]
+
+signals:
+  level: { from: mix.rms, smooth: 0.4 }
+
+fractal:
+  - kind: mandelbrot
+    # A spiral deep in Seahorse Valley (between the main body and the bulb).
+    center: [-0.743643887, 0.131825904]
+    zoom: { from: song.progress, range: [0, 14] }
+    rotation: { from: song.progress, range: [0, 90] }
+    # More steps as we go deeper (the edge needs them).
+    iterations: { from: song.progress, range: [150, 900] }
+    colors: ["#020308", "#0d2a5c", "#2f8fbf", "#f4f0d0", "#e08a2c", "#5a1020"]
+    color_cycle: { accumulate: { hits: bass }, scale: 0.03 }
+    color_density: 0.025
+    strength: { from: level, range: [0.6, 0.85] }
+    edge_glow: 0.4
+    interior: 1.0
+
+palette:
+  default: ["#02040a", "#1a3a6a", "#d0e4ff"]
+
+render:
+  background: "#000000"
+  exposure: 1.0
+  bloom: { intensity: 0.4, threshold: 1.0 }
+
+post:
+  vignette: 0.3
+  grain: 0.02

@@ -436,6 +436,9 @@ fn for_each_value(s: &Scene, f: &mut dyn FnMut(&Value, bool)) {
         }
     }
     s.container.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
+    for fr in &s.fractals {
+        fr.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
+    }
     // `values_mut` wants `&mut`; this runs once per load.
     if let Some(fl) = &s.fluid {
         fl.clone().values_mut().iter().for_each(|(_, v)| f(v, false));

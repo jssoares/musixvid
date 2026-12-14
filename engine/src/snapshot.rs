@@ -207,6 +207,7 @@ struct Renderer {
     /// What each sink ate since the last copy (`lattice.feed.give_back`).
     eaten: MassReadback,
     lattice: Lattice,
+    layers: crate::layer::Layers,
     bodies: Bodies,
     scene: SceneTarget,
     bloom: Bloom,
@@ -262,6 +263,7 @@ impl Renderer {
             mass: MassReadback::new(device),
             eaten: MassReadback::summing(device),
             lattice: Lattice::new(device, &shaders),
+            layers: crate::layer::Layers::new(device, &shaders),
             bodies: Bodies::new(device, &shaders),
             target: Target::new(device, w, h),
             particles,
@@ -337,7 +339,8 @@ impl Renderer {
         self.lattice.haze.write(queue, crate::haze::pack(state.container.as_ref(), &camera, self.aspect).as_ref());
         self.bloom.set_threshold(queue, state.render.bloom_threshold);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("offline frame") });
-        self.particles.encode_draw(&mut encoder, &self.scene.view, state.render.background, &self.lattice, &self.bodies);
+        self.layers.prepare(&crate::layer::LayerCtx { queue, state, aspect: self.aspect, height: self.scene.height });
+        self.particles.encode_draw(&mut encoder, &self.scene.view, state.render.background, &self.lattice, &self.layers, &self.bodies);
         self.bloom.encode(&mut encoder);
         self.tonemap.encode(queue, &mut encoder, &self.target.view, tonemap_params(state, 1.0, 1.0, t, self.aspect), None);
         self.target.copy(&mut encoder);

@@ -154,6 +154,8 @@ struct Engine {
     /// ...and what each sink ate since the last copy (`feed.give_back`).
     eaten: MassReadback,
     lattice: Lattice,
+    /// Generic layers drawn just after the haze (see layer.rs).
+    layers: crate::layer::Layers,
     bodies: Bodies,
     outputs: Vec<OutputWindow>,
     overlay: Overlay,

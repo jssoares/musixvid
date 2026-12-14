@@ -44,6 +44,11 @@ pub fn for_each_value(scene: &mut Scene, f: &mut dyn FnMut(&str, &mut Value)) {
     for (key, v) in scene.container.values_mut() {
         value(v, &format!("container.{key}"), f);
     }
+    for (i, fr) in scene.fractals.iter_mut().enumerate() {
+        for (key, v) in fr.values_mut() {
+            value(v, &format!("fractal[{i}].{key}"), f);
+        }
+    }
     if let Some(m) = &mut scene.depth.fog_mix {
         value(&mut m.by, "depth.fog_color.by", f);
     }

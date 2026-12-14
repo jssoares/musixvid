@@ -592,6 +592,122 @@ impl Default for Container {
     }
 }
 
+/// `fractal:` (a list): a full-screen escape-time fractal drawn behind the
+/// world, just after the haze. Every number can follow the music.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fractal {
+    pub kind: FractalKind,
+    /// The point of the plane in the middle of the screen: [x, y].
+    pub center: [Value; 2],
+    /// How deep we look: each +1 shows the shape 2x bigger. 0 = whole set.
+    pub zoom: Value,
+    /// Turns the picture, in degrees.
+    pub rotation: Value,
+    /// How many steps each pixel tries before giving up (detail near the edge).
+    pub iterations: Value,
+    /// The Julia shape: [re, im]. Only used by `kind: julia`.
+    pub c: [Value; 2],
+    /// The exponent in z -> z^power + c (2 = the classic shapes).
+    pub power: Value,
+    /// Colours from the outside in (linear RGB); empty = the scene palette.
+    pub colors: Vec<[f32; 3]>,
+    /// Shifts the colours along the bands (1 = one full trip round them).
+    pub color_cycle: Value,
+    /// How many colour bands per escape step (smaller = wider bands).
+    pub color_density: Value,
+    /// Smooth colouring (no steps between bands).
+    pub smooth: bool,
+    /// Brightness (0 = off).
+    pub strength: Value,
+    pub blend: FractalBlend,
+    /// Extra light on the thin filaments along the set's edge.
+    pub edge_glow: Value,
+    /// How dark the inside of the set is: 1 = black, 0 = coloured.
+    pub interior: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FractalKind {
+    Julia,
+    Mandelbrot,
+    BurningShip,
+}
+
+impl FractalKind {
+    pub const NAMES: [&str; 3] = ["julia", "mandelbrot", "burning_ship"];
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+    pub fn from_name(s: &str) -> Option<FractalKind> {
+        [FractalKind::Julia, FractalKind::Mandelbrot, FractalKind::BurningShip].into_iter().find(|k| k.name() == s)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FractalBlend {
+    /// Adds light on top (like the haze).
+    Add,
+    /// Paints over what is below, `strength` = how opaque.
+    Over,
+}
+
+impl FractalBlend {
+    pub const NAMES: [&str; 2] = ["add", "over"];
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+    pub fn from_name(s: &str) -> Option<FractalBlend> {
+        [FractalBlend::Add, FractalBlend::Over].into_iter().find(|k| k.name() == s)
+    }
+}
+
+impl Fractal {
+    /// The bindable keys with one number, in file order.
+    pub const VALUES: [&str; 9] = ["zoom", "rotation", "iterations", "power", "color_cycle", "color_density", "strength", "edge_glow", "interior"];
+    /// Every bindable value with its key (pairs as `center[0]` etc.).
+    pub fn values_mut(&mut self) -> [(&'static str, &mut Value); 13] {
+        let [cx, cy] = &mut self.center;
+        let [cr, ci] = &mut self.c;
+        [
+            ("center[0]", cx),
+            ("center[1]", cy),
+            ("zoom", &mut self.zoom),
+            ("rotation", &mut self.rotation),
+            ("iterations", &mut self.iterations),
+            ("c[0]", cr),
+            ("c[1]", ci),
+            ("power", &mut self.power),
+            ("color_cycle", &mut self.color_cycle),
+            ("color_density", &mut self.color_density),
+            ("strength", &mut self.strength),
+            ("edge_glow", &mut self.edge_glow),
+            ("interior", &mut self.interior),
+        ]
+    }
+
+    /// The defaults, with value paths under `path` (e.g. `fractal[0]`).
+    pub fn new(path: &str) -> Fractal {
+        let v = |k: &str, x: f32| Value { path: format!("{path}.{k}"), ..Value::constant(x) };
+        Fractal {
+            kind: FractalKind::Julia,
+            center: [v("center[0]", 0.0), v("center[1]", 0.0)],
+            zoom: v("zoom", 0.0),
+            rotation: v("rotation", 0.0),
+            iterations: v("iterations", 200.0),
+            c: [v("c[0]", -0.8), v("c[1]", 0.156)],
+            power: v("power", 2.0),
+            colors: Vec::new(),
+            color_cycle: v("color_cycle", 0.0),
+            color_density: v("color_density", 0.05),
+            smooth: true,
+            strength: v("strength", 0.5),
+            blend: FractalBlend::Add,
+            edge_glow: v("edge_glow", 0.5),
+            interior: v("interior", 1.0),
+        }
+    }
+}
+
 /// `world:`: the whole world's shape. Only drawing changes (the final
 /// world -> clip step); the simulation and all motion stay flat.
 #[derive(Debug, Clone, PartialEq)]
@@ -985,6 +1101,8 @@ pub struct Scene {
     pub world: World,
     /// `container:` (the background haze); default off.
     pub container: Container,
+    /// `fractal:` (a list, drawn in order after the haze); default none.
+    pub fractals: Vec<Fractal>,
     /// Scene signals in the order written (the runtime sorts them).
     pub signals: Vec<(String, Value)>,
     pub emitters: Vec<Emitter>,

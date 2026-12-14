@@ -135,7 +135,8 @@ impl Engine {
         self.bodies.write(queue, &state.bodies, &view, aspect, time);
         self.bloom.set_threshold(queue, state.render.bloom_threshold);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
-        self.particles.encode_draw(&mut encoder, &self.scene.view, state.render.background, &self.lattice, &self.bodies);
+        self.layers.prepare(&crate::layer::LayerCtx { queue, state: &state, aspect, height: self.scene.height });
+        self.particles.encode_draw(&mut encoder, &self.scene.view, state.render.background, &self.lattice, &self.layers, &self.bodies);
         self.bloom.encode(&mut encoder);
 
         // 4. each output tonemaps the shared scene into its own swapchain.

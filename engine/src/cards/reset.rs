@@ -7,6 +7,7 @@
 //! | Camera          | `camera` (position, aim, lens, up, camera moves)            |
 //! | Grid            | `lattice` (all of it, the Land's mountains included)        |
 //! | Land            | `lattice.terrain`                                           |
+//! | Fractal         | `fractal` (all of them)                                     |
 //! | a well          | that one `sinks` item (by id)                               |
 //! | an emitter      | that one `emitters` item                                    |
 //! | a swirl         | that one `vortices` item                                    |
@@ -33,6 +34,7 @@ pub fn sections(open: Thing, scene: &Scene) -> Vec<String> {
         Thing::Grid => vec!["lattice".into()],
         Thing::Terrain => vec!["lattice.terrain".into()],
         Thing::Haze => vec!["container".into()],
+        Thing::Fractal => vec!["fractal".into()],
         Thing::Well(i) => item("sinks", scene.sinks.get(i).map(|t| &t.id)),
         Thing::Emitter(i) => item("emitters", scene.emitters.get(i).map(|t| &t.id)),
         Thing::Swirl(i) => item("vortices", scene.vortices.get(i).map(|t| &t.id)),

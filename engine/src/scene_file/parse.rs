@@ -39,7 +39,7 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
     p.check_keys(
         root,
         "",
-        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale", "fluid", "matter", "world", "container"],
+        &["camera", "depth", "signals", "emitters", "sinks", "vortices", "fields", "palette", "render", "post", "lattice", "spawners", "absorb_scale", "fluid", "matter", "world", "container", "fractal"],
     );
     let signals = match get(root, "signals") {
         Some(n) => p.entries(n, "signals").iter().map(|(k, v)| (k.clone(), p.value(v, &join("signals", k)))).collect(),
@@ -51,6 +51,7 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
         depth: depth(p, get(root, "depth")),
         world: world(p, get(root, "world")),
         container: container(p, get(root, "container")),
+        fractals: list(p, root, "fractal", crate::fractal::MAX_FRACTALS, fractal),
         signals,
         emitters: list(p, root, "emitters", crate::scene::MAX_EMITTERS, emitter),
         sinks: list(p, root, "sinks", 8, sink),
@@ -768,6 +769,55 @@ fn container(p: &mut Parser, node: Option<&Node>) -> Container {
         }
     }
     c
+}
+
+/// One `fractal:` entry; every key is optional (see `Fractal::new`).
+fn fractal(p: &mut Parser, node: &Node, path: &str) -> Fractal {
+    let mut f = Fractal::new(path);
+    p.entries(node, path);
+    p.check_keys(node, path, &["kind", "center", "zoom", "rotation", "iterations", "c", "power", "colors", "color_cycle", "color_density", "smooth", "strength", "blend", "edge_glow", "interior"]);
+    for (key, dst) in f.values_mut() {
+        // `center[0]` lives at item 0 of `center:`.
+        let found = match key.split_once('[') {
+            Some((list, idx)) => get(node, list).and_then(|n| match &n.kind {
+                Kind::Seq(items) => items.get(if idx.starts_with('0') { 0 } else { 1 }),
+                _ => None,
+            }),
+            None => get(node, key),
+        };
+        if let Some(n) = found {
+            *dst = p.value(n, &join(path, key));
+        }
+    }
+    for pair in ["center", "c"] {
+        if let Some(n) = get(node, pair)
+            && !matches!(&n.kind, Kind::Seq(items) if items.len() == 2)
+        {
+            p.error(n, &join(path, pair), "expected two numbers like [0.3, -0.5]");
+        }
+    }
+    if let Some(n) = get(node, "colors") {
+        match &n.kind {
+            Kind::Seq(items) => f.colors = items.iter().map(|i| p.color(i, &join(path, "colors"))).collect(),
+            _ => p.error(n, &join(path, "colors"), "expected a list of colours like [\"#1a3a6a\", \"#ffcc66\"]"),
+        }
+    }
+    if let Some(n) = get(node, "smooth") {
+        f.smooth = p.boolean(n, &join(path, "smooth"));
+    }
+    if let Some(n) = get(node, "kind") {
+        match n.as_str().and_then(FractalKind::from_name) {
+            Some(k) => f.kind = k,
+            None => p.error(n, &join(path, "kind"), "expected julia, mandelbrot or burning_ship"),
+        }
+    }
+    if let Some(n) = get(node, "blend") {
+        match n.as_str().and_then(FractalBlend::from_name) {
+            Some(b) => f.blend = b,
+            None => p.error(n, &join(path, "blend"), "expected add or over"),
+        }
+    }
+    f
 }
 
 fn world(p: &mut Parser, node: Option<&Node>) -> World {

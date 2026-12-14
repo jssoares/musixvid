@@ -56,6 +56,7 @@ impl Engine {
         let mass = MassReadback::new(&gpu.device);
         let eaten = MassReadback::summing(&gpu.device);
         let lattice = Lattice::new(&gpu.device, &shaders);
+        let layers = crate::layer::Layers::new(&gpu.device, &shaders);
         let bodies = Bodies::new(&gpu.device, &shaders);
 
         let output = OutputWindow::new(&gpu, &shaders, window, surface, &scene.view, bloom.output());
@@ -113,6 +114,7 @@ impl Engine {
             bloom,
             particles,
             lattice,
+            layers,
             bodies,
             outputs: vec![output],
             overlay,
@@ -156,6 +158,7 @@ impl Engine {
         let mut errors = Vec::new();
         errors.extend(self.particles.reload(device, &self.shaders).err());
         errors.extend(self.lattice.reload(device, &self.shaders).err());
+        errors.extend(self.layers.reload(device, &self.shaders).err());
         errors.extend(self.bodies.reload(device, &self.shaders).err());
         errors.extend(self.bloom.reload(device, &self.shaders).err());
         for o in &mut self.outputs {
