@@ -5,26 +5,36 @@
 // `use super::*` pulls in everything app/mod.rs imports, so each file
 // here can name Engine, Gpu, SceneState, ... without repeating the list.
 use super::*;
+use super::track_io;
 
 impl Engine {
     pub(super) fn new(event_loop: &ActiveEventLoop, options: &Options) -> Result<Engine> {
-        let analysis = Analysis::load(&options.bundle)?;
-        println!(
-            "bundle: {} ({:.1} s, {} signals, {} sections)",
-            analysis.dir.display(),
-            analysis.duration_s(),
-            analysis.signals.len(),
-            analysis.manifest.sections.len()
-        );
+        let analysis = match &options.bundle {
+            Some(bundle) => Analysis::load(bundle)?,
+            // No track yet: run the scene on a silent clock and wait for one.
+            None => Analysis::no_track(),
+        };
+        if analysis.has_track() {
+            println!(
+                "bundle: {} ({:.1} s, {} signals, {} sections)",
+                analysis.dir.display(),
+                analysis.duration_s(),
+                analysis.signals.len(),
+                analysis.manifest.sections.len()
+            );
+        } else {
+            println!("no track yet: drop an audio file on the window, or press \"Open track…\"");
+        }
         let audio = find_audio(&analysis, options.audio.clone());
         match &audio {
             Some(path) => println!("audio: {}", path.display()),
-            None => println!("audio: none found, using a silent clock (pass --audio <file>)"),
+            None if analysis.has_track() => println!("audio: none found, using a silent clock (pass --audio <file>)"),
+            None => {}
         }
         let mut playback = Playback::new(audio.as_deref(), analysis.duration_s())?;
 
         let mut attributes = Window::default_attributes()
-            .with_title("musixvid")
+            .with_title(track_io::window_title(&analysis))
             .with_inner_size(window_size(event_loop, options.output_size));
         if options.fullscreen {
             // Borderless on the current monitor: no video-mode switch.
@@ -89,7 +99,7 @@ impl Engine {
         }
 
         let now = Instant::now();
-        Ok(Engine {
+        let mut engine = Engine {
             gpu,
             shaders,
             analysis,
@@ -129,7 +139,18 @@ impl Engine {
             shift: false,
             last_markers: Vec::new(),
             insp_cache: None,
-        })
+            open_track: Default::default(),
+            // Wayland drag-and-drop starts a second after now, once egui's
+            // clipboard has set itself up (see `poll_wayland_drop`).
+            #[cfg(target_os = "linux")]
+            wayland_drop: None,
+            #[cfg(target_os = "linux")]
+            wayland_drop_at: Some(now + Duration::from_secs(1)),
+        };
+        if !options.open.is_empty() {
+            engine.open_files(&options.open);
+        }
+        Ok(engine)
     }
 
     /// Recreate everything whose size depends on the scene resolution.

@@ -39,9 +39,58 @@ STEM_FLOOR = 0.03  # a stem quieter than ~-30 dB relative to the mix is not stre
 TIMINGS: dict[str, float] = {}
 
 
+# Rough share of the total run time of each stage (CPU, with stems). Only used
+# to turn "which stage are we in" into a percentage for the engine's progress bar.
+STAGE_WEIGHTS = {"decode": 3, "stems": 60, "load stems": 2, "features": 6, "midi": 1, "rhythm": 15,
+                 "structure": 4, "events": 8, "write": 1}
+# Stage name -> percentage at which it starts, for the run in progress.
+_PROGRESS_PLAN: dict[str, int] = {}
+
+
+def progress_plan(stages: list[str]) -> dict[str, int]:
+    """Percentage (0-100) at which each of these stages starts, weighted by STAGE_WEIGHTS."""
+    total = sum(STAGE_WEIGHTS[s] for s in stages)
+    plan, done = {}, 0
+    for s in stages:
+        plan[s] = round(100 * done / total)
+        done += STAGE_WEIGHTS[s]
+    return plan
+
+
+def progress_line(stage_name: str, percent: int) -> str:
+    """One machine-readable line, e.g. "PROGRESS load_stems 64".
+
+    The engine reads these from our stdout to draw its progress bar. The stage
+    is one word (spaces become underscores) so the line is easy to split.
+    """
+    return f"PROGRESS {stage_name.replace(' ', '_')} {max(0, min(100, int(percent)))}"
+
+
+def stage_progress(name: str):
+    """A callback taking 0..1 within stage `name`; prints a PROGRESS line each time the
+    whole-run percentage moves on by at least one."""
+    stages = list(_PROGRESS_PLAN)
+    if name not in _PROGRESS_PLAN:
+        return None
+    start = _PROGRESS_PLAN[name]
+    following = stages.index(name) + 1
+    end = _PROGRESS_PLAN[stages[following]] if following < len(stages) else 100
+    last = [start]
+
+    def report(fraction: float) -> None:
+        percent = start + int((end - start) * max(0.0, min(1.0, fraction)))
+        if percent > last[0]:
+            last[0] = percent
+            print(progress_line(name, percent), flush=True)
+
+    return report
+
+
 @contextmanager
 def stage(name: str):
     """Print and record how long a stage took."""
+    if name in _PROGRESS_PLAN:
+        print(progress_line(name, _PROGRESS_PLAN[name]), flush=True)
     print(f"[{name}] ...", flush=True)
     start = time.perf_counter()
     yield
@@ -136,6 +185,10 @@ def _analyse(source, bundle_dir, new_bundle, work_dir, use_stems, keep_stems_in_
     """The body of analyse(). Reads cached stems from bundle_dir (the old bundle) but
     writes only into new_bundle; work_dir is a scratch folder deleted afterwards."""
     TIMINGS.clear()
+    stages = ["decode"] + (["stems", "load stems"] if use_stems else []) + ["features"]
+    stages += (["midi"] if midi_path is not None else []) + ["rhythm", "structure", "events", "write"]
+    _PROGRESS_PLAN.clear()
+    _PROGRESS_PLAN.update(progress_plan(stages))
 
     with stage("decode"):
         # Decode once with ffmpeg, save the samples as audio.flac (what the engine
@@ -164,7 +217,7 @@ def _analyse(source, bundle_dir, new_bundle, work_dir, use_stems, keep_stems_in_
                 shutil.copytree(old_stems_dir, stems_dir)
                 paths = stem_paths(stems_dir)
             else:
-                paths = separate(audio, sample_rate, work_dir)
+                paths = separate(audio, sample_rate, work_dir, on_progress=stage_progress("stems"))
                 if keep_stems_in_bundle:
                     paths = keep_stems(paths, stems_dir, source_sha)
         with stage("load stems"):

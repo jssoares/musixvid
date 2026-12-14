@@ -20,6 +20,7 @@ mod frame;
 mod input;
 mod scene_io;
 mod setup;
+mod track_io;
 
 pub use frame::tonemap_params;
 pub use setup::{contain_rect, output_aspect};
@@ -49,7 +50,11 @@ use crate::shaders::Shaders;
 use crate::sim_clock::{SimClock, clamp_dt};
 
 pub struct Options {
-    pub bundle: PathBuf,
+    /// The analysis bundle to start with; None opens on the scene alone and
+    /// waits for a track to be dropped.
+    pub bundle: Option<PathBuf>,
+    /// Audio (and .mid) files to open at start, as if dropped on the window.
+    pub open: Vec<PathBuf>,
     pub audio: Option<PathBuf>,
     pub preset: usize,
     /// Benchmark mode: seconds to spend on each preset, uncapped.
@@ -114,7 +119,18 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(engine) = &mut self.engine {
+            #[cfg(target_os = "linux")]
+            engine.poll_wayland_drop();
             engine.schedule_next_frame(event_loop);
+        }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        // Our drag-and-drop queue lives on winit's Wayland connection, so
+        // let it go while that connection is still open.
+        #[cfg(target_os = "linux")]
+        if let Some(engine) = &mut self.engine {
+            engine.wayland_drop = None;
         }
     }
 }
@@ -179,6 +195,15 @@ struct Engine {
     bench: Option<Bench>,
 
     output_size: Option<(u32, u32)>,
+    /// Open track: dropped files, the file chooser and the analysis job.
+    open_track: track_io::OpenTrack,
+    /// Native Wayland drag-and-drop (winit has none there); None elsewhere.
+    #[cfg(target_os = "linux")]
+    wayland_drop: Option<crate::wayland_drop::WaylandDrop>,
+    /// When to set up `wayland_drop` (None once done). It must come after
+    /// egui's clipboard: GNOME only talks to the newest one.
+    #[cfg(target_os = "linux")]
+    wayland_drop_at: Option<Instant>,
 }
 
 /// What a held mouse button is doing to the camera.

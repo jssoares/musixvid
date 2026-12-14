@@ -1,7 +1,7 @@
 //! Command line entry point.
 //!
 //! ```text
-//! cargo run --release -- <bundle-dir> [--audio <file>] [--preset 0-3] [--fullscreen] [--paused] [--deterministic] [--bench <secs>]
+//! cargo run --release -- [<bundle-dir> | <audio-file> [<file.mid>]] [--audio <file>] [--preset 0-3] [--fullscreen] [--paused] [--deterministic] [--bench <secs>]
 //!     [--size WxH | --portrait] [--scene <dir|file>]
 //! cargo run --release -- <bundle-dir> --snapshot 30,1:45,end-10 [--out <dir>] [--size WxH] [--preset 0-3] [--scene <dir|file>]
 //! cargo run --release -- <bundle-dir> --video <file.mp4> [--fps 60] [--audio <file>] [--size WxH] [--preset 0-3] [--scene <dir|file>]
@@ -13,6 +13,11 @@
 //! (High), `--fps` to 60.
 //!
 //! `--scene` defaults to the repository's `scenes/default`.
+//!
+//! The live window needs no track: without one it shows the scene and waits
+//! for an audio file to be dropped on it (or opened with "Open track…"). An
+//! audio file given here is opened the same way: analysed in the background,
+//! or straight away if it was analysed before.
 
 use std::path::PathBuf;
 
@@ -22,7 +27,7 @@ use musixvid_engine::quality::PRESETS;
 use musixvid_engine::snapshot::{self, Output, RenderOptions};
 use winit::event_loop::EventLoop;
 
-const USAGE: &str = "usage: musixvid-engine <bundle-dir> [--audio <file>] [--preset 0-3] [--fullscreen] [--paused] [--deterministic] [--bench <secs-per-preset>] [--size WxH | --portrait] [--scene <dir|file>] [--snapshot <t,t,..> [--out <dir>] | --video <file.mp4> [--fps N]]";
+const USAGE: &str = "usage: musixvid-engine [<bundle-dir> | <audio-file> [<file.mid>]] [--audio <file>] [--preset 0-3] [--fullscreen] [--paused] [--deterministic] [--bench <secs-per-preset>] [--size WxH | --portrait] [--scene <dir|file>] [--snapshot <t,t,..> [--out <dir>] | --video <file.mp4> [--fps N]]";
 
 enum Mode {
     Live(Options),
@@ -31,7 +36,8 @@ enum Mode {
 
 fn parse_args() -> Result<Mode> {
     let mut args = std::env::args().skip(1);
-    let mut bundle = None;
+    // Bundle folders and audio/MIDI files, in any order.
+    let mut inputs: Vec<PathBuf> = Vec::new();
     let mut audio = None;
     let mut preset = None;
     let mut snapshot_times = None;
@@ -83,11 +89,16 @@ fn parse_args() -> Result<Mode> {
                 None => bail!("--scene wants a scene directory or file\n{USAGE}"),
             },
             "-h" | "--help" => bail!("{USAGE}"),
-            _ if bundle.is_none() => bundle = Some(PathBuf::from(arg)),
-            _ => bail!("unexpected argument '{arg}'\n{USAGE}"),
+            _ if arg.starts_with("--") => bail!("unknown option '{arg}'\n{USAGE}"),
+            _ => inputs.push(PathBuf::from(arg)),
         }
     }
-    let Some(bundle) = bundle else { bail!("{USAGE}") };
+    // A folder is a bundle; files are tracks to open (audio, maybe a .mid).
+    let (mut bundles, open): (Vec<PathBuf>, Vec<PathBuf>) = inputs.into_iter().partition(|p| p.is_dir());
+    if bundles.len() > 1 || (!bundles.is_empty() && !open.is_empty()) {
+        bail!("give one bundle folder or one audio file, not several\n{USAGE}");
+    }
+    let bundle = bundles.pop();
     let scene = scene.unwrap_or_else(default_scene_dir);
     let output = match (snapshot_times, video) {
         (Some(_), Some(_)) => bail!("--snapshot or --video, not both\n{USAGE}"),
@@ -99,6 +110,9 @@ fn parse_args() -> Result<Mode> {
         bail!("--out goes with --snapshot, --fps with --video\n{USAGE}");
     }
     if let Some(output) = output {
+        let Some(bundle) = bundle else {
+            bail!("--snapshot and --video need an analysis bundle folder (open the track in the window first to make one)\n{USAGE}")
+        };
         return Ok(Mode::Offline(RenderOptions {
             bundle,
             scene,
@@ -109,7 +123,7 @@ fn parse_args() -> Result<Mode> {
         }));
     }
     let preset = preset.unwrap_or(0);
-    Ok(Mode::Live(Options { bundle, audio, preset, bench_secs, fullscreen, paused, deterministic, output_size, scene }))
+    Ok(Mode::Live(Options { bundle, open, audio, preset, bench_secs, fullscreen, paused, deterministic, output_size, scene }))
 }
 
 /// "1080x1920" -> Some((1080, 1920)).
@@ -119,12 +133,31 @@ fn parse_size(text: &str) -> Option<(u32, u32)> {
     (w >= 16 && h >= 16).then_some((w, h))
 }
 
+/// Builds the window system's event loop.
+///
+/// On Wayland desktops this is native Wayland: drags from the file manager
+/// never reach XWayland windows on GNOME, so X11 can't help with dropping a
+/// track. Set MUSIXVID_X11=1 to use X11 (XWayland) anyway.
+fn make_event_loop() -> Result<EventLoop<()>> {
+    // winit itself picks Wayland when WAYLAND_DISPLAY is set (dropping files
+    // then goes through wayland_drop.rs).
+    #[cfg(target_os = "linux")]
+    {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        let want_x11 = std::env::var_os("MUSIXVID_X11").is_some_and(|v| v != "0");
+        if want_x11 {
+            return Ok(EventLoop::builder().with_x11().build()?);
+        }
+    }
+    Ok(EventLoop::new()?)
+}
+
 fn main() -> Result<()> {
     let options = match parse_args()? {
         Mode::Offline(options) => return snapshot::run(&options),
         Mode::Live(options) => options,
     };
-    let event_loop = EventLoop::new()?;
+    let event_loop = make_event_loop()?;
     let mut app = App::new(options);
     event_loop.run_app(&mut app)?;
     match app.error {

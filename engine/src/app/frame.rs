@@ -51,6 +51,8 @@ impl Engine {
         if self.shaders.changed() {
             self.reload_shaders();
         }
+        // Dropped files, the file chooser and a finished analysis.
+        self.poll_open_track();
 
         // 1. music -> scene state. A changed scene file is re-parsed; if it
         // fails, the previous scene keeps running and the overlay shows why.
@@ -228,6 +230,7 @@ impl Engine {
         if overlay_data.inspector.save {
             self.save_scene();
         }
+        self.apply_track_panel(&overlay_data.track);
         self.exposure = overlay_data.exposure;
         self.bloom_intensity = overlay_data.bloom_intensity;
         if overlay_data.preset != self.preset {
@@ -284,6 +287,7 @@ impl Engine {
             markers: Vec::new(),
             centre: [0.0; 3],
             manual_camera: false,
+            track: self.track_panel(),
             seek_to: None,
             toggle_play: false,
         }

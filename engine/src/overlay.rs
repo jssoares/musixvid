@@ -42,6 +42,8 @@ pub struct OverlayData {
     pub centre: [f32; 3],
     /// The user is flying the camera: show the "how to release" hint.
     pub manual_camera: bool,
+    /// Open track: the corner button, and the progress / "drop a track" card.
+    pub track: cards::track::TrackPanel,
     /// Set by the timeline strip: jump the music here.
     pub seek_to: Option<f64>,
     /// Set by the timeline strip: play/pause pressed.
@@ -61,6 +63,8 @@ pub struct Overlay {
     pub scene_area: Option<[f32; 4]>,
     /// The on-screen cards (and whether Advanced is open).
     pub cards: Cards,
+    /// Shift/Ctrl/Alt/Super held right now (for `is_paste_key`).
+    modifiers: winit::keyboard::ModifiersState,
     /// The timeline strip along the bottom (filled by the app).
     pub timeline: crate::timeline::Timeline,
 }
@@ -78,13 +82,37 @@ impl Overlay {
             Some(device.limits().max_texture_dimension_2d as usize),
         );
         let renderer = egui_wgpu::Renderer::new(device, format, egui_wgpu::RendererOptions::default());
-        Overlay { ctx, state, renderer, visible: true, inspector: Inspector::default(), scene_area: None, cards: Cards::default(), timeline: Default::default() }
+        Overlay { ctx, state, renderer, visible: true, inspector: Inspector::default(), scene_area: None, cards: Cards::default(), modifiers: Default::default(), timeline: Default::default() }
     }
 
     /// Feed a window event to egui. Returns true if egui used it (e.g. a
     /// click on a button) so the app should ignore it.
     pub fn on_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
+        if let WindowEvent::ModifiersChanged(m) = event {
+            self.modifiers = m.state();
+        }
         self.visible && self.state.on_window_event(window, event).consumed
+    }
+
+    /// Is this key press a paste (Ctrl+V or a Paste key)? Same test egui
+    /// uses; the V is checked by key position too, for non-Latin layouts.
+    pub fn is_paste_key(&self, event: &WindowEvent) -> bool {
+        use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+        let WindowEvent::KeyboardInput { event: key, .. } = event else { return false };
+        if !key.state.is_pressed() {
+            return false;
+        }
+        let ctrl_only = self.modifiers == winit::keyboard::ModifiersState::CONTROL;
+        let v = matches!(&key.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("v"))
+            || key.physical_key == PhysicalKey::Code(KeyCode::KeyV);
+        key.logical_key == Key::Named(NamedKey::Paste) || (ctrl_only && v)
+    }
+
+    /// Give egui pasted text, as if it had read the clipboard itself.
+    /// Returns false when no field is being edited (egui then ignores it).
+    pub fn paste(&mut self, text: String) -> bool {
+        self.state.egui_input_mut().events.push(egui::Event::Paste(text));
+        self.ctx.memory(|m| m.focused().is_some())
     }
 
     /// Build the UI and record its draw into `target` (on top of what's there).
@@ -122,6 +150,7 @@ impl Overlay {
             if data.manual_camera {
                 manual_hint(&ctx);
             }
+            cards::track::track_panel(&ctx, &mut data.track);
         });
         self.state.handle_platform_output(window, output.platform_output);
 

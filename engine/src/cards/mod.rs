@@ -22,6 +22,7 @@ mod haze;
 mod pick;
 pub mod reset;
 mod terrain;
+pub mod track;
 mod widgets;
 use add::*;
 use widgets::*;

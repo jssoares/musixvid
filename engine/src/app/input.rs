@@ -6,6 +6,38 @@
 use super::*;
 
 impl Engine {
+    /// Drags and drops seen through our own Wayland drag-and-drop code,
+    /// handled exactly like winit's HoveredFile/DroppedFile events below.
+    #[cfg(target_os = "linux")]
+    pub(super) fn poll_wayland_drop(&mut self) {
+        use crate::wayland_drop::{DropEvent, WaylandDrop};
+        // Set it up once its start time has come. Earlier would be too soon:
+        // egui's clipboard makes its own data device on a background thread
+        // just after the window opens, and GNOME sends drops only to the
+        // newest data device, so ours must be made after that one.
+        if let Some(at) = self.wayland_drop_at
+            && Instant::now() >= at
+        {
+            self.wayland_drop_at = None;
+            // Only does something when the window really is a Wayland window.
+            self.wayland_drop = WaylandDrop::new(&*self.outputs[0].window);
+        }
+        let Some(wayland_drop) = &mut self.wayland_drop else { return };
+        for event in wayland_drop.poll() {
+            match event {
+                DropEvent::Hover => {
+                    println!("track: files are being dragged over the window");
+                    self.open_track.hovering = true;
+                }
+                DropEvent::Cancel => self.open_track.hovering = false,
+                DropEvent::File(path) => {
+                    println!("track: file dropped: {}", path.display());
+                    self.open_track.drop_file(path);
+                }
+            }
+        }
+    }
+
     pub(super) fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(index) = self.outputs.iter().position(|o| o.window.id() == id) else {
             return;
@@ -40,8 +72,37 @@ impl Engine {
                 WindowEvent::CursorMoved { position, .. } => self.cursor_moved([position.x as f32, position.y as f32]),
                 WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
                 WindowEvent::MouseInput { state: ElementState::Released, .. } => self.drag = None,
+                // Open track: a file dragged over / dropped on the window.
+                WindowEvent::HoveredFile(path) => {
+                    if !self.open_track.hovering {
+                        println!("track: a file is being dragged over the window: {}", path.display());
+                    }
+                    self.open_track.hovering = true;
+                }
+                WindowEvent::HoveredFileCancelled => self.open_track.hovering = false,
+                WindowEvent::DroppedFile(path) => {
+                    println!("track: file dropped: {}", path.display());
+                    self.open_track.drop_file(path.clone());
+                }
                 _ => {}
             }
+        }
+        // Paste on Wayland: our data device (made after egui's, so drops
+        // reach us) now gets the clipboard news instead of egui's, so we
+        // fetch the text and hand it to egui ourselves. If we have none (the
+        // clipboard hasn't changed since we started), egui's own paste below
+        // still knows what was copied before, so let it handle the key.
+        #[cfg(target_os = "linux")]
+        if index == 0
+            && self.overlay.visible
+            && self.overlay.is_paste_key(&event)
+            && let Some(wayland_drop) = &mut self.wayland_drop
+            && let Some(text) = wayland_drop.paste_text()
+        {
+            if !self.overlay.paste(text) {
+                println!("paste: nothing to paste into (click a number field to edit it first)");
+            }
+            return;
         }
         // The overlay lives on the primary output (index 0).
         if index == 0 && self.overlay.on_event(&self.outputs[0].window, &event) {

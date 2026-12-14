@@ -92,6 +92,11 @@ impl SceneWatcher {
         }
     }
 
+    /// A new track was opened: check the scene against its sounds from now on.
+    pub fn set_names(&mut self, names: Names) {
+        self.names = names;
+    }
+
     /// The scene file being watched.
     pub fn path(&self) -> &Path {
         &self.path

@@ -19,3 +19,10 @@ anyhow = "1"
 saphyr = "0.4"
 glam = "0.34"
 png = "0.18"
+sha2 = "0.10"  # content hash of a dropped track, to find a bundle made from it earlier
+
+# Native Wayland drag-and-drop (see src/wayland_drop.rs): the same libraries
+# winit already uses, with "system" so we can share winit's wl_display.
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = { version = "0.31", features = ["system"] }
+raw-window-handle = "0.6"
