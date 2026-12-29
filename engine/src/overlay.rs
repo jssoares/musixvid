@@ -108,6 +108,12 @@ impl Overlay {
         key.logical_key == Key::Named(NamedKey::Paste) || (ctrl_only && v)
     }
 
+    /// Is the user typing into a text or number field right now? Then keys
+    /// like Esc, Space and Tab belong to that field, not to the app.
+    pub fn typing(&self) -> bool {
+        self.visible && self.ctx.text_edit_focused()
+    }
+
     /// Give egui pasted text, as if it had read the clipboard itself.
     /// Returns false when no field is being edited (egui then ignores it).
     pub fn paste(&mut self, text: String) -> bool {

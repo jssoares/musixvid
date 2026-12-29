@@ -38,19 +38,38 @@ impl Engine {
         }
     }
 
+    /// Quit, unless there are unsaved changes: then warn first, and quit
+    /// only if Esc (or the close button) is pressed again within 2 seconds.
+    fn try_quit(&mut self, event_loop: &ActiveEventLoop) {
+        let asked_just_now = self.quit_asked_at.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+        if !self.overlay.inspector.unsaved() || asked_just_now {
+            return event_loop.exit();
+        }
+        self.quit_asked_at = Some(Instant::now());
+        let msg = "You have unsaved changes. Press Esc again to quit without saving, or Ctrl+S to save.";
+        println!("{msg}");
+        self.overlay.inspector.message = Some(msg.into());
+        // Show the panels so the warning (and the Save button) can be seen.
+        self.overlay.visible = true;
+    }
+
     pub(super) fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(index) = self.outputs.iter().position(|o| o.window.id() == id) else {
             return;
         };
         // Global hotkeys come before the overlay: egui would otherwise swallow
         // SPACE (it "presses" a focused button) and TAB (it moves focus).
-        if let WindowEvent::KeyboardInput {
+        // But while typing in a field, leave every key to the field (Esc
+        // then just stops editing it).
+        let typing = index == 0 && self.overlay.typing();
+        if !typing
+            && let WindowEvent::KeyboardInput {
             event: KeyEvent { logical_key, state: ElementState::Pressed, repeat: false, .. },
             ..
         } = &event
         {
             match logical_key {
-                Key::Named(NamedKey::Escape) => return event_loop.exit(),
+                Key::Named(NamedKey::Escape) => return self.try_quit(event_loop),
                 Key::Named(NamedKey::Space) => {
                     // At the end of the track, Space plays it again from the top.
                     if self.playback.finished() {
@@ -112,7 +131,7 @@ impl Engine {
             self.fly_event(&event);
         }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => self.try_quit(event_loop),
             WindowEvent::Resized(size) => {
                 self.outputs[index].resize(&self.gpu.device, size.width, size.height);
                 if index == 0 {

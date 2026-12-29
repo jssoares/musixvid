@@ -190,6 +190,9 @@ struct Engine {
     /// Last frame's inspector copy of the scene and the runtime generation
     /// it was copied at (see `inspector_data`).
     insp_cache: Option<(u64, crate::scene_file::Scene)>,
+    /// When Esc (or the close button) was pressed with unsaved changes; a
+    /// second press within 2 seconds quits anyway (see `try_quit`).
+    quit_asked_at: Option<Instant>,
     bench: Option<Bench>,
 
     output_size: Option<(u32, u32)>,

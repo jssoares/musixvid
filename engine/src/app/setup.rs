@@ -137,6 +137,7 @@ impl Engine {
             shift: false,
             last_markers: Vec::new(),
             insp_cache: None,
+            quit_asked_at: None,
             open_track: Default::default(),
             // Wayland drag-and-drop starts a second after now, once egui's
             // clipboard has set itself up (see `poll_wayland_drop`).
