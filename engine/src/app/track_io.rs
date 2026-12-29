@@ -115,6 +115,11 @@ impl Engine {
         self.analysis = analysis;
         self.playback = playback;
         self.insp_cache = None;
+        // The timeline strip (sections, bars, length) belongs to the track,
+        // so build it again for the new one. Keep the "show marks" choice.
+        let show_marks = self.overlay.timeline.show_marks;
+        self.overlay.timeline = crate::timeline::Timeline::new(&self.analysis);
+        self.overlay.timeline.show_marks = show_marks;
         self.reset_simulation();
         self.playback.toggle(); // start playing
         self.outputs[0].window.set_title(&window_title(&self.analysis));
