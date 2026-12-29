@@ -148,14 +148,25 @@ impl Particles {
         self.fluid_params.flags[2] > 0.5
     }
 
-    /// Reallocate for a new particle count (quality change). Particles
-    /// respawn from scratch, which takes a couple of seconds to settle.
-    pub fn set_count(&mut self, device: &wgpu::Device, count: u32) {
-        if count == self.count {
+    /// Reallocate for a new particle count and flow grid size (quality
+    /// change). Particles respawn from scratch and the flow starts calm,
+    /// which takes a couple of seconds to settle.
+    pub fn set_size(&mut self, device: &wgpu::Device, count: u32, fluid_cells: u32) {
+        // FluidBuffers::new never makes fewer than 8 cells; compare the same way.
+        let new_fluid = fluid_cells.max(8) != self.fluid.cells;
+        if count == self.count && !new_fluid {
             return;
         }
-        self.count = count;
-        self.buffer = create_particle_buffer(device, count);
+        if count != self.count {
+            self.count = count;
+            self.buffer = create_particle_buffer(device, count);
+        }
+        if new_fluid {
+            // New, empty flow buffers; the fluid settings are written into
+            // them again every frame (write_fluid).
+            self.fluid = FluidBuffers::new(device, fluid_cells);
+        }
+        // The bind groups point at the buffers, so they are made again too.
         let (c, r) = create_groups(
             device,
             &self.compute_layout,

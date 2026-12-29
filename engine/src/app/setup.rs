@@ -166,7 +166,7 @@ impl Engine {
     pub(super) fn apply_quality(&mut self, quality: Quality) {
         let resize = quality.render_scale != self.quality.render_scale
             || quality.bloom_levels != self.quality.bloom_levels;
-        self.particles.set_count(&self.gpu.device, quality.particle_count);
+        self.particles.set_size(&self.gpu.device, quality.particle_count, quality.fluid_cells);
         self.quality = quality;
         if resize {
             self.rebuild_scene_targets();
