@@ -2,6 +2,7 @@
 //! each `FrameContext` into a `SceneState`.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{Quat, Vec3};
 
@@ -33,7 +34,9 @@ pub struct SceneRuntime {
     /// Strings are only allocated once (cleared when the scene changes).
     positions: HashMap<String, Vec3>,
     /// Bumped on every scene swap; lets the overlay skip re-copying an
-    /// unchanged scene each frame.
+    /// unchanged scene each frame. Taken from one counter shared by every
+    /// runtime (see `next_generation`), so a freshly loaded scene never
+    /// reuses a number an older runtime already handed out.
     generation: u64,
     /// Scene signal values from this frame.
     signal_values: HashMap<String, f32>,
@@ -79,6 +82,14 @@ pub struct SceneRuntime {
     wells_t: f64,
 }
 
+/// A new, never-used generation number. One counter for the whole program:
+/// if each runtime started at 0, a scene reloaded from disk could get the
+/// same number as the old one and the cards would keep showing old values.
+fn next_generation() -> u64 {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    COUNTER.fetch_add(1, Ordering::Relaxed)
+}
+
 impl SceneRuntime {
     /// Validate `scene` against the analysis bundle and get ready to evaluate.
     pub fn new(scene: Scene, analysis: &Analysis) -> Result<SceneRuntime, SceneErrors> {
@@ -100,7 +111,7 @@ impl SceneRuntime {
             plan,
             grid: Grid::from_manifest(&analysis.manifest),
             positions: HashMap::new(),
-            generation: 0,
+            generation: next_generation(),
             signal_values: HashMap::new(),
             notes: HashMap::new(),
             voice_events,
@@ -243,7 +254,7 @@ impl SceneRuntime {
         });
     }
 
-    /// Counts scene swaps (see `replace_scene`).
+    /// Changes on every scene swap or new runtime (see `replace_scene`).
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -274,7 +285,7 @@ impl SceneRuntime {
         self.scene = scene;
         self.plan = plan;
         self.positions.clear();
-        self.generation += 1;
+        self.generation = next_generation();
         self.spawn_runs = self.build_spawn_runs();
         self.fill_step_times();
         self.fill_accumulators();

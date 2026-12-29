@@ -82,6 +82,10 @@ impl Engine {
                 self.runtime_error = None;
                 // Fresh from the file: no live edits any more.
                 self.overlay.inspector.clear();
+                // Forget the cards' copy of the old scene so they show the
+                // values from the file (the new runtime's generation is new
+                // too, so this is belt and braces).
+                self.insp_cache = None;
                 // The file may have fewer things now: close the open card
                 // if what it shows is gone.
                 self.overlay.cards.close_if_gone(self.runtime.scene());
