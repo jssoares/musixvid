@@ -450,7 +450,9 @@ pub struct Spin {
 
 impl Default for Spin {
     fn default() -> Self {
-        Spin { on_sections: true, voice: Some("drums".into()), threshold: 0.8, cooldown: Period::Bars(4.0), time: Period::Bars(2.0), orbit: false }
+        // WHY no voice: not every track has a "drums" stem, and a scene that
+        // names a missing voice is rejected. Hits are only used when `on:` names a voice.
+        Spin { on_sections: true, voice: None, threshold: 0.8, cooldown: Period::Bars(4.0), time: Period::Bars(2.0), orbit: false }
     }
 }
 

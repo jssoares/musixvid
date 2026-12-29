@@ -91,7 +91,7 @@ camera:
     calm_with: energy       # energy | none: calm passages bank less
     calmness: 0.8           # 0 = ignore the feel, 1 = calm passages hardly move
     spin:                   # optional: full 360° turns on big moments
-      on: [sections, drums] # section changes and/or a voice's strong hits
+      on: [sections, drums] # section changes and/or a voice's strong hits (default: sections only)
       threshold: 0.8        # how strong a hit
       cooldown: 4bars       # at most one spin per this long
       time: 2bars           # one turn takes this long
