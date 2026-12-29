@@ -129,6 +129,11 @@ pub fn find_bundle(library: &Path, audio_sha: &str, midi_sha: Option<&str>) -> O
     dirs.sort(); // the same answer every time if two would match
     dirs.into_iter().find(|dir| {
         let Ok(text) = std::fs::read_to_string(dir.join("manifest.json")) else { return false };
+        // A bundle this engine can't read (an older format version, or a
+        // broken file) doesn't count: the track is analysed again instead.
+        if crate::analysis::parse_manifest(&text).is_err() {
+            return false;
+        }
         let Ok(id) = serde_json::from_str::<BundleId>(&text) else { return false };
         let audio = id.source.and_then(|s| s.sha256);
         let midi = id.midi.and_then(|m| m.sha256);
@@ -251,7 +256,7 @@ impl TrackJob {
         let (tx, messages) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let pid = Arc::new(AtomicU32::new(0));
-        let worker = Worker { request: request.clone(), audio_sha: String::new(), library, tx, cancel: cancel.clone(), pid: pid.clone() };
+        let worker = Worker { request: request.clone(), audio_sha: String::new(), midi_sha: None, library, tx, cancel: cancel.clone(), pid: pid.clone() };
         std::thread::spawn(move || worker.run());
         TrackJob {
             request,
@@ -333,6 +338,8 @@ struct Worker {
     request: TrackRequest,
     /// Filled in once the file has been hashed.
     audio_sha: String,
+    /// The MIDI file's hash, if there is one (filled in with `audio_sha`).
+    midi_sha: Option<String>,
     library: PathBuf,
     tx: Sender<Message>,
     cancel: Arc<AtomicBool>,
@@ -373,6 +380,7 @@ impl Worker {
             return Finished::Ready { bundle, reused: true };
         }
         self.audio_sha = audio_sha;
+        self.midi_sha = midi_sha;
         self.progress("starting", 0);
         self.analyse()
     }
@@ -443,8 +451,11 @@ impl Worker {
         // Another song may already own this name (every project has a
         // "Master.wav"): give this one its own folder rather than replace it.
         let stem = self.request.audio.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        // The MIDI file is part of the name too: the same audio with a
+        // different MIDI file (or none) is a different analysis.
         if self.library.join(format!("{stem}.analysis")).exists() {
-            cmd.arg("--name").arg(format!("{stem}-{}", &self.audio_sha[..8]));
+            let midi = self.midi_sha.as_deref().map_or("nomidi", |m| &m[..8]);
+            cmd.arg("--name").arg(format!("{stem}-{}-{midi}", &self.audio_sha[..8]));
         }
         if let Some(midi) = &self.request.midi {
             cmd.arg("--midi").arg(midi);
@@ -503,7 +514,16 @@ mod tests {
     }
 
     /// A bundle folder holding just a manifest with these hashes.
-    fn fake_bundle(library: &Path, name: &str, manifest: serde_json::Value) {
+    fn fake_bundle(library: &Path, name: &str, mut manifest: serde_json::Value) {
+        // Fill in what every readable manifest needs, unless the test set it.
+        let base = serde_json::json!({ "format": "musixvid-analysis", "version": crate::analysis::FORMAT_VERSION,
+                                       "signal_rate_hz": 100, "frames": 0 });
+        let m = manifest.as_object_mut().unwrap();
+        for (k, v) in base.as_object().unwrap() {
+            m.entry(k.clone()).or_insert(v.clone());
+        }
+        let source = m.entry("source").or_insert(serde_json::json!({}));
+        source.as_object_mut().unwrap().entry("file").or_insert("song.wav".into());
         let dir = library.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
@@ -531,9 +551,13 @@ mod tests {
         fake_bundle(&library, "other.analysis", serde_json::json!({ "source": { "sha256": "beef" } }));
         fake_bundle(&library, "renamed.analysis", serde_json::json!({ "source": { "sha256": sha } }));
         assert_eq!(find_bundle(&library, &sha, None), Some(library.join("renamed.analysis")));
+        // A matching bundle in a format this engine can't read is skipped
+        // (sorted first, "a...", so it would otherwise win).
+        fake_bundle(&library, "aaa-old-version.analysis", serde_json::json!({ "version": 999, "source": { "sha256": sha } }));
+        assert_eq!(find_bundle(&library, &sha, None), Some(library.join("renamed.analysis")));
         // With a MIDI file, only a bundle made with that same MIDI file counts.
         assert_eq!(find_bundle(&library, &sha, Some("m1")), None);
-        fake_bundle(&library, "with-midi.analysis", serde_json::json!({ "source": { "sha256": sha }, "midi": { "sha256": "m1" } }));
+        fake_bundle(&library, "with-midi.analysis", serde_json::json!({ "source": { "sha256": sha }, "midi": { "file": "song.mid", "sha256": "m1" } }));
         assert_eq!(find_bundle(&library, &sha, Some("m1")), Some(library.join("with-midi.analysis")));
         assert_eq!(find_bundle(&library, &sha, None), Some(library.join("renamed.analysis")));
 

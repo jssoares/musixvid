@@ -128,9 +128,24 @@ def test_crash_leaves_old_bundle_untouched(tmp_path, track, fake_demucs, monkeyp
 
 def test_version_comes_from_format_version(tmp_path, track, fake_demucs, monkeypatch):
     monkeypatch.setattr(pipeline, "FORMAT_VERSION", 7)
+    # The new bundle is checked before it is swapped in, so the check must
+    # expect the same version.
+    from musixvid_analysis import validate
+    monkeypatch.setattr(validate, "FORMAT_VERSION", 7)
     manifest = run(track, tmp_path / "track.analysis", tmp_path, keep=False)
     assert manifest["version"] == 7
     assert read_manifest(tmp_path / "track.analysis")["version"] == 7
+
+
+def test_a_bundle_that_fails_the_check_keeps_the_old_one(tmp_path, track, fake_demucs, monkeypatch):
+    bundle = tmp_path / "track.analysis"
+    run(track, bundle, tmp_path, keep=False)
+    # Make the check fail for the next analysis: it must not replace the old bundle.
+    from musixvid_analysis import validate
+    monkeypatch.setattr(validate, "FORMAT_VERSION", 7)
+    with pytest.raises(RuntimeError, match="failed its check"):
+        run(track, bundle, tmp_path, keep=False)
+    assert read_manifest(bundle)["version"] == 1
 
 
 def edit_manifest(bundle, change):

@@ -135,6 +135,12 @@ def analyse(
         manifest = _analyse(source, bundle_dir, new_bundle, work_dir, use_stems, keep_stems_in_bundle, force,
                             beat_tracker, tempo_mode, bpm_hint, midi_path, midi_offset_s, beats_per_bar,
                             grid_offset_s)
+        # Check the new bundle BEFORE it replaces the old one: a bundle that
+        # fails the check must never take the place of a good one.
+        from .validate import validate_bundle
+        problems = validate_bundle(new_bundle)
+        if problems:
+            raise RuntimeError("the new analysis failed its check (the old one was kept): " + "; ".join(problems))
         swap_into_place(new_bundle, bundle_dir)
         return manifest
 
