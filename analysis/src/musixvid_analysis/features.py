@@ -13,6 +13,7 @@ ANALYSIS_SR = 24000                      # 24 kHz / 100 Hz = 240 samples per fra
 HOP = ANALYSIS_SR // SIGNAL_RATE_HZ
 N_FFT = 2048                             # ~85 ms window: good for bands and onsets
 CHROMA_N_FFT = 8192                      # longer window: needed to resolve low notes
+CHROMA_HOP = 10 * HOP                    # chroma is measured 10 times a second (see mix_spectral_features)
 BAND_EDGES_HZ = (250.0, 4000.0)
 
 
@@ -31,6 +32,17 @@ def fit_length(values: np.ndarray, frames: int) -> np.ndarray:
         return values[:frames]
     pad = [(0, frames - len(values))] + [(0, 0)] * (values.ndim - 1)
     return np.pad(values, pad, mode="edge")
+
+
+def upsample_frames(coarse: np.ndarray, step: float, frames: int) -> np.ndarray:
+    """Fill in `frames` rows from coarse rows `step` apart (in coarse rows), by
+    drawing a straight line between neighbours. Values stay within the range of
+    the coarse rows, so 0..1 stays 0..1."""
+    positions = np.arange(frames) * step
+    rows = np.arange(len(coarse))
+    if len(coarse) == 0:
+        return np.zeros((frames, coarse.shape[1]), dtype=np.float32)
+    return np.stack([np.interp(positions, rows, coarse[:, k]) for k in range(coarse.shape[1])], axis=1)
 
 
 def normalise(values: np.ndarray, floor: float = 1e-9, percentile: float = 99.0) -> np.ndarray:
@@ -103,8 +115,11 @@ def mix_spectral_features(mono: np.ndarray, frames: int) -> dict[str, np.ndarray
 
     # Chroma from its own, longer STFT so bass notes land in the right pitch class.
     # librosa already scales each frame so its loudest pitch class is 1.
-    chroma = librosa.feature.chroma_stft(y=mono, sr=ANALYSIS_SR, n_fft=CHROMA_N_FFT, hop_length=HOP)
-    features["chroma"] = fit_length(chroma.T, frames)  # (frames, 12)
+    # WHY a 10x larger hop: an 8192-point STFT every 240 samples needs ~3 GB
+    # for 10 minutes of audio. Harmony changes slowly, so chroma is measured
+    # 10 times a second and then smoothly filled in to the 100 Hz frames.
+    chroma = librosa.feature.chroma_stft(y=mono, sr=ANALYSIS_SR, n_fft=CHROMA_N_FFT, hop_length=CHROMA_HOP)
+    features["chroma"] = fit_length(upsample_frames(chroma.T, HOP / CHROMA_HOP, frames), frames)  # (frames, 12)
     return features
 
 
