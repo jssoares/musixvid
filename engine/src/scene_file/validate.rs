@@ -6,6 +6,7 @@ use super::error::{SceneError, SceneErrors};
 use super::kinds::*;
 use super::model::*;
 use crate::analysis::Manifest;
+use crate::scene::{MAX_EMITTERS, MAX_SINKS, MAX_SPAWNERS, MAX_VORTICES};
 
 /// The names a scene may refer to (from an analysis manifest, plus extras).
 #[derive(Debug, Clone, Default)]
@@ -74,6 +75,21 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
     let err = |errs: &mut Vec<SceneError>, line, path: &str, msg: String| {
         errs.push(SceneError::new(&scene.file, line, path, msg));
     };
+
+    // How many of each thing fit (the GPU has room for only so many). Checked
+    // here, not only when reading the file, so Add and Duplicate in the app
+    // can't go past them either.
+    let limits = [
+        ("emitters", scene.emitters.len(), MAX_EMITTERS, scene.emitters.get(MAX_EMITTERS).map(|e| pos_line(&e.pos))),
+        ("sinks", scene.sinks.len(), MAX_SINKS, scene.sinks.get(MAX_SINKS).map(|e| pos_line(&e.pos))),
+        ("vortices", scene.vortices.len(), MAX_VORTICES, scene.vortices.get(MAX_VORTICES).map(|e| pos_line(&e.pos))),
+        ("spawners", scene.spawners.len(), MAX_SPAWNERS, scene.spawners.get(MAX_SPAWNERS).map(|s| s.line)),
+    ];
+    for (list, count, max, line) in limits {
+        if count > max {
+            err(&mut errs, line.unwrap_or(0), list, format!("at most {max} allowed in v1, found {count}"));
+        }
+    }
 
     // Entity ids must be unique across all three lists.
     let mut entity_ids = HashMap::new();

@@ -51,8 +51,27 @@ pub(super) fn fresh_id(scene: &Scene, stem: &str) -> String {
     (1..).map(|n| if n == 1 { stem.to_string() } else { format!("{stem}-{n}") }).find(|id| !used(id)).unwrap_or_default()
 }
 
+/// When the list a new thing of `kind` would go into is already full,
+/// a short hint saying so (for the disabled Add / Duplicate button).
+/// `kind` is a list name ("sinks", ...) or an Add menu kind ("spawn-well").
+pub(super) fn full_hint(scene: &Scene, kind: &str) -> Option<String> {
+    use crate::scene::{MAX_EMITTERS, MAX_SINKS, MAX_SPAWNERS, MAX_VORTICES};
+    let (count, max, words) = match kind {
+        "sinks" => (scene.sinks.len(), MAX_SINKS, "wells"),
+        "emitters" => (scene.emitters.len(), MAX_EMITTERS, "emitters"),
+        "vortices" => (scene.vortices.len(), MAX_VORTICES, "swirls"),
+        k if k == "spawners" || k.starts_with("spawn-") => (scene.spawners.len(), MAX_SPAWNERS, "things that appear on a sound"),
+        _ => return None,
+    };
+    (count >= max).then(|| format!("Full: a scene can have at most {max} {words}. Remove one first."))
+}
+
 /// Add a new thing of `kind` near `centre`; returns it so its card opens.
 pub(super) fn add(scene: &mut Scene, insp: &mut Inspector, kind: &str, centre: [f32; 3], voices: &[String]) -> Option<Thing> {
+    // The button is disabled when full; this is just a safety net.
+    if full_hint(scene, kind).is_some() {
+        return None;
+    }
     if kind.starts_with("spawn-") {
         // Prefer the stem that suits the thing, else whatever the song has.
         let want = match kind {
@@ -109,6 +128,9 @@ pub(super) fn list_and_id(scene: &Scene, t: Thing) -> Option<(&'static str, Stri
 /// Copy a thing (slightly to the side so both are visible).
 pub(super) fn duplicate(scene: &mut Scene, insp: &mut Inspector, t: Thing) -> Option<Thing> {
     let (list, from) = list_and_id(scene, t)?;
+    if full_hint(scene, list).is_some() {
+        return None;
+    }
     let id = fresh_id(scene, &from);
     let thing = match t {
         Thing::Well(i) => {

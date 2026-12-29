@@ -52,15 +52,15 @@ fn scene(p: &mut Parser, root: &Node) -> Scene {
         world: world(p, get(root, "world")),
         container: container(p, get(root, "container")),
         signals,
-        emitters: list(p, root, "emitters", crate::scene::MAX_EMITTERS, emitter),
-        sinks: list(p, root, "sinks", 8, sink),
-        vortices: list(p, root, "vortices", 8, vortex),
+        emitters: list(p, root, "emitters", emitter),
+        sinks: list(p, root, "sinks", sink),
+        vortices: list(p, root, "vortices", vortex),
         fields: fields(p, get(root, "fields")),
         palette: palette(p, get(root, "palette")),
         render: render(p, get(root, "render")),
         post: post(p, get(root, "post")),
         lattice: get(root, "lattice").map(|n| lattice(p, n)),
-        spawners: list(p, root, "spawners", 16, spawner),
+        spawners: list(p, root, "spawners", spawner),
         // At least 1, so dividing by it is always safe.
         absorb_scale: get(root, "absorb_scale").map_or(2000.0, |n| p.number(n, "absorb_scale")).max(1.0),
         fluid: get(root, "fluid").map(|n| super::matter::parse_fluid(p, n)),
@@ -210,15 +210,14 @@ fn spawner(p: &mut Parser, node: &Node, path: &str) -> Spawner {
 }
 
 /// Parse a list of entities (`emitters:` etc.) with a size limit.
-fn list<T>(p: &mut Parser, root: &Node, key: &str, max: usize, f: fn(&mut Parser, &Node, &str) -> T) -> Vec<T> {
+/// A list of things. How many are allowed is checked in validate.rs, so
+/// the same check also covers things added in the app (Add, Duplicate).
+fn list<T>(p: &mut Parser, root: &Node, key: &str, f: fn(&mut Parser, &Node, &str) -> T) -> Vec<T> {
     let Some(node) = get(root, key) else { return Vec::new() };
     let Kind::Seq(items) = &node.kind else {
         p.error(node, key, "expected a list");
         return Vec::new();
     };
-    if items.len() > max {
-        p.error(node, key, format!("at most {max} allowed in v1, found {}", items.len()));
-    }
     items.iter().enumerate().map(|(i, n)| f(p, n, &format!("{key}[{i}]"))).collect()
 }
 

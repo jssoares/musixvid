@@ -36,8 +36,8 @@ use glam::Vec3;
 use super::model::Feed;
 use super::state::{EmitterState, FeedSpot, SinkState};
 
-/// The shader has room for this many spots (same as the sinks).
-pub const MAX_SPOTS: usize = 8;
+/// The shader has room for this many spots (defined in lattice.rs).
+use crate::lattice::MAX_SPOTS;
 /// Seconds the glow takes to settle after growth.
 const SETTLE: f32 = 2.0;
 /// `wide`: scene units over which the grid goes from normal (at the front)

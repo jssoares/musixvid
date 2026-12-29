@@ -99,7 +99,14 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
                             if kind == "spawn-well" {
                                 ui.separator();
                             }
-                            if ui.button(label).clicked() {
+                            // A full list: the button is greyed out and says why.
+                            let full = full_hint(scene, kind);
+                            let button = ui.add_enabled(full.is_none(), egui::Button::new(label));
+                            let button = match &full {
+                                Some(hint) => button.on_disabled_hover_text(hint),
+                                None => button,
+                            };
+                            if button.clicked() {
                                 cards.open = add(scene, insp, kind, centre, &d.voices);
                                 d.changed = true;
                                 ui.close();
@@ -402,8 +409,17 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         }
         ui.separator();
         ui.horizontal(|ui| {
-            if !matches!(open, Thing::Grid | Thing::Scene | Thing::Camera | Thing::Terrain | Thing::Haze) && ui.button("Duplicate").clicked() {
-                action = Some("dup");
+            if !matches!(open, Thing::Grid | Thing::Scene | Thing::Camera | Thing::Terrain | Thing::Haze) {
+                // A full list: Duplicate is greyed out and says why.
+                let full = list_and_id(scene, open).and_then(|(list, _)| full_hint(scene, list));
+                let button = ui.add_enabled(full.is_none(), egui::Button::new("Duplicate"));
+                let button = match &full {
+                    Some(hint) => button.on_disabled_hover_text(hint),
+                    None => button,
+                };
+                if button.clicked() {
+                    action = Some("dup");
+                }
             }
             if !matches!(open, Thing::Scene | Thing::Camera | Thing::Terrain | Thing::Haze) && ui.button("Remove").clicked() {
                 action = Some("remove");

@@ -668,3 +668,15 @@ emitters:
     assert!(close(e.z, land.ground(e.x, 3.0) + 0.1) && e.z > 0.2, "{e}");
     assert!(close(s.camera.pos.x, land.valley_x(-2.0)));
 }
+
+#[test]
+fn too_many_wells_is_an_error() {
+    // The limit is checked in validate, so things added in the app count too.
+    let mut yaml = String::from("sinks:\n");
+    for i in 0..9 {
+        yaml.push_str(&format!("  - {{ id: w{i}, pos: [{i}, 0] }}\n"));
+    }
+    let e = errors(&yaml);
+    assert!(e.contains("sinks: at most 8 allowed in v1, found 9"), "{e}");
+    assert!(e.contains("scene.yaml:10"), "points at the 9th well: {e}");
+}

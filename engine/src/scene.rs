@@ -15,6 +15,8 @@ use crate::scene_file::{self, SceneState};
 pub const MAX_EMITTERS: usize = 32;
 pub const MAX_SINKS: usize = 8;
 pub const MAX_VORTICES: usize = 8;
+/// At most this many spawners (a scene-format limit; checked in validate).
+pub const MAX_SPAWNERS: usize = 16;
 
 /// One emitter on the GPU (6 x vec4 = 96 bytes). Matches `Emitter` in particles.wgsl.
 #[repr(C)]

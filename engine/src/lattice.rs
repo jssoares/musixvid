@@ -20,9 +20,11 @@ pub const SEGMENTS: u32 = 96;
 /// Lines on each side of the centre line, at most (keeps a tiny spacing
 /// from asking for millions of vertices).
 pub const MAX_LINES_PER_SIDE: u32 = 150;
-/// The shader has room for this many sinks.
-pub const MAX_SINKS: usize = 8;
+/// The shader has room for this many sinks (the same limit as the
+/// particle shader, so it is defined once, in scene.rs).
+pub use crate::scene::MAX_SINKS;
 /// ... and this many patches of finer grid round fed wells (`lattice.feed`).
+/// scene_file/feed.rs uses this one too.
 pub const MAX_SPOTS: usize = 8;
 /// Fine lines either side of a patch's centre, at most (quarter spacing).
 pub const FINE_LINES: u32 = 64;
