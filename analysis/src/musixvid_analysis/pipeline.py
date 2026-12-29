@@ -245,7 +245,8 @@ def _analyse(source, bundle_dir, new_bundle, work_dir, use_stems, keep_stems_in_
         for voice in voices:
             floors = {"rms": 1e-9, "onset": 1e-9}
             if voice != "mix":
-                floors = {k: STEM_FLOOR * percentile_scale(raw["mix"][k]) for k in floors}
+                # max(..., 1e-9): a silent mix gives a floor of 0, and 0/0 would be NaN.
+                floors = {k: max(STEM_FLOOR * percentile_scale(raw["mix"][k]), 1e-9) for k in floors}
             norm[voice] = {k: normalise(raw[voice][k], floor=floors[k]) for k in ("rms", "onset")}
             signals += [
                 Signal(f"{voice}.rms", norm[voice]["rms"], (0, 1), "loudness envelope"),
