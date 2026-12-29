@@ -82,6 +82,9 @@ impl Engine {
                 self.runtime_error = None;
                 // Fresh from the file: no live edits any more.
                 self.overlay.inspector.clear();
+                // The file may have fewer things now: close the open card
+                // if what it shows is gone.
+                self.overlay.cards.close_if_gone(self.runtime.scene());
                 println!("scene reloaded: {}", self.watcher.path().display());
             }
             Err(e) => self.runtime_error = Some(e.to_string()),

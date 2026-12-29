@@ -67,6 +67,18 @@ pub struct Cards {
     pub advanced: bool,
 }
 
+impl Cards {
+    /// Close the open card if its thing is no longer in `scene` (e.g. the
+    /// scene file was edited by hand and now has fewer spawners).
+    pub fn close_if_gone(&mut self, scene: &Scene) {
+        if let Some(open) = self.open {
+            if list_and_id(scene, open).is_none() {
+                self.open = None;
+            }
+        }
+    }
+}
+
 /// How close (in points) a click must be to a thing to pick it.
 pub const PICK_RADIUS: f32 = 30.0;
 
@@ -213,6 +225,12 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         };
     }
     let Some(open) = cards.open else { return };
+    // The open thing may be gone (e.g. the scene file was edited by hand and
+    // now has fewer wells or spawners). Then just close the card.
+    if list_and_id(scene, open).is_none() {
+        cards.open = None;
+        return;
+    }
     let screen = ctx.content_rect();
     // A spawner with nothing alive right now, the Scene card, or a grid whose
     // centre is off screen: top right.
@@ -241,13 +259,16 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
     let y = (pos[1] - 40.0).clamp(screen.min.y + 8.0, (screen.max.y - 340.0).max(8.0));
     egui::Window::new(title).id(egui::Id::unique("card")).fixed_pos([x, y]).collapsible(false).resizable(false).show(ctx, |ui| {
         match open {
-            Thing::Spawner(i) => spawner_card(ui, &mut ed, &d.sounds, i, &mut scene.spawners[i]),
+            Thing::Spawner(i) => {
+                let Some(sp) = scene.spawners.get_mut(i) else { return };
+                spawner_card(ui, &mut ed, &d.sounds, i, sp)
+            }
             Thing::Scene => scene_card(ui, &mut ed, scene),
             Thing::Camera => camera::camera_card(ui, &mut ed, scene, &d.voices),
             Thing::Terrain => terrain::terrain_card(ui, &mut ed, scene),
             Thing::Haze => haze::haze_card(ui, &mut ed, scene),
             Thing::Well(i) => {
-                let s = &mut scene.sinks[i];
+                let Some(s) = scene.sinks.get_mut(i) else { return };
                 sliders(ui, &mut ed, s, Sink::DESC.card);
                 if let Some(b) = &mut s.body {
                     hue(ui, &mut ed, &mut b.color);
@@ -261,7 +282,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 }
             }
             Thing::Emitter(i) => {
-                let e = &mut scene.emitters[i];
+                let Some(e) = scene.emitters.get_mut(i) else { return };
                 // Shape and colour pickers go after the first slider ("amount").
                 let (first, rest) = Emitter::DESC.card.split_at(1);
                 sliders(ui, &mut ed, e, first);
@@ -281,7 +302,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                 }
             }
             Thing::Swirl(i) => {
-                let v = &mut scene.vortices[i];
+                let Some(v) = scene.vortices.get_mut(i) else { return };
                 sliders(ui, &mut ed, v, Vortex::DESC.card);
             }
             Thing::Grid => {
