@@ -311,33 +311,18 @@ matter:
 
 emitters:
   # No ship trail: we ARE the ship (the camera).
-  # Galaxy nurseries: nine faint dust sources in a big ring all round the
-  # ship, ON the grid (z = 0), out at the edge of the fog: ahead, ahead
-  # to both sides, both sides, behind to both sides, and straight behind.
-  # Matter only ever comes from places on the grid, never from above or
-  # below it. Each one throws its dust inwards along the grid, towards the
-  # lanes the black holes travel in; once the dust reaches the flowing
-  # plane, the flow carries it on to the holes and their discs.
-  # Together: 3760..7520 dust grains a second (with the loudness; trimmed,
-  # and their dust lives 10..14 s, was 16..22, so the generous white holes fit under
-  # the particle cap), the
-  # most from the ones ahead (that is where the holes come from); less
-  # from behind, as most of that ends up under the camera.
-  # So every hole travels inside a cloud of matter and has something to
-  # swirl into a galaxy (the white holes add bright sprays on top).
-  - id: nursery-ahead     # far ahead
-    pos: [0, 6.5, 0]
-    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { mul: [{ from: level, range: [720, 1440] }, { from: nursery_in }] }   # the most: right in the holes' lanes
-    spread: 40
-    speed: [3.0, 9.0]
-    life: [10, 14]
-    matter: dust
-    color: "#8aa0d0"
-    size: 1.0
-  - id: nursery-ahead-l   # ahead, to the left
-    pos: [-3.5, 6.0, 0]
-    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
+  # Galaxy nurseries: nine faint dust sources SCATTERED round the ship,
+  # ON the grid (z = 0): uneven distances (4.4 to 8 units), no ring, no
+  # mirrored pairs and nothing lined up ahead/behind/left/right (no cross
+  # shape). Each aims at its OWN point near the holes' lanes, so the dust
+  # does not all meet in one spot. Behind gets as much as the sides now:
+  # matter comes in from behind as well. Matter only ever comes from the
+  # grid; once it reaches the flowing plane the flow carries it to the holes.
+  # Together: 3740..7480 dust grains a second (with the loudness), the
+  # same total as before, so it stays under the particle cap.
+  - id: nursery-a       # far ahead, a little right
+    pos: [1.2, 8.0, 0]
+    direction: { towards: [-0.8, 3.0, 0] }   # its own aim point
     rate: { mul: [{ from: level, range: [520, 1040] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
@@ -345,83 +330,86 @@ emitters:
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-ahead-r   # ahead, to the right
-    pos: [3.5, 6.0, 0]
-    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { mul: [{ from: level, range: [520, 1040] }, { from: nursery_in }] }
+  - id: nursery-b       # ahead, far left
+    pos: [-5.8, 6.9, 0]
+    direction: { towards: [0.6, 2.0, 0] }   # its own aim point
+    rate: { mul: [{ from: level, range: [440, 880] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-left      # off the left edge
-    pos: [-5.5, 3.0, 0]
-    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { mul: [{ from: level, range: [480, 960] }, { from: nursery_in }] }
+  - id: nursery-c       # ahead right, nearer
+    pos: [4.1, 5.2, 0]
+    direction: { towards: [-1.0, 3.6, 0] }   # its own aim point
+    rate: { mul: [{ from: level, range: [440, 880] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-right     # off the right edge
-    pos: [5.5, 3.0, 0]
-    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { mul: [{ from: level, range: [480, 960] }, { from: nursery_in }] }
+  - id: nursery-d       # far out right
+    pos: [7.6, 1.9, 0]
+    direction: { towards: [0.5, 1.0, 0] }   # its own aim point
+    rate: { mul: [{ from: level, range: [400, 800] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-side-bl   # left, a little behind the ship
-    pos: [-5.0, -1.5, 0]
-    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { mul: [{ from: level, range: [280, 560] }, { from: nursery_in }] }
+  - id: nursery-e       # far out left
+    pos: [-7.2, 2.6, 0]
+    direction: { towards: [0.8, 3.2, 0] }   # its own aim point
+    rate: { mul: [{ from: level, range: [400, 800] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-side-br   # right, a little behind the ship
-    pos: [5.0, -1.5, 0]
-    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { mul: [{ from: level, range: [280, 560] }, { from: nursery_in }] }
+  - id: nursery-f       # behind, right
+    pos: [5.9, -3.4, 0]
+    direction: { towards: [0.2, 0.8, 0] }   # its own aim point
+    rate: { mul: [{ from: level, range: [400, 800] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-back-l    # behind, to the left
-    pos: [-3.0, -4.5, 0]
-    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { mul: [{ from: level, range: [240, 480] }, { from: nursery_in }] }   # less: much of it ends up under the camera
+  - id: nursery-g       # behind left, nearer
+    pos: [-3.4, -2.8, 0]
+    direction: { towards: [1.0, 1.8, 0] }   # its own aim point
+    rate: { mul: [{ from: level, range: [360, 720] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-  - id: nursery-back-r    # behind, to the right
-    pos: [3.0, -4.5, 0]
-    direction: { towards: [0, 2.5, 0] }   # inwards, along the grid
-    rate: { mul: [{ from: level, range: [240, 480] }, { from: nursery_in }] }
+  - id: nursery-h       # far behind, left
+    pos: [-1.6, -6.6, 0]
+    direction: { towards: [0.4, 1.5, 0] }   # its own aim point
+    rate: { mul: [{ from: level, range: [400, 800] }, { from: nursery_in }] }
     spread: 40
     speed: [3.0, 9.0]
     life: [10, 14]
     matter: dust
     color: "#8aa0d0"
     size: 1.0
-
-# THE BIG BANG: one huge white hole where the ship is, open from the
-# first sound (see `bigbang` in signals). It pours out loads of matter,
-# hardest in the first bars, less and less as its store empties, then it
-# closes and the usual white holes and nurseries take over. Its matter is
-# born as pure light and cools to plasma, ember and finally the cold dust
-# that feeds the first black holes. Its spike is the tallest of all.
+  - id: nursery-i       # far behind, right
+    pos: [2.7, -7.6, 0]
+    direction: { towards: [-1.2, 2.4, 0] }   # its own aim point
+    rate: { mul: [{ from: level, range: [380, 760] }, { from: nursery_in }] }
+    spread: 40
+    speed: [3.0, 9.0]
+    life: [10, 14]
+    matter: dust
+    color: "#8aa0d0"
+    size: 1.0
   - id: big-bang
     pos: [0, 0.3, { from: bigbang, curve: 0.7, range: [0, 1.2] }]   # at the tip of its spike
     matter: radiance
@@ -467,7 +455,7 @@ spawners:
     threshold: 0.3                # ignore soft ones
     cooldown: 1beat               # at most one new well per beat
     max: 4                        # few holes, so matter has room to orbit (engine limit: 8 sinks)
-    min_gap: 1.6                  # a new hole keeps this much room from other holes (black and white)
+    min_gap: 2.2                  # a new hole keeps this much room from other holes (black and white), so they scatter instead of stacking into a column
     lead: 7bars                   # appear 7 bars early...
     life: 9bars                   # long enough to glide off the bottom of the frame
     when_full: skip               # never cut short a well that's already on its way
@@ -484,9 +472,10 @@ spawners:
     swallow: 1.5
     make: sink
     template:
-      # x: a random lane per well. Speed: 3.36 units per 7 bars, matching the grid.
+      # x: a random lane per well, anywhere across most of the sheet (it is
+      # 4.5 wide each side). Speed: 3.36 units per 7 bars, matching the grid.
       # ...and reach the ship (y = -0.35) exactly on the bass note (`arrival` = 1).
-      pos: [{ from: seed, range: [-1.6, 1.6] }, { from: arrival, scale: -3.36, offset: 3.01 }, 0]
+      pos: [{ from: seed, range: [-3.4, 3.4] }, { from: arrival, scale: -3.36, offset: 3.01 }, 0]
       # No body, no disc: the well is only a dent in the grid plus the
       # matter it drinks and swirls. Wells drift slowly towards each other
       # and merge; in the finale they fall into `supermassive`.
@@ -647,15 +636,15 @@ lattice:
   # the finale's supermassive one included): grid, funnel lines, dust and
   # white-hole spikes inside or behind it are hidden from every angle;
   # a thin warm photon ring marks its edge.
-  # ring off (at 0.35 it read as a flat grey circle); instead a feeding hole's
-  # edge glows amber-gold, brighter where its swirl comes towards us, as bright
-  # as it is swallowing (a starving hole stays black); funnel lines fade into it.
-  core: { size: 0.4, ring: 0, glow: 0.8, lopsided: 0.5, width: 0.15, fade_grid: 0.3 }
-  # Colour near the holes, from the particles' own palette: down a black
-  # hole's funnel the lines warm towards the disc dust's amber (redshift),
+  # ring off (at 0.35 it read as a flat grey circle). glow 0 (was 0.8, an
+  # amber-gold rim): a black hole lets NO light out, so its edge stays black;
+  # only the infalling dust outside it shines. Funnel lines fade into it.
+  core: { size: 0.4, ring: 0, glow: 0, lopsided: 0.5, width: 0.15, fade_grid: 0.3 }
+  # Colour near the holes: down a black hole's funnel the lines darken to
+  # black (was amber #ffb070: it looked as if the hole gave off light),
   # up a white hole's spike they cool to the flash's icy white (blueshift).
   hole_tint: 0.75
-  well_color: "#ffb070"
+  well_color: "#000000"
   spike_color: "#e8f0ff"
   wave:
     amplitude: { from: level, range: [0, 0.03] }
@@ -674,9 +663,9 @@ lattice:
     radius: 1.2         # widest reach of the finer mesh
     spread: 0.25        # units per second it spreads outward
     fade: 6             # seconds to fade back once feeding stops
-    bright: 0.8         # fresh lines glow this much extra (with wide: the travelling front's edge)
-    radiate: 400        # most grains per second a hole sends back out...
-    give_back: 0.1      # ...but only this share of the matter it has actually swallowed (none before)
+    bright: 0           # (was 0.8) fresh lines glow this much extra; off: nothing lights up at a black hole (with wide: the travelling front's edge)
+    radiate: 0          # (was 400) grains a hole sends back out: none, nothing escapes a black hole
+    give_back: 0        # (was 0.1) ...but only this share of the matter it has actually swallowed (none before)
     matter: dust
     wide: 0             # 0.6 = the division travels out from feeding wells over the whole grid in waves (off: inflow instead)
     inflow: 0.6         # how hard holes squeeze the grid: 4 x 0.6 = 2.4 halvings at a hungry hole's core (cells ~1/5 as wide)

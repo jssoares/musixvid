@@ -197,7 +197,10 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
     let over_ui = ctx.is_pointer_over_egui();
     let hovered = ctx.pointer_hover_pos().filter(|_| !over_ui).and_then(|p| nearest(markers, [p.x, p.y], PICK_RADIUS));
     let painter = ctx.layer_painter(egui::LayerId::background());
-    if let Some(i) = hovered {
+    // Only while the mouse is moving: a pointer resting over the picture
+    // would otherwise flash rings round everything drifting under it.
+    let mouse_moving = ctx.input(|i| i.pointer.time_since_last_movement()) < 1.5;
+    if let (Some(i), true) = (hovered, mouse_moving) {
         painter.circle_stroke(Pos2::from(markers[i].pos), 22.0, Stroke::new(2.0, Color32::from_white_alpha(140)));
     }
     if ctx.input(|i| i.pointer.primary_clicked()) && !over_ui {
