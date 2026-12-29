@@ -71,10 +71,10 @@ impl Cards {
     /// Close the open card if its thing is no longer in `scene` (e.g. the
     /// scene file was edited by hand and now has fewer spawners).
     pub fn close_if_gone(&mut self, scene: &Scene) {
-        if let Some(open) = self.open {
-            if list_and_id(scene, open).is_none() {
-                self.open = None;
-            }
+        if let Some(open) = self.open
+            && list_and_id(scene, open).is_none()
+        {
+            self.open = None;
         }
     }
 }
