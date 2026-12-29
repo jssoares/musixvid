@@ -282,11 +282,22 @@ impl SceneRuntime {
         // by the inspector, but stay safe if the count changes).
         self.release_was_on.resize(scene.sinks.len(), false);
         self.well_drift.resize(scene.sinks.len(), Vec3::ZERO);
+        // Keep each spawner's running state by its id, to hand over below.
+        let old_ids = self.scene.spawners.iter().map(|sp| sp.id.clone());
+        let mut old_runs: HashMap<String, SpawnerRun> = old_ids.zip(std::mem::take(&mut self.spawn_runs)).collect();
         self.scene = scene;
         self.plan = plan;
         self.positions.clear();
         self.generation = next_generation();
         self.spawn_runs = self.build_spawn_runs();
+        // Spawners whose triggers didn't change carry on where they were
+        // (so a slider move doesn't bring back swallowed holes or undo
+        // drift); the others replay from their triggers.
+        for (sp, run) in self.scene.spawners.iter().zip(self.spawn_runs.iter_mut()) {
+            if let Some(old) = old_runs.remove(&sp.id) {
+                run.carry_from(old);
+            }
+        }
         self.fill_step_times();
         self.fill_accumulators();
         Ok(())

@@ -124,6 +124,28 @@ impl SpawnerRun {
         SpawnerRun { triggers, next: 0, last_t: f64::NEG_INFINITY, last_spawn: None, id_hash, instances: Vec::new() }
     }
 
+    /// After a live edit (e.g. a slider on a card): take over the running
+    /// state of the same spawner from before the edit, so the things it
+    /// made keep their drift, swallows and growth, and a hole that was
+    /// swallowed stays gone. Only done when the triggers are exactly the
+    /// same (otherwise the old state doesn't fit; returns false and the
+    /// spawner replays from its triggers as before). Each kept thing copies
+    /// the (maybe edited) template again on its next frame, so the edit
+    /// shows on it straight away.
+    pub fn carry_from(&mut self, old: SpawnerRun) -> bool {
+        if old.triggers != self.triggers || old.id_hash != self.id_hash {
+            return false;
+        }
+        self.next = old.next;
+        self.last_t = old.last_t;
+        self.last_spawn = old.last_spawn;
+        self.instances = old.instances;
+        for inst in &mut self.instances {
+            inst.entity = None;
+        }
+        true
+    }
+
     /// Move the playhead to `t`: spawn from triggers passed, drop expired.
     pub fn advance(&mut self, sp: &Spawner, grid: &Grid, t: f64) {
         self.advance_gated(sp, grid, t, &mut |_, _| true);
@@ -355,6 +377,32 @@ mod tests {
             "spawners:\n  - id: white\n    on: beat\n    life: 60s\n    max: 3\n    store: 4\n    wander: 0.1\n    reach: 1.0\n{extra}    make: emitter\n    template:\n      pos: [0, 0, 0]\n      rate: {{ from: store, range: [0, 500] }}\n"
         );
         parse_scene(&text, "scene.yaml").unwrap().0.spawners.remove(0)
+    }
+
+    /// A live edit keeps what each instance went through: one that was
+    /// swallowed (removed) stays gone, and drift is kept.
+    #[test]
+    fn edit_keeps_instance_state() {
+        let sp = white("");
+        let grid = Grid::default();
+        let triggers = vec![(1.0, 1.0), (2.0, 1.0)];
+        let mut run = SpawnerRun::new(&sp, triggers.clone());
+        run.advance(&sp, &grid, 2.5);
+        assert_eq!(run.instances.len(), 2);
+        // The first one was swallowed (the runtime removes merged ones)...
+        run.instances.remove(0);
+        // ...and the second has drifted.
+        run.instances[0].drift = glam::Vec3::X;
+        // A slider edit builds a fresh run; it takes over the old state.
+        let mut fresh = SpawnerRun::new(&sp, triggers);
+        assert!(fresh.carry_from(run));
+        fresh.advance(&sp, &grid, 2.6);
+        assert_eq!(fresh.instances.len(), 1, "the swallowed one came back");
+        assert_eq!(fresh.instances[0].index, 1);
+        assert_eq!(fresh.instances[0].drift, glam::Vec3::X);
+        // Different triggers: nothing is carried over.
+        let mut other = SpawnerRun::new(&sp, vec![(1.5, 1.0)]);
+        assert!(!other.carry_from(fresh));
     }
 
     /// The store empties at the drain rate, then the instance retires

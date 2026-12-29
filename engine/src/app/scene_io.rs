@@ -59,6 +59,14 @@ impl Engine {
     /// function of time); smoothers, envelopes and camera follow are RESET
     /// (not warmed up by a pre-roll), so they settle again over their time
     /// constants. Rebuilding from the runtime's current scene keeps live edits.
+    ///
+    /// Known limit: what happened to spawned holes while the song played
+    /// (being pulled around by other wells, swallowing each other, growing)
+    /// is not replayed. After a seek, every hole that should be alive at that
+    /// time is back at its own path and full size, even one that was
+    /// swallowed before that point in normal playback. Playing on from the
+    /// seek point, the wells pull and swallow each other again as usual.
+    /// (Card edits don't reset anything: see `SceneRuntime::replace_scene`.)
     pub(super) fn reset_simulation(&mut self) {
         self.sim.seek(self.playback.time());
         self.frame_builder = FrameBuilder::default();
