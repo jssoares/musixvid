@@ -15,6 +15,10 @@ pub struct OutputWindow {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     pub tonemap: Tonemap,
+    /// The last image was "suboptimal": set the swapchain up again before
+    /// taking the next one. (Doing it while still holding that image is an
+    /// error in wgpu.)
+    needs_reconfigure: bool,
 }
 
 impl OutputWindow {
@@ -64,7 +68,7 @@ impl OutputWindow {
             config.width, config.height, format, present_mode, caps.present_modes
         );
         let tonemap = Tonemap::new(&gpu.device, shaders, format, scene, bloom);
-        OutputWindow { window, surface, config, tonemap }
+        OutputWindow { window, surface, config, tonemap, needs_reconfigure: false }
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
@@ -86,11 +90,17 @@ impl OutputWindow {
 
     /// Get the next swapchain image to draw into, or `None` to skip this frame.
     pub fn acquire(&mut self, device: &wgpu::Device) -> Option<wgpu::SurfaceTexture> {
+        // The previous image has been shown by now, so it is safe to redo
+        // the swapchain if the last frame asked for it.
+        if self.needs_reconfigure {
+            self.needs_reconfigure = false;
+            self.surface.configure(device, &self.config);
+        }
         match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => Some(frame),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                // Still usable; reconfigure for the following frames.
-                self.surface.configure(device, &self.config);
+                // Still usable; reconfigure before the next frame.
+                self.needs_reconfigure = true;
                 Some(frame)
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {

@@ -52,6 +52,9 @@ impl Gpu {
             ..Default::default()
         }))
         .context("creating GPU device")?;
+        // By default a GPU mistake (a "validation error") stops the program.
+        // Print it instead, so a one-off glitch doesn't close the window.
+        device.on_uncaptured_error(std::sync::Arc::new(|e: wgpu::Error| eprintln!("GPU error (ignored): {e}")));
 
         Ok(Gpu { instance, adapter, device, queue })
     }
