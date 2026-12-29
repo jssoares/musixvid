@@ -22,6 +22,8 @@ MIN_STRENGTH = 0.05     # ignore onsets weaker than this (normalised onset stren
 MIN_LOUDNESS = 0.05     # ignore onsets where the voice is near-silent (stem bleed)
 PITCH_WINDOW = (3, 15)  # frames after the onset to read pitch from (30..150 ms)
 MIN_VOICED_FRACTION = 0.5
+PITCH_CHUNK_FRAMES = 3 * 60 * SIGNAL_RATE_HZ  # pYIN runs on 3-minute pieces (memory)...
+PITCH_OVERLAP_FRAMES = 5 * SIGNAL_RATE_HZ     # ...with 5 s of extra audio on each side
 
 
 def pitch_track(mono: np.ndarray, voice: str, frames: int) -> np.ndarray | None:
@@ -30,15 +32,31 @@ def pitch_track(mono: np.ndarray, voice: str, frames: int) -> np.ndarray | None:
     if settings is None:
         return None
     sr = settings["sr"]
+    hop = sr // SIGNAL_RATE_HZ
     audio = resample(mono, ANALYSIS_SR, sr)
-    f0, _, _ = librosa.pyin(
-        audio,
-        fmin=settings["fmin"],
-        fmax=settings["fmax"],
-        sr=sr,
-        frame_length=settings["frame_length"],
-        hop_length=sr // SIGNAL_RATE_HZ,
-    )
+
+    # WHY in pieces: pYIN's memory grows with the length of the audio (about
+    # 600 MB per 10 minutes). Each piece is analysed with a little extra
+    # audio on both sides, and only its middle is kept, so the joins don't
+    # show. A track shorter than one piece is analysed in one go, as before.
+    total = 1 + len(audio) // hop  # frames pYIN gives for the whole track
+    f0 = np.full(total, np.nan)
+    piece, extra = PITCH_CHUNK_FRAMES, PITCH_OVERLAP_FRAMES
+    for keep_start in range(0, total, piece):
+        keep_end = min(keep_start + piece, total)
+        start = max(0, keep_start - extra)        # in frames
+        end = min(total, keep_end + extra)
+        part, _, _ = librosa.pyin(
+            audio[start * hop: end * hop],
+            fmin=settings["fmin"],
+            fmax=settings["fmax"],
+            sr=sr,
+            frame_length=settings["frame_length"],
+            hop_length=hop,
+        )
+        # part[j] is frame start + j of the whole track.
+        wanted = part[keep_start - start: keep_end - start]
+        f0[keep_start: keep_start + len(wanted)] = wanted
     return fit_length(f0, frames)
 
 
