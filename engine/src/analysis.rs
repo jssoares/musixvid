@@ -292,12 +292,19 @@ impl Analysis {
     /// Position within the current beat, 0..1. Uses the same beat grid as
     /// the scene's `beat.phase` (scene_file/grid.rs), so the two agree.
     pub fn beat_phase(&self, t: f64) -> f32 {
-        let bpm = self.manifest.tempo_bpm.unwrap_or(120.0);
+        let bpm = self.manifest.bpm();
         crate::scene_file::grid::beat_pos(&self.manifest.beats_s, bpm, t).rem_euclid(1.0) as f32
     }
 }
 
 impl Manifest {
+    /// The track's tempo in beats per minute. A missing, zero, negative or
+    /// broken value (older bundles wrote 0 when there were too few beats)
+    /// counts as unknown and gives 120.
+    pub fn bpm(&self) -> f64 {
+        self.tempo_bpm.filter(|b| b.is_finite() && *b > 0.0).unwrap_or(120.0)
+    }
+
     /// Track length in seconds: the source's, else counted from the signal frames.
     pub fn duration_s(&self) -> f64 {
         if self.source.duration_s > 0.0 {
@@ -377,6 +384,18 @@ mod tests {
             events.insert(voice.clone(), list);
         }
         Analysis { dir: PathBuf::new(), manifest, signals: Default::default(), events: Arc::new(events) }
+    }
+
+    #[test]
+    fn zero_or_missing_tempo_means_120() {
+        let mut m = parse_manifest(MANIFEST).unwrap();
+        assert_eq!(m.bpm(), 120.0);
+        m.tempo_bpm = Some(90.0);
+        assert_eq!(m.bpm(), 90.0);
+        for bad in [None, Some(0.0), Some(-5.0), Some(f64::NAN)] {
+            m.tempo_bpm = bad;
+            assert_eq!(m.bpm(), 120.0);
+        }
     }
 
     #[test]

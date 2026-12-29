@@ -335,7 +335,8 @@ def _analyse(source, bundle_dir, new_bundle, work_dir, use_stems, keep_stems_in_
             },
             "signal_rate_hz": SIGNAL_RATE_HZ,
             "frames": frames,
-            "tempo_bpm": round(rhythm.tempo_bpm, 3),
+            # null when the tempo is unknown (fewer than two beats).
+            "tempo_bpm": None if rhythm.tempo_bpm is None else round(rhythm.tempo_bpm, 3),
             "tempo_constant": rhythm.tempo_constant,
             "beats_s": clean_times(rhythm.beats_s, duration_s),
             "downbeats_s": clean_times(rhythm.downbeats_s, duration_s),

@@ -31,7 +31,7 @@ impl Names {
         n.signals.extend(m.signals.iter().map(|s| s.name.clone()));
         n.voices.extend(m.voices.iter().map(|v| v.id.clone()));
         n.voices.extend(m.events.keys().cloned());
-        n.bpm = m.tempo_bpm.unwrap_or(120.0).max(1.0);
+        n.bpm = m.bpm();
         n.beats_per_bar = super::grid::Grid::from_manifest(m).beats_per_bar() as f64;
         n.any_name = m.no_track;
         n.sounds = m.voices.iter().map(|v| (v.id.clone(), crate::inspector_words::voice_label(v))).collect();

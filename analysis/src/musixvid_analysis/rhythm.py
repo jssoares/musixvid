@@ -27,7 +27,7 @@ GRID_OUTLIER_S = 0.060  # beats further than this from the grid are ignored whil
 
 @dataclass
 class Rhythm:
-    tempo_bpm: float
+    tempo_bpm: float | None  # None when there are too few beats to tell
     beats_s: np.ndarray
     downbeats_s: np.ndarray
     tracker: str = ""
@@ -109,7 +109,7 @@ def track_with_librosa(onset_envelope: np.ndarray, accent_envelope: np.ndarray, 
     return Rhythm(tempo_from_beats(beats_s), beats_s, downbeats_s, tracker="librosa")
 
 
-def tempo_from_beats(beats_s: np.ndarray) -> float:
+def tempo_from_beats(beats_s: np.ndarray) -> float | None:
     """Tempo from the median gap between beats: robust to a few missed or extra beats.
 
     The gaps within 10% of the median are then averaged, because beat_this
@@ -117,7 +117,9 @@ def tempo_from_beats(beats_s: np.ndarray) -> float:
     only their average gives the true 0.469 s.
     """
     if len(beats_s) < 2:
-        return 0.0
+        # No gap to measure: say "unknown" (null in the manifest) rather
+        # than 0, so the engine uses its default tempo.
+        return None
     gaps = np.diff(beats_s)
     median = np.median(gaps)
     return float(60.0 / gaps[np.abs(gaps - median) <= 0.1 * median].mean())

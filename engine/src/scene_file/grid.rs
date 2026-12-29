@@ -26,7 +26,7 @@ impl Grid {
     }
 
     pub fn from_manifest(m: &Manifest) -> Grid {
-        let bpm = m.tempo_bpm.unwrap_or(120.0).max(1.0);
+        let bpm = m.bpm();
         let beats_per_bar = beats_per_bar(m);
         // Bars are counted in beats from the first downbeat, so bar lines
         // always sit exactly on beats (one grid, never two that disagree).
@@ -152,7 +152,7 @@ fn beats_per_bar(m: &Manifest) -> u32 {
     if let Some(n) = m.beats_per_bar.filter(|n| *n > 0) {
         return n;
     }
-    let bpm = m.tempo_bpm.unwrap_or(120.0).max(1.0);
+    let bpm = m.bpm();
     // Beats between consecutive downbeats; take the most common count.
     let mut counts = [0usize; 13];
     for w in m.downbeats_s.windows(2) {
