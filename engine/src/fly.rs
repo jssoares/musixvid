@@ -102,10 +102,33 @@ pub fn orbit(cam: &Camera, yaw: f32, pitch: f32) -> Camera {
 /// Mix two cameras (t = 0: `a`, t = 1: `b`). Projection comes from `b`.
 pub fn blend(a: &Camera, b: &Camera, t: f32) -> Camera {
     let t = t.clamp(0.0, 1.0);
+    if t >= 1.0 {
+        // All the way: exactly `b` (with the wrapped roll below, the mix
+        // could end a whole turn away from b's roll number).
+        return Camera { far: a.far.max(b.far), ..*b };
+    }
+    let target = a.target.lerp(b.target, t);
+    // WHY swing instead of a straight line: when the two cameras look from
+    // very different sides, a straight line from one position to the other
+    // passes close to (or through) the target. Instead the direction from
+    // the target turns round it and the distance changes smoothly.
+    let (off_a, off_b) = (a.pos - a.target, b.pos - b.target);
+    let (dir_a, dir_b) = (off_a.normalize_or_zero(), off_b.normalize_or_zero());
+    let pos = if dir_a == Vec3::ZERO || dir_b == Vec3::ZERO {
+        a.pos.lerp(b.pos, t)
+    } else {
+        let turn = Quat::IDENTITY.slerp(Quat::from_rotation_arc(dir_a, dir_b), t);
+        target + turn * dir_a * (off_a.length() + (off_b.length() - off_a.length()) * t)
+    };
+    // WHY wrap: the automatic camera's spin roll keeps growing (0, 360,
+    // 720...), so a plain mix would turn through whole rolls. Take the
+    // short way round instead (never more than half a turn); a roll of
+    // 720 looks exactly like 0, so the end result is the same picture.
+    let roll_diff = (b.roll - a.roll + 180.0).rem_euclid(360.0) - 180.0;
     Camera {
-        pos: a.pos.lerp(b.pos, t),
-        target: a.target.lerp(b.target, t),
-        roll: a.roll + (b.roll - a.roll) * t,
+        pos,
+        target,
+        roll: a.roll + roll_diff * t,
         fov: a.fov + (b.fov - a.fov) * t,
         ortho_scale: a.ortho_scale + (b.ortho_scale - a.ortho_scale) * t,
         far: a.far.max(b.far),
@@ -249,6 +272,23 @@ mod tests {
         // Pitching far over the top stops short of the pole.
         let top = orbit(&cam, 0.0, 10.0);
         assert!((top.pos - top.target).angle_between(Vec3::Y) > 0.04);
+    }
+
+    #[test]
+    fn blend_takes_the_short_way_round() {
+        let [a, _] = cams();
+        // The automatic camera's spin has grown to 720 degrees: no full
+        // rolls on the way back, just the small difference.
+        let b = Camera { roll: 730.0, ..a };
+        let a = Camera { roll: 5.0, ..a };
+        let half = blend(&a, &b, 0.5);
+        assert!((half.roll - 7.5).abs() < 1e-3, "{}", half.roll);
+        // Cameras on opposite sides: the halfway point stays as far from
+        // the target as they are, instead of passing through it.
+        let behind = Camera { pos: a.target - (a.pos - a.target), ..a };
+        let mid = blend(&a, &behind, 0.5);
+        assert!((mid.focus_distance() - a.focus_distance()).abs() < 1e-3);
+        assert_eq!(blend(&a, &b, 1.0), b);
     }
 
     #[test]
