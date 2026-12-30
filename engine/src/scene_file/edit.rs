@@ -388,6 +388,12 @@ pub fn to_constant(v: &mut Value) {
     v.state.clear();
 }
 
+/// Forget every smoother's and envelope's memory, as if the scene had just
+/// been loaded from its file (used to replay the song from the start).
+pub fn clear_state(scene: &mut Scene) {
+    for_each_value(scene, &mut |_, v| v.state = vec![OpState::default(); v.ops.len()]);
+}
+
 /// Give every value one state slot per operator (after ops were added or
 /// removed); existing slots keep their memory.
 pub fn fit_state(scene: &mut Scene) {

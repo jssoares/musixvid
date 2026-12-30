@@ -24,6 +24,7 @@ use crate::frame::FrameContext;
 use crate::bodies::MAX_BODIES;
 use crate::scene::{MAX_EMITTERS, MAX_SINKS, MAX_VORTICES, hsv_to_rgb};
 
+#[derive(Clone)]
 pub struct SceneRuntime {
     scene: Scene,
     /// Names the scene was validated against (kept to re-check live edits).

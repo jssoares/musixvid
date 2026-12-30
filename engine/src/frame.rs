@@ -64,7 +64,7 @@ impl FrameContext {
 }
 
 /// Remembers the previous frame so events and section changes fire once.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct FrameBuilder {
     last_t: Option<f64>,
     last_section: Option<usize>,

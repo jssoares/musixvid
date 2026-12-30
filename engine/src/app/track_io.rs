@@ -115,6 +115,8 @@ impl Engine {
         self.analysis = analysis;
         self.playback = playback;
         self.insp_cache = None;
+        // Saved copies belong to the old track.
+        self.checkpoints.clear();
         // The timeline strip (sections, bars, length) belongs to the track,
         // so build it again for the new one. Keep the "show marks" choice.
         let show_marks = self.overlay.timeline.show_marks;

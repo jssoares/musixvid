@@ -29,6 +29,7 @@ pub mod particles;
 pub mod playback;
 pub mod post;
 pub mod quality;
+pub mod replay;
 pub mod scene;
 pub mod scene_file;
 pub mod shaders;

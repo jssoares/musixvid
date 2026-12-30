@@ -105,7 +105,7 @@ impl SimClock {
 
 /// Index of the last grid step at or before `t`. The tiny epsilon keeps
 /// `n * SUBSTEP` itself from rounding down to `n - 1`.
-fn grid_index(t: f64) -> i64 {
+pub fn grid_index(t: f64) -> i64 {
     (t.max(0.0) / SUBSTEP + 1e-6).floor() as i64
 }
 

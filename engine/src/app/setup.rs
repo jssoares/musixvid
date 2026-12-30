@@ -110,6 +110,8 @@ impl Engine {
             runtime_error: None,
             packer: ScenePacker::default(),
             sim: SimClock::new(0.0),
+            checkpoints: Checkpoints::default(),
+            clean_step: Some(0),
             deterministic: options.deterministic,
             last_state,
             mass,

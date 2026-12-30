@@ -54,25 +54,36 @@ impl Engine {
         self.reset_simulation();
     }
 
-    /// Start the simulation afresh at the playback time. Particles are
-    /// cleared; spawner instances come back by themselves (they are a pure
-    /// function of time); smoothers, envelopes and camera follow are RESET
-    /// (not warmed up by a pre-roll), so they settle again over their time
-    /// constants. Rebuilding from the runtime's current scene keeps live edits.
+    /// Start the simulation again at the playback time. The scene side
+    /// (spawned holes and their drift, merges and growth, smoothers,
+    /// envelopes, camera follow) is replayed on the CPU from the start of
+    /// the song, or from the nearest saved checkpoint before the seek time,
+    /// up to the new time, so it is just as if the song had played there
+    /// (see replay.rs). Uses the runtime's current scene, so live edits are
+    /// kept.
     ///
-    /// Known limit: what happened to spawned holes while the song played
-    /// (being pulled around by other wells, swallowing each other, growing)
-    /// is not replayed. After a seek, every hole that should be alive at that
-    /// time is back at its own path and full size, even one that was
-    /// swallowed before that point in normal playback. Playing on from the
-    /// seek point, the wells pull and swallow each other again as usual.
+    /// What is NOT replayed: the particles (they live on the GPU) start
+    /// empty and fill up again; and how much matter each well held (read
+    /// back from the particles) starts at zero.
     /// (Card edits don't reset anything: see `SceneRuntime::replace_scene`.)
     pub(super) fn reset_simulation(&mut self) {
-        self.sim.seek(self.playback.time());
-        self.frame_builder = FrameBuilder::default();
+        let t = self.playback.time();
+        self.sim.seek(t);
+        let target = grid_index(t);
         self.packer = ScenePacker::default();
-        match SceneRuntime::new(self.runtime.scene().clone(), &self.analysis) {
-            Ok(runtime) => self.runtime = runtime,
+        let start = match self.checkpoints.before(target) {
+            Some(copy) => Ok(copy),
+            None => CpuSim::fresh(&self.runtime, &self.analysis),
+        };
+        match start {
+            Ok(mut sim) => {
+                let (aspect, _) = output_aspect(self.scene.width, self.scene.height);
+                // (The next frame's steps give the state to draw.)
+                sim.run_to(&self.analysis, target, aspect, Some(&mut self.checkpoints));
+                self.clean_step = Some(sim.step);
+                self.runtime = sim.runtime;
+                self.frame_builder = sim.frames;
+            }
             Err(e) => self.runtime_error = Some(e.to_string()),
         }
         let mut encoder =
@@ -88,6 +99,10 @@ impl Engine {
             Ok(runtime) => {
                 self.runtime = runtime;
                 self.runtime_error = None;
+                // Starting afresh at time 0 (the clock is not moved, as
+                // before); saved copies belong to the old scene.
+                self.checkpoints.clear();
+                self.clean_step = None;
                 // Fresh from the file: no live edits any more.
                 self.overlay.inspector.clear();
                 // Forget the cards' copy of the old scene so they show the

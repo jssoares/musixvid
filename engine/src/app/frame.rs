@@ -119,6 +119,18 @@ impl Engine {
             }
             self.last_ctx = ctx;
             self.last_state = state;
+            // Still an exact replay of the song if this step follows the
+            // last one with the music playing; then keep a checkpoint now
+            // and then, so a later seek back here is quick.
+            let n = step.seed as i64;
+            self.clean_step = match self.clean_step {
+                Some(prev) if step.playing && n == prev + 1 => Some(n),
+                _ => None,
+            };
+            if self.clean_step.is_some() && self.checkpoints.wants(n) {
+                let copy = CpuSim { runtime: self.runtime.clone(), frames: self.frame_builder.clone(), step: n };
+                self.checkpoints.add(copy);
+            }
         }
         let state = self.last_state.clone();
         // The user's camera (if they steered) wins over the authored one.
@@ -220,7 +232,13 @@ impl Engine {
             // Live edit: swap in the edited copy (state is kept; a bad edit
             // is refused and the running scene stays as it was).
             match self.runtime.replace_scene(scene) {
-                Ok(()) => self.overlay.inspector.accept(),
+                Ok(()) => {
+                    self.overlay.inspector.accept();
+                    // The song's history would now go differently: forget
+                    // the saved copies (the next seek replays from the start).
+                    self.checkpoints.clear();
+                    self.clean_step = None;
+                }
                 Err(e) => self.overlay.inspector.reject(e.to_string()),
             }
         }

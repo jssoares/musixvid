@@ -47,7 +47,8 @@ use crate::quality::{PRESETS, Quality, REFERENCE_PARTICLES};
 use crate::scene::{ScenePacker, camera_from_state, depth_from_state};
 use crate::scene_file::{DiskChange, Names, SceneRuntime, SceneState, SceneWatcher, on_disk_change, save_scene_text, write_checked};
 use crate::shaders::Shaders;
-use crate::sim_clock::{SimClock, clamp_dt};
+use crate::replay::{Checkpoints, CpuSim};
+use crate::sim_clock::{SimClock, clamp_dt, grid_index};
 
 pub struct Options {
     /// The analysis bundle to start with; None opens on the scene alone and
@@ -150,6 +151,13 @@ struct Engine {
     packer: ScenePacker,
     /// The one simulation clock: fixed steps of music time (see sim_clock.rs).
     sim: SimClock,
+    /// Saved copies of the CPU simulation every 10 s, so seeking is quick
+    /// (see replay.rs). Cleared on a new track, scene reload or card edit.
+    checkpoints: Checkpoints,
+    /// The last grid step, while the running simulation is an exact replay
+    /// of the song from the start (no pause, skipped step or edit since);
+    /// only then is it copied into `checkpoints`. None otherwise.
+    clean_step: Option<i64>,
     /// `--deterministic`: ignore the late sink-mass readback (see `Options`).
     deterministic: bool,
     /// The newest simulated state, redrawn on frames without a new step.
