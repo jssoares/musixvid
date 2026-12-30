@@ -540,6 +540,10 @@ fn new_value(values: &HashMap<String, Y>, scene: &Scene, path: &str) -> Option<Y
             match (list, rest) {
                 ("emitters", "shape") => Y::Str(scene.emitters.get(i)?.shape.name().into()),
                 ("emitters", "bursts.on") => Y::Str(scene.emitters.get(i)?.bursts.as_ref()?.on.clone()),
+                ("fractal", "kind") => Y::Str(scene.fractals.get(i)?.kind.name().into()),
+                ("fractal", "blend") => Y::Str(scene.fractals.get(i)?.blend.name().into()),
+                ("fractal", "smooth") => Y::Bool(scene.fractals.get(i)?.smooth),
+                ("fractal", "colors") => Y::Seq(scene.fractals.get(i)?.colors.iter().map(hex).collect()),
                 ("sinks", "absorb") => Y::Bool(scene.sinks.get(i)?.absorb),
                 ("emitters", "grounded") => Y::Bool(scene.emitters.get(i)?.grounded),
                 ("emitters", "body.shape") => body(&scene.emitters.get(i)?.body)?,

@@ -1,0 +1,54 @@
+# A slow Julia set that morphs with the music, from generic signals only
+# (any track works): no particles, no grid, just the `fractal:` layer.
+#
+# The Julia shape `c` travels round a circle of radius ~0.7885 (every point
+# on it gives a lacy, connected-looking set); the bass pushes the circle a
+# little in and out, the song's brightness nudges it sideways. The colours
+# step along on every bass hit, the picture breathes with the loudness, and
+# it dives slowly deeper over the whole song.
+
+camera:
+  projection: perspective
+  pos: [0, -3, 1]
+  target: [0, 0, 0]
+  fov: 55
+  up: [0, 0, 1]
+
+signals:
+  level:  { from: mix.rms, smooth: 0.4 }
+  bass:   { from: bass.rms, envelope: [0.05, 0.6] }
+  bright: { from: mix.centroid, smooth: 2.0 }
+
+fractal:
+  - kind: julia
+    center: [0, 0]
+    # A slow dive over the song (+1 = 2x deeper), breathing with the loudness.
+    zoom: { sum: [ { from: song.progress, curve: 1.5, range: [0, 1.6] }, { from: level, range: [0, 0.35] } ] }
+    rotation: { lfo: saw, period: 64bars, range: [0, 360] }
+    iterations: 300
+    # Round the circle every 32 bars; the bass swells the radius.
+    c:
+      - { mul: [ { lfo: sine, period: 32bars, phase: 0.25, range: [-1, 1] }, { from: bass, range: [0.775, 0.81] } ] }
+      - { sum: [ { mul: [ { lfo: sine, period: 32bars, range: [-1, 1] }, { from: bass, range: [0.775, 0.81] } ] }, { from: bright, range: [-0.02, 0.02] } ] }
+    power: 2
+    colors: ["#03020a", "#1b2a6b", "#3fa0c8", "#f2e6b0", "#c8502a", "#3a0e3a"]
+    # One step along the colours on each bass hit (plus a slow drift).
+    color_cycle: { sum: [ { accumulate: { hits: bass }, scale: 0.04 }, { from: time, scale: 0.01 } ] }
+    color_density: 0.035
+    smooth: true
+    strength: { from: level, range: [0.55, 0.9] }
+    blend: add
+    edge_glow: { from: bass, range: [0.3, 1.0] }
+    interior: 0.92
+
+palette:
+  default: ["#02040a", "#1a3a6a", "#d0e4ff"]
+
+render:
+  background: "#000000"
+  exposure: 1.0
+  bloom: { intensity: 0.5, threshold: 1.0 }
+
+post:
+  vignette: 0.35
+  grain: 0.02

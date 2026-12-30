@@ -84,6 +84,7 @@ pub fn validate(scene: &Scene, names: &Names) -> Result<Plan, SceneErrors> {
         ("sinks", scene.sinks.len(), MAX_SINKS, scene.sinks.get(MAX_SINKS).map(|e| pos_line(&e.pos))),
         ("vortices", scene.vortices.len(), MAX_VORTICES, scene.vortices.get(MAX_VORTICES).map(|e| pos_line(&e.pos))),
         ("spawners", scene.spawners.len(), MAX_SPAWNERS, scene.spawners.get(MAX_SPAWNERS).map(|s| s.line)),
+        ("fractal", scene.fractals.len(), crate::fractal::MAX_FRACTALS, None),
     ];
     for (list, count, max, line) in limits {
         if count > max {
@@ -464,6 +465,9 @@ fn for_each_value(s: &Scene, f: &mut dyn FnMut(&Value, bool)) {
         }
     }
     s.container.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
+    for fr in &s.fractals {
+        fr.clone().values_mut().iter().for_each(|(_, v)| f(v, false));
+    }
     // `values_mut` wants `&mut`; this runs once per load.
     if let Some(fl) = &s.fluid {
         fl.clone().values_mut().iter().for_each(|(_, v)| f(v, false));

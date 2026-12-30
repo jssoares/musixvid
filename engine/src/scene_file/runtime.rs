@@ -773,6 +773,8 @@ impl SceneRuntime {
         if let Some(l) = &mut lattice {
             l.haze_fade = grid_fade;
         }
+        // `fractal:` layers, evaluated every frame (live on the card).
+        let fractals = scene.fractals.iter_mut().filter_map(|f| fractal_frame(f, &cx, palette)).collect();
 
         // Measured after everything else, so it is read next frame.
         focus.update(frame.dt, &emitters, &sinks, &vortices, &bodies, &bursts);
@@ -792,6 +794,7 @@ impl SceneRuntime {
         let matter = super::matter::eval_matter(&mut scene.matter, &cx);
         let state = SceneState {
             container,
+            fractals,
             formations,
             fluid,
             matter,
@@ -825,6 +828,31 @@ impl SceneRuntime {
         }
         state
     }
+}
+
+/// One `fractal:` this frame; None when its strength is 0 (nothing drawn).
+fn fractal_frame(f: &mut Fractal, cx: &Ctx, palette: [[f32; 3]; 3]) -> Option<FractalState> {
+    let num = |v: &mut Value| eval(v, cx);
+    let state = FractalState {
+        kind: f.kind as u32,
+        center: [num(&mut f.center[0]), num(&mut f.center[1])],
+        // Past ~16 float32 runs out of digits (see fractal.wgsl).
+        zoom: num(&mut f.zoom).clamp(-4.0, 20.0),
+        rotation: num(&mut f.rotation).to_radians(),
+        iterations: num(&mut f.iterations).clamp(1.0, 5000.0),
+        c: [num(&mut f.c[0]), num(&mut f.c[1])],
+        power: num(&mut f.power).clamp(1.01, 16.0),
+        // Default colours: the scene palette, dark -> mid -> highlight.
+        colors: if f.colors.is_empty() { palette.to_vec() } else { f.colors.iter().take(MAX_TONES).copied().collect() },
+        color_cycle: num(&mut f.color_cycle),
+        color_density: num(&mut f.color_density).max(0.0),
+        smooth: f.smooth,
+        strength: num(&mut f.strength).max(0.0),
+        over: f.blend == FractalBlend::Over,
+        edge_glow: num(&mut f.edge_glow).max(0.0),
+        interior: num(&mut f.interior).clamp(0.0, 1.0),
+    };
+    (state.strength > 0.0).then_some(state)
 }
 
 /// `container:` this frame, and its grid fade (0 when off). Presence:

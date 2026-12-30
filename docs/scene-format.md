@@ -839,6 +839,43 @@ With two tones and `horizon` it is a faint allusion to a yin-yang seen
 edge-on from inside (never a drawn symbol). Example: `scenes/haze-rainbow`
 (rainbow, `sphere`); `scenes/cruise-fluid` (two tones, builds up).
 
+### Fractals (`fractal:`)
+
+Full-screen fractals, drawn just after the haze and behind everything else.
+A list of up to 4, drawn in order; no `fractal:` means none (scenes without
+it render exactly as before). Works in any scene, with or without grid and
+matter. On the "Fractal" card (toolbar ❄ Fractal). Every number can follow
+the music.
+
+```yaml
+fractal:
+  - kind: julia            # julia | mandelbrot | burning_ship
+    center: [0, 0]         # the point in the middle of the screen
+    zoom: 0                # +1 = twice as close; 0 shows the whole shape
+    rotation: 0            # degrees
+    iterations: 200        # detail near the edge; deeper zooms need more (slower to draw)
+    c: [-0.8, 0.156]       # julia only: its shape. Move it slowly and the lace morphs
+    power: 2               # 2 = the classic shapes; 3, 4... grow more arms
+    colors: ["#03020a", "#1b2a6b", "#f2e6b0"]  # up to 8, used as a loop; default: the palette
+    color_cycle: 0         # slides the colours along (1 = once round all of them)
+    color_density: 0.05    # how tightly the colours are packed
+    smooth: true           # false: stripes instead of a smooth blend
+    strength: 0.5          # brightness (0 = off); with `blend: over`, how opaque
+    blend: add             # add (light) | over (covers the haze)
+    edge_glow: 0.5         # extra light on the fine threads at the edge
+    interior: 1            # how dark the inside is, 0..1
+```
+
+**How deep can it go?** The graphics card works with about 7 digits here, so
+past `zoom` 14-15 the picture starts to turn blocky.
+
+**Speed:** each pixel repeats a sum up to `iterations` times, four times over
+for smooth edges. The black inside always costs the full count, so a big dark
+area with many `iterations` is the slowest case.
+
+Examples: `scenes/fractal-julia` (morphs with the bass, colours step on each
+hit) and `scenes/fractal-dive` (a dive that lasts the whole song).
+
 ## Lattice (background grid)
 
 An optional faint grid of vertical and horizontal lines behind everything. No `lattice:`

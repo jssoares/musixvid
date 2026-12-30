@@ -3,19 +3,6 @@
 
 use super::*;
 
-/// A row of choices that marks its field for saving.
-fn choice<T: Copy + PartialEq>(ui: &mut Ui, ed: &mut Ed, label: &str, key: &str, v: &mut T, options: &[(T, &str, &str)]) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        for &(o, name, hover) in options {
-            if ui.selectable_label(*v == o, name).on_hover_text(hover).clicked() && *v != o {
-                *v = o;
-                ed.mark_field(format!("container.{key}"));
-            }
-        }
-    });
-}
-
 pub(super) fn haze_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
     let c = &mut scene.container;
     if matches!(c.strength.source, Source::Const(x) if x <= 0.0) {
@@ -30,7 +17,7 @@ pub(super) fn haze_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
         return;
     }
     number(ui, ed, "How strong the haze is (breathes with ♪)", &mut c.strength, 0.0..=0.3);
-    choice(ui, ed, "Shows", "presence", &mut c.presence, &[
+    choice(ui, ed, "Shows", "container.presence".into(), &mut c.presence, &[
         (ContainerPresence::Always, "always", "the haze is always there"),
         (ContainerPresence::Build, "builds up over the song", "almost invisible at the start, fully there by the end"),
         (ContainerPresence::Flash, "only in flashes", "only shows when 'Flashes with' below is up"),
@@ -38,7 +25,7 @@ pub(super) fn haze_card(ui: &mut Ui, ed: &mut Ed, scene: &mut Scene) {
     number(ui, ed, "Flashes with ♪ (extra haze on big moments)", &mut c.flash, 0.0..=1.0);
     ui.separator();
     number(ui, ed, "How many tones", &mut c.tones, 1.0..=8.0);
-    choice(ui, ed, "Wraps around", "wrap", &mut c.wrap, &[
+    choice(ui, ed, "Wraps around", "container.wrap".into(), &mut c.wrap, &[
         (ContainerWrap::Horizon, "the horizon", "the tones chase each other round the horizon"),
         (ContainerWrap::AboveBelow, "above and below", "light above, dark below, with an S-shaped border"),
         (ContainerWrap::Sphere, "two poles", "the tones spiral in towards a pole above and one below"),

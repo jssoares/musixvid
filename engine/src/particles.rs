@@ -277,6 +277,7 @@ impl Particles {
         target: &wgpu::TextureView,
         background: [f32; 3],
         lattice: &Lattice,
+        layers: &crate::layer::Layers,
         bodies: &Bodies,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -302,6 +303,8 @@ impl Particles {
         });
         // `container:`: the background haze behind everything.
         lattice.haze.draw(&mut pass);
+        // The layer slot (`fractal:` for now): just after the haze.
+        layers.encode(&mut pass);
         // `lattice.core`: black-hole cores first; the rest skips what they hide.
         bodies.draw_cores(&mut pass);
         lattice.draw(&mut pass);

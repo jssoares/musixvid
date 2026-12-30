@@ -90,6 +90,7 @@ fn embedded(name: &str) -> &'static str {
         "lattice.wgsl" => include_str!("../shaders/lattice.wgsl"),
         "bodies.wgsl" => include_str!("../shaders/bodies.wgsl"),
         "haze.wgsl" => include_str!("../shaders/haze.wgsl"),
+        "fractal.wgsl" => include_str!("../shaders/fractal.wgsl"),
         _ => "",
     }
 }
@@ -209,7 +210,7 @@ mod tests {
     /// so a WGSL typo fails `cargo test` instead of the running engine.
     #[test]
     fn embedded_shaders_validate() {
-        for name in ["particles.wgsl", "bloom.wgsl", "tonemap.wgsl", "lattice.wgsl", "bodies.wgsl", "haze.wgsl"] {
+        for name in ["particles.wgsl", "bloom.wgsl", "tonemap.wgsl", "lattice.wgsl", "bodies.wgsl", "haze.wgsl", "fractal.wgsl"] {
             let module = naga::front::wgsl::parse_str(super::embedded(name))
                 .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(super::embedded(name))));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
@@ -272,6 +273,7 @@ mod tests {
         ];
         let tonemap = crate::post::tonemap_fields();
         let haze = crate::haze::haze_params_fields();
+        let fractal = crate::fractal::fractal_params_fields();
         for (file, name, rust) in [
             ("particles.wgsl", "Params", &params[..]),
             ("particles.wgsl", "Emitter", &emitter[..]),
@@ -281,6 +283,7 @@ mod tests {
             ("bodies.wgsl", "BodyParams", &body_params[..]),
             ("bodies.wgsl", "Body", &body[..]),
             ("haze.wgsl", "HazeParams", &haze[..]),
+            ("fractal.wgsl", "FractalParams", &fractal[..]),
         ] {
             let wgsl = wgsl_offsets(file, name);
             for (field, offset) in rust {
@@ -302,6 +305,7 @@ mod tests {
         assert_eq!(size_of("bodies.wgsl", "BodyParams"), std::mem::size_of::<BP>());
         assert_eq!(size_of("bodies.wgsl", "Body"), std::mem::size_of::<GB>());
         assert_eq!(size_of("haze.wgsl", "HazeParams"), std::mem::size_of::<crate::haze::HazeParams>());
+        assert_eq!(size_of("fractal.wgsl", "FractalParams"), std::mem::size_of::<crate::fractal::FractalParams>());
         assert_eq!(size_of("bodies.wgsl", "View"), std::mem::size_of::<crate::camera::ViewUniform>());
     }
 

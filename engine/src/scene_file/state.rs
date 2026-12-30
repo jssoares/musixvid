@@ -325,6 +325,8 @@ pub struct BodyState {
 pub struct SceneState {
     /// `container:` this frame; None = off (nothing drawn).
     pub container: Option<ContainerState>,
+    /// `fractal:` this frame, in drawing order; only the ones that show.
+    pub fractals: Vec<FractalState>,
     pub emitters: Vec<EmitterState>,
     pub sinks: Vec<SinkState>,
     pub vortices: Vec<VortexState>,
@@ -373,6 +375,30 @@ pub struct ContainerState {
     /// The drift so far, in turns.
     pub phase: f32,
     pub softness: f32,
+}
+
+/// One `fractal:` evaluated for one frame (see the model).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FractalState {
+    /// 0 julia, 1 mandelbrot, 2 burning_ship.
+    pub kind: u32,
+    pub center: [f32; 2],
+    pub zoom: f32,
+    /// Radians.
+    pub rotation: f32,
+    pub iterations: f32,
+    pub c: [f32; 2],
+    pub power: f32,
+    /// Up to `MAX_TONES` linear RGB colours, outside first.
+    pub colors: Vec<[f32; 3]>,
+    pub color_cycle: f32,
+    pub color_density: f32,
+    pub smooth: bool,
+    pub strength: f32,
+    /// True for `blend: over`.
+    pub over: bool,
+    pub edge_glow: f32,
+    pub interior: f32,
 }
 
 /// The haze shader has room for this many tones.

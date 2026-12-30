@@ -80,6 +80,7 @@ pub fn restore_scene(scene: &mut Scene, orig: &Scene, section: &str) -> Result<(
         "depth" => scene.depth = orig.depth.clone(),
         "world" => scene.world = orig.world.clone(),
         "container" => scene.container = orig.container.clone(),
+        "fractal" => scene.fractals = orig.fractals.clone(),
         "render" => scene.render = orig.render.clone(),
         "post" => scene.post = orig.post.clone(),
         "palette" => scene.palette = orig.palette.clone(),

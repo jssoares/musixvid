@@ -292,6 +292,19 @@ impl Ed<'_> {
     }
 }
 
+/// A row of choices that marks its field (`path` in the file) for saving.
+pub(super) fn choice<T: Copy + PartialEq>(ui: &mut Ui, ed: &mut Ed, label: &str, path: String, v: &mut T, options: &[(T, &str, &str)]) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        for &(o, name, hover) in options {
+            if ui.selectable_label(*v == o, name).on_hover_text(hover).clicked() && *v != o {
+                *v = o;
+                ed.mark_field(path.clone());
+            }
+        }
+    });
+}
+
 /// A big slider for a value's resting number, with its ♪ toggle.
 pub(super) fn number(ui: &mut Ui, ed: &mut Ed, label: &str, v: &mut Value, range: std::ops::RangeInclusive<f32>) {
     number_with(ui, ed, label, v, range, &[]);

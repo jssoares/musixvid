@@ -17,6 +17,7 @@ use crate::scene_file::kinds::{self, CardSlider};
 // each other's helpers by plain name.
 mod add;
 mod camera;
+mod fractal;
 mod haze;
 mod pick;
 pub mod reset;
@@ -49,6 +50,8 @@ pub enum Thing {
     Terrain,
     /// The background haze (`container:`, toolbar).
     Haze,
+    /// The full-screen fractals (`fractal:`, toolbar).
+    Fractal,
 }
 
 /// A thing and where it is drawn on screen (in egui points).
@@ -127,6 +130,9 @@ pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut I
                 }
                 if ui.selectable_label(cards.open == Some(Thing::Haze), "🌫 Haze").on_hover_text("the soft background haze the world is held inside").clicked() {
                     cards.open = if cards.open == Some(Thing::Haze) { None } else { Some(Thing::Haze) };
+                }
+                if ui.selectable_label(cards.open == Some(Thing::Fractal), "❄ Fractal").on_hover_text("an endlessly detailed pattern behind everything").clicked() {
+                    cards.open = if cards.open == Some(Thing::Fractal) { None } else { Some(Thing::Fractal) };
                 }
                 if ui.selectable_label(cards.open == Some(Thing::Terrain), "⛰ Land").on_hover_text("mountains on the grid and the winding valley the camera follows").clicked() {
                     cards.open = if cards.open == Some(Thing::Terrain) { None } else { Some(Thing::Terrain) };
@@ -246,7 +252,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             painter.circle_stroke(Pos2::from(m.pos), 22.0, Stroke::new(2.5, crate::overlay::ACCENT));
             m.pos
         }
-        None if matches!(open, Thing::Spawner(_) | Thing::Scene | Thing::Camera | Thing::Grid | Thing::Terrain | Thing::Haze) => [screen.max.x - 360.0, screen.min.y + 80.0],
+        None if matches!(open, Thing::Spawner(_) | Thing::Scene | Thing::Camera | Thing::Grid | Thing::Terrain | Thing::Haze | Thing::Fractal) => [screen.max.x - 360.0, screen.min.y + 80.0],
         None => return,
     };
 
@@ -257,6 +263,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         (Thing::Camera, _) => "Camera".into(),
         (Thing::Terrain, _) => "Land".into(),
         (Thing::Haze, _) => "Background haze".into(),
+        (Thing::Fractal, _) => "Fractal".into(),
         (Thing::Spawner(_), Some((_, id))) => format!("{id} (appears on a sound)"),
         (_, Some((_, id))) if !id.is_empty() => id,
         _ => "Grid".into(),
@@ -274,6 +281,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
             Thing::Camera => camera::camera_card(ui, &mut ed, scene, &d.voices),
             Thing::Terrain => terrain::terrain_card(ui, &mut ed, scene),
             Thing::Haze => haze::haze_card(ui, &mut ed, scene),
+            Thing::Fractal => fractal::fractal_card(ui, &mut ed, scene),
             Thing::Well(i) => {
                 let Some(s) = scene.sinks.get_mut(i) else { return };
                 sliders(ui, &mut ed, s, Sink::DESC.card);
@@ -409,7 +417,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
         }
         ui.separator();
         ui.horizontal(|ui| {
-            if !matches!(open, Thing::Grid | Thing::Scene | Thing::Camera | Thing::Terrain | Thing::Haze) {
+            if !matches!(open, Thing::Grid | Thing::Scene | Thing::Camera | Thing::Terrain | Thing::Haze | Thing::Fractal) {
                 // A full list: Duplicate is greyed out and says why.
                 let full = list_and_id(scene, open).and_then(|(list, _)| full_hint(scene, list));
                 let button = ui.add_enabled(full.is_none(), egui::Button::new("Duplicate"));
@@ -421,7 +429,7 @@ pub fn cards(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut Ins
                     action = Some("dup");
                 }
             }
-            if !matches!(open, Thing::Scene | Thing::Camera | Thing::Terrain | Thing::Haze) && ui.button("Remove").clicked() {
+            if !matches!(open, Thing::Scene | Thing::Camera | Thing::Terrain | Thing::Haze | Thing::Fractal) && ui.button("Remove").clicked() {
                 action = Some("remove");
             }
             if ui.button("Reset").on_hover_text(reset::HOVER).clicked() {
