@@ -148,7 +148,7 @@ impl Overlay {
                 free = panel(ui, data, insp);
             }
             let ctx = ui.ctx().clone();
-            cards::toolbar(&ctx, card_state, insp, &mut data.inspector, data.centre);
+            cards::toolbar(&ctx, card_state, insp, &mut data.inspector, data.centre, &mut data.track);
             cards::cards(&ctx, card_state, insp, &mut data.inspector, &data.markers);
             let act = crate::timeline::draw(&ctx, timeline, data.time_s, data.playing);
             data.seek_to = act.seek;

@@ -85,12 +85,13 @@ impl Cards {
 /// How close (in points) a click must be to a thing to pick it.
 pub const PICK_RADIUS: f32 = 30.0;
 
-/// The corner toolbar: + Add, Save (with the unsaved dot), Advanced.
-pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut InspectorData, centre: [f32; 3]) {
+/// The top menu: Open track, + Add, Save (with the unsaved dot), Advanced.
+pub fn toolbar(ctx: &Context, cards: &mut Cards, insp: &mut Inspector, d: &mut InspectorData, centre: [f32; 3], track: &mut track::TrackPanel) {
     let shortcut = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
     egui::Area::new(egui::Id::unique("toolbar")).anchor(Align2::RIGHT_TOP, [-12.0, 12.0]).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
+                track::track_buttons(ui, track);
                 if let Some(scene) = &mut d.scene {
                     ui.menu_button("+ Add", |ui| {
                         let mut menu: Vec<_> = kinds::KINDS.iter().map(|k| (k.menu_label, k.list)).collect();

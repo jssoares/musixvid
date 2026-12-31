@@ -1,5 +1,5 @@
-//! The Open track controls: a small "Open track…" bar in the bottom-left
-//! corner, and a card in the middle of the screen while there is something
+//! The Open track controls: an "Open track…" button and the track name in
+//! the top menu, and a card in the middle of the screen while there is something
 //! to say (no track yet, getting a track ready, or a problem).
 
 use egui::{Align2, Color32, Context, RichText};
@@ -40,7 +40,6 @@ pub struct TrackPanel {
 const ERROR_RED: Color32 = Color32::from_rgb(255, 110, 100);
 
 pub fn track_panel(ctx: &Context, p: &mut TrackPanel) {
-    corner_bar(ctx, p);
     // One card in the middle, most important first.
     let centre = |id: &str| egui::Area::new(egui::Id::unique(id)).anchor(Align2::CENTER_CENTER, [0.0, 0.0]);
     if let Some(error) = p.error.clone() {
@@ -101,24 +100,20 @@ pub fn track_panel(ctx: &Context, p: &mut TrackPanel) {
     }
 }
 
-/// Bottom-left: the open track's name and the button to open another.
-fn corner_bar(ctx: &Context, p: &mut TrackPanel) {
-    egui::Area::new(egui::Id::unique("track_bar")).anchor(Align2::LEFT_BOTTOM, [12.0, -12.0]).show(ctx, |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let enabled = !p.chooser_open && p.busy.is_none();
-                if ui
-                    .add_enabled(enabled, egui::Button::new("🎵 Open track…"))
-                    .on_hover_text("open an audio file (or drop one on the window)")
-                    .clicked()
-                {
-                    p.open = true;
-                }
-                match &p.track_name {
-                    Some(name) => ui.label(name),
-                    None => ui.label(RichText::new("no track").weak()),
-                };
-            });
-        });
-    });
+/// The open track's name and the button to open another, drawn inside the
+/// top menu (it used to sit bottom-left, where it covered the timeline).
+pub fn track_buttons(ui: &mut egui::Ui, p: &mut TrackPanel) {
+    let enabled = !p.chooser_open && p.busy.is_none();
+    if ui
+        .add_enabled(enabled, egui::Button::new("🎵 Open track…"))
+        .on_hover_text("open an audio file (or drop one on the window)")
+        .clicked()
+    {
+        p.open = true;
+    }
+    match &p.track_name {
+        Some(name) => ui.label(name),
+        None => ui.label(RichText::new("no track").weak()),
+    };
+    ui.separator();
 }
